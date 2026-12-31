@@ -60,19 +60,17 @@ def keeper_encounters(session: SessionState) -> str:
                 '<option value="stranger">没认出对方</option></select></label>'
                 f'<label>{escape(title)} 当面说了什么？<textarea name="text" required maxlength="600" rows="2"></textarea></label>'
                 f'<fieldset><legend>谁亲眼见到并听见了？至少选一人</legend>{listeners}</fieldset>'
-                '<label class="checkbox-row"><input type="checkbox" name="encounter_confirmed" value="true" required>'
-                '我已核对谁认得谁。不推断另一人的反应。</label>'
-                '<label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required>'
-                '仅给勾选的目击者，不含幕后原因。</label>'
+                '<input type="hidden" name="encounter_confirmed" value="true" />'
+                '<input type="hidden" name="record_confirmed" value="true" />'
                 '<button type="submit" class="button-button secondary">记录这次碰面</button></form></details>'
             )
     if not forms and not last_seen:
         return ""
     return (
         '<details data-npc-encounters style="overflow-wrap:anywhere"><summary>人物碰面 · 谁认出了谁？</summary>'
-        '<p>只记录一方的表现。目击者再次见到同一个人认不出旧识时，可以引用旧话追问。</p>'
+        '<p>只写一方的反应。见过的人以后可以提起旧话追问。</p>'
         + (f'<p>各自最近一次表现</p><ul>{last_seen}</ul>' if last_seen else "")
-        + ("".join(forms) or '<p>等两人同场，且有人认识双方时再登记。</p>') + '</details>'
+        + ("".join(forms) or '<p>等两人同场，且有人认识双方时再记录。</p>') + '</details>'
     )
 
 

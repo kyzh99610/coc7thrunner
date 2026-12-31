@@ -125,7 +125,7 @@ def validate_approach_history(session: SessionState, addresses: list[NpcConversa
         return
     clock = dialogue_time(session)
     if not clock:
-        raise ValueError("主动搭话缺少游戏时钟。")
+        raise ValueError("主动搭话缺少剧情时间。")
     plans = {p.plan_id: p for p in session.scenario.npc_investigation_plans}
     exchanges = _exchanges(session)
     times = event_minutes(session, clock, set(exchanges) | set(sent))

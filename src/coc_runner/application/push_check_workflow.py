@@ -16,31 +16,10 @@ from coc_runner.domain.models import (
     AuthoritativeActionSource,
 )
 from coc_runner.domain.turn_evidence import (
-    effective_rule_check_receipt as effective_rule_check_receipt,
     is_final_adjustment as _is_final_adjustment,
     is_pushed_rule_check_receipt as _is_pushed_rule_check_receipt,
     linked_action_id as _linked_action_id,
 )
-
-
-def pushable_rule_check_receipts(
-    actions: Iterable[AuthoritativeAction],
-    *,
-    actor_id: str | None = None,
-) -> tuple[AuthoritativeAction, ...]:
-    action_list = tuple(actions)
-    closed_receipt_ids = {
-        _linked_action_id(action, "rule_check_receipt_action_id")
-        for action in action_list
-        if _is_push_request(action) or _is_final_adjustment(action)
-    }
-    return tuple(
-        action
-        for action in action_list
-        if _is_pushable_rule_check_receipt(action)
-        and action.action_id not in closed_receipt_ids
-        and (actor_id is None or action.actor_id == actor_id)
-    )
 
 
 def pending_push_check_requests(
@@ -190,21 +169,6 @@ def has_open_push_check_workflow(
     return bool(
         pending_push_check_requests(action_list)
         or pending_push_check_authorizations(action_list)
-    )
-
-
-def rebasable_push_check_action_count(
-    actions: Iterable[AuthoritativeAction],
-) -> int:
-    return sum(
-        (
-            _is_push_request(action)
-            or _is_push_decision(action)
-            or _is_push_authorization_cancellation(action)
-            or _is_pushed_rule_check_receipt(action)
-        )
-        and _has_no_state_effect(action)
-        for action in actions
     )
 
 

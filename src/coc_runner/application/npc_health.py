@@ -23,20 +23,20 @@ def record_keeper_npc_health(
     # Loading repairs some legacy projections; only the saved state is evidence for this ruling.
     session = service.repository.get(session_id)
     if session is None or session.state_version != version:
-        raise ConflictError("人物状态已变化，请刷新后重新核对。")
+        raise ConflictError("人物的情况变了，请刷新再试。")
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-        raise ValueError("只能在进行中或已暂停的会话里裁定 NPC 生命值。")
+        raise ValueError("开局之后才能改人物的生命值。")
     if (session.combat_context and session.combat_context.status == "active"
             or session.chase_context and session.chase_context.status in {"setup", "active", "awaiting_keeper_resolution"}):
-        raise ValueError("请先结算并结束战斗或追逐，再记录战后伤势、治疗或休养裁定。")
+        raise ValueError("战斗或追逐还没结束，先结束它。")
     if any(state.pending_damage_context is not None for state in session.character_states.values()):
-        raise ValueError("仍有待结算的伤害，请先处理，不能跨过未确定的后果。")
+        raise ValueError("还有一次命中没有算伤害，先处理它。")
     npc = next((npc for npc in session.scenario.npcs if npc.npc_id == npc_id), None)
     runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
     if npc is None or npc.combat_profile is None or runtime is None:
-        raise ValueError("NPC 缺少原始战斗资料或生命值记录，不能猜测初始生命值。")
+        raise ValueError("这个人物没有战斗资料，请先填好。")
     if runtime.npc_id != npc_id:
-        raise ValueError("NPC 身份与伤势记录不一致，不能修改其他人物的生命值。")
+        raise ValueError("人物身份与伤势记录不一致，不能修改其他人物的生命值。")
     plan = plan_npc_health_ruling(runtime, maximum=npc.combat_profile.max_hit_points,
         hit_points=request.hit_points, kind=request.kind, ruling_confirmed=request.ruling_confirmed,
         survival_confirmed=request.survival_confirmed)

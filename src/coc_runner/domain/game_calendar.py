@@ -24,7 +24,7 @@ def calendar_day_one(current_date: str, game_day: int) -> str:
     """Map an explicitly confirmed date on game day N to the date of game day 1."""
     ordinal = date.fromisoformat(current_date).toordinal() - (game_day - 1)
     if game_day < 1 or ordinal < 1:
-        raise ValueError("该游戏日和日期无法对应到有效的第 1 日，请核对后重试。")
+        raise ValueError("这个日期往回推不到第 1 天，请换一个。")
     return date.fromordinal(ordinal).isoformat()
 
 

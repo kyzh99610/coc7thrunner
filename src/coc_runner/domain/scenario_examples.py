@@ -4,31 +4,13 @@ from typing import Any
 
 from coc_runner.domain.check_difficulty import CheckDifficulty
 from coc_runner.domain.models import (
-    BeatCondition,
-    BeatConsequence,
-    BeatStatusIsCondition,
-    ClueFailForwardTrigger,
-    ClueProgressState,
-    ClueStateCondition,
-    CurrentSceneInCondition,
-    KeeperPromptPriority,
-    LanguagePreference,
-    MarkSceneObjectiveCompleteConsequence,
-    QueueKPPromptConsequence,
-    ScenarioBeat,
-    ScenarioClue,
-    ScenarioConclusion,
-    ScenarioPressureClock,
-    ScenarioConclusionOutcome,
-    ScenarioNPC,
-    ScenarioNpcCombatProfile,
-    ScenarioNpcFirearmProfile,
-    ScenarioScaffold,
-    ScenarioScene,
-    SceneObjective,
-    UpdateNPCAttitudeConsequence,
-    VisibilityScope,
+    BeatCondition, BeatConsequence, BeatStatusIsCondition, ClueFailForwardTrigger, ClueProgressState,
+    ClueStateCondition, KeeperPromptPriority, LanguagePreference, MarkSceneObjectiveCompleteConsequence,
+    QueueKPPromptConsequence, ScenarioBeat, ScenarioClue, ScenarioConclusion, ScenarioPressureClock,
+    ScenarioConclusionOutcome, ScenarioNPC, ScenarioNpcCombatProfile, ScenarioScaffold, ScenarioScene,
+    SceneObjective, UpdateNPCAttitudeConsequence, VisibilityScope,
 )
+from coc_runner.domain.npc_combat_profile import ScenarioNpcFirearmProfile
 from coc_runner.domain.npc_investigation import InvestigationStart, NpcApproach, NpcInvestigationPlan
 
 
@@ -90,7 +72,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                     )
                 ],
                 keeper_notes=[
-                    "门内煤架不稳，强拆有坍塌风险；可先说话确认回应、请维修人员支撑，或从后院管道联络。危险处置、SAN 与伤势均需 Keeper 单独裁定。",
+                    "门内煤架不稳，强拆有坍塌风险；可先说话确认回应、请维修人员支撑，或从后院管道联络。危险处置、SAN 与伤势均需主持人单独裁定。",
                     "门槛旧印记是维修工标出的通风方向，不是已证实的仪式；不因发现它自动让任何调查员心神不宁。",
                 ],
             ),
@@ -176,7 +158,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="KP：秦老板看到调查员翻出旧图纸时，应表现出短暂失态。",
+                                prompt_text="主持人：秦老板看到调查员翻出旧图纸时，应表现出短暂失态。",
                                 category="npc_reaction",
                                 scene_id="scene.guesthouse_lobby",
                                 reason="调查员接近了被隐瞒的地窖线索",
@@ -216,13 +198,13 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                         npc_attitude_updates=[
                             UpdateNPCAttitudeConsequence(
                                 npc_id="npc.innkeeper",
-                                attitude="defensive",
+                                attitude="防备",
                                 note="老板开始刻意遮掩与地窖有关的话题。",
                             )
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="KP：若调查员提到地窖，秦老板应先否认，再含糊改口。",
+                                prompt_text="主持人：若调查员提到地窖，秦老板应先否认，再含糊改口。",
                                 category="npc_reaction",
                                 scene_id="scene.guesthouse_office",
                                 reason="账房记录暴露了老板的隐瞒",
@@ -261,7 +243,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                     BeatConsequence(
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="KP：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
+                                prompt_text="主持人：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
                                 category="sanity_review",
                                 scene_id="scene.guesthouse_cellar",
                                 reason="核心线索伴随明显精神压力",
@@ -280,7 +262,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioBeat(
                 beat_id="beat.sanity_review",
                 title="裁定地窖低语的理智影响",
-                scene_objective="由 Keeper 区分求助、环境危险与未证实的异常；不自动扣 SAN 或添加心理状态",
+                scene_objective="由主持人区分求助、环境危险与未证实的异常；不自动扣 SAN 或添加心理状态",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "all_of": [
@@ -297,7 +279,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.guesthouse_crosscheck_voice", title="连起账页、标记与回应",
-                scene_objective="核对独立证据，选择安全联络、请求支援或撤离；救援与结案仍由 Keeper 确认。",
+                scene_objective="核对独立证据，选择安全联络、请求支援或撤离；救援与结案仍由主持人确认。",
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.cellar_entry", "status": "completed"},
                 }),
@@ -319,7 +301,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 npc_id="npc.innkeeper",
                 name="秦老板",
                 role="旅店老板",
-                initial_attitude="guarded",
+                initial_attitude="戒备",
                 keeper_notes=[
                     "知道当晚安排魏临维修但未亲见煤架塌落；怕失修责任，先否认有人，再承认安排维修。不能直接替受困者保证安全。",
                     "合理说明救援用途可让他给账页与钥匙，社交成功只是获得合作机会，不抹掉他的恐惧或自动认罪。",
@@ -327,7 +309,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ),
             ScenarioNPC(
                 npc_id="npc.guesthouse_housekeeper", name="张嫂", role="旅店值夜人",
-                initial_attitude="cautious",
+                initial_attitude="谨慎",
                 keeper_notes=[
                     "熟悉后院传声管，保留送煤副联；愿协助核对，只说亲见搬运时段，不知道老板隐瞒的全部原因。",
                     "保护住客隐私，不把所有房客登记公开；威胁她时可改找送货人或等待维修支援，不逼成必打战斗。",
@@ -335,9 +317,9 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ),
             ScenarioNPC(
                 npc_id="npc.guesthouse_repairer", name="魏临", role="夜间维修工",
-                initial_attitude="distressed",
+                initial_attitude="心神不宁",
                 keeper_notes=[
-                    "困在煤架后，能从旧传声管断续说话；只有 Keeper 确认身份或实际救援后才公开相应信息。",
+                    "困在煤架后，能从旧传声管断续说话；只有主持人确认身份或实际救援后才公开相应信息。",
                     "希望先支撑煤架，不能为顺剧情让他自行脱困。NPC 伤势、生死、救援结果都不因发现线索自动写入。",
                 ],
             ),
@@ -346,7 +328,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.guesthouse_resolved", title="让低语有了回应",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
-                public_epilogue="调查员将搬运时段、管道标记与能回答问题的声音连在一起，从安全位置建立了联络。Keeper 按实际行动确认本案的处置与救援结果；登记疑点及旅店失修责任仍需另行核实，不把推测写成认罪。",
+                public_epilogue="调查员将搬运时段、管道标记与能回答问题的声音连在一起，从安全位置建立了联络。主持人按实际行动确认本案的处置与救援结果；登记疑点及旅店失修责任仍需另行核实，不把推测写成认罪。",
                 public_follow_up_hook="维修副联留有另一处旧管道的地址，是否继续由下一场公开委托决定。",
                 keeper_notes=["按实际救援结果编辑尾声；不自动宣布魏临无伤获救、消除危险、回复 SAN 或判老板有罪。"],
                 required_completed_beat_ids=["beat.guesthouse_crosscheck_voice"],
@@ -367,7 +349,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 outcome=ScenarioConclusionOutcome.ABANDONED,
                 public_epilogue="调查员结束本次委托，保留已经确认的行动与公开记录。旅店的疑点没有因此消失，后续是否回来由新的委托与实际人物状态决定。",
                 public_follow_up_hook="旧友仍在等待回信，可在下一场说明已知情况或再次接受调查。",
-                keeper_notes=["撤离需要 Keeper 明确确认；不把没人回应、模型失败或检定失败变成自动退场。"],
+                keeper_notes=["撤离需要主持人确认；不把没人回应、模型失败或检定失败变成自动退场。"],
             ),
         ],
         language_preference=LanguagePreference.ZH_CN,
@@ -408,7 +390,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                     "陆先生怕因擅自放行而丢工作；先核对事实与安全再问责任。"
                     "他可带路、提供目录副本，但不会因一次说服就承认没有亲见的毁档行为。",
                     "不要强迫下楼或开战。玩家可从后院请修复师核对设备，也可封闭现场等待支援。"
-                    "危险、损伤和 SAN 均由 Keeper 发起并使用确定性检定，不随线索发现自动扣数值。",
+                    "危险、损伤和 SAN 均由主持人发起并使用检定，不随线索发现自动扣数值。",
                 ],
             ),
             ScenarioScene(
@@ -438,7 +420,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                     beat_id="beat.archive_secure_evidence",
                 )],
                 keeper_notes=[
-                    "卷宗原件记录旧堤工程的复检缺口；替换件删去了签收附页。只在 Keeper 揭示后公开线索全文。",
+                    "卷宗原件记录旧堤工程的复检缺口；替换件删去了签收附页。只在主持人揭示后公开线索全文。",
                     "可从楼梯到达，也可由修复师从后院指明检修道。机械维修可争取更安全或更快的进入，失败不锁死入口。",
                     "先让玩家声明如何避开热筒、封闭烟气或等待支援；不因选中场景就自动治愈、受伤或救援成功。",
                 ],
@@ -455,7 +437,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 )],
                 keeper_notes=[
                     "陶简想保住工作与工具，并非自动敌人。他解释铜筒用途、指认编号；不会替玩家决定进入地下。",
-                    "他保存卷宗签收附页的压印副本，允许不愿下楼的队伍核对篡改；取得原件或副本均需具体行动与 Keeper 确认。",
+                    "他保存卷宗签收附页的压印副本，允许不愿下楼的队伍核对篡改；取得原件或副本均需具体行动与主持人确认。",
                     "若玩家动武，先处理在场关系与冲突；证据仍可从阅览室目录、保管间原件或之后的合法支援取得。",
                 ],
             ),
@@ -528,7 +510,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="KP：守夜人提到地下楼梯间时，应明显压低声音并看向走廊尽头。",
+                                prompt_text="主持人：守夜人提到地下楼梯间时，应明显压低声音并看向走廊尽头。",
                                 category="npc_reaction",
                                 scene_id="scene.archive_reading_room",
                                 reason="阅览室线索让守夜人意识到调查员已接近真相。",
@@ -574,7 +556,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="KP：若调查员继续下探，先确认是否需要追加理智或危险审阅。",
+                                prompt_text="主持人：若调查员继续下探，先确认是否需要追加理智或危险审阅。",
                                 category="hazard_review",
                                 scene_id="scene.archive_basement_stairs",
                                 reason="楼梯间异常带来明确风险与心理压力。",
@@ -637,7 +619,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 npc_id="npc.archivist",
                 name="守夜人陆先生",
                 role="档案馆守夜人",
-                initial_attitude="nervous",
+                initial_attitude="紧张",
                 keeper_notes=[
                     "他亲见代理借阅人在闭馆后进入，但没有亲见毁档；不要把怀疑说成证词。",
                     "他先回避擅自放行，安全得到照顾后可以提供副联与目录，不会自愿独自下楼。",
@@ -645,7 +627,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ),
             ScenarioNPC(
                 npc_id="npc.archive_restorer", name="陶简", role="临时文书修复师",
-                initial_attitude="wary",
+                initial_attitude="提防",
                 keeper_notes=[
                     "他接受代理借阅人的维修委托，起初以为只是烘干受潮文件；发现签收栏不同后留下压印副本。",
                     "愿意核对设备和副本，但不会替玩家承担危险或因讨好就交出所有工具。拒绝合作时保管间仍有另一套可核验记录。",
@@ -657,7 +639,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 conclusion_id="conclusion.archive_resolved", title="雨停前的原件",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
                 public_epilogue="调查员把借阅目录、签收附页与铜筒维修单交叉核对，保全了可以再次检验的证据。档案馆停止本夜作业，记录中的差异与设备来源已查清；责任认定仍需后续调查。",
-                public_follow_up_hook="签收附页上的旧堤复检编号可引向河岸工程档案；Keeper 可在幕间成长后确认下一案。",
+                public_follow_up_hook="签收附页上的旧堤复检编号可引向河岸工程档案；主持人可在幕间成长后确认下一案。",
                 keeper_notes=["结案不自动认定代理人有罪，不自动熄灭设备、治疗伤势或公开尚未发现的真相。按实际行动编辑尾声。"],
                 required_completed_beat_ids=["beat.archive_secure_evidence"],
                 required_discovered_clue_ids=["clue.archive_duplicate_register", "clue.archive_repair_tag"],
@@ -675,9 +657,9 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.archive_withdrawal", title="带着疑问离馆",
                 outcome=ScenarioConclusionOutcome.ABANDONED,
-                public_epilogue="调查员离开档案馆，保留已经确认的行动与可见记录，没有对尚未查明的原因作出结论。本次委托由 Keeper 明确确认暂告结束。",
+                public_epilogue="调查员离开档案馆，保留已经确认的行动与可见记录，没有对尚未查明的原因作出结论。本次委托由主持人确认暂告结束。",
                 public_follow_up_hook="是否返回档案馆取决于下一场的人物状态与新的公开委托。",
-                keeper_notes=["只能由 Keeper 结合实际行动选择，不由超时、模型失联或失败检定自动触发。"],
+                keeper_notes=["只能由主持人结合实际行动选择，不由超时、模型失联或失败检定自动触发。"],
             ),
         ],
         language_preference=LanguagePreference.ZH_CN,
@@ -733,7 +715,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                     )
                 ],
                 keeper_notes=[
-                    "许护士可陪同查封条和移柜编号，不要求读取患者身份、诊断或个人档案。钥匙须在玩家提出查找或借用后由 Keeper 明确交付。",
+                    "许护士可陪同查封条和移柜编号，不要求读取患者身份、诊断或个人档案。钥匙须在玩家提出查找或借用后由主持人交付。",
                     "强开柜门可能损坏封条或引来工作人员，但未授权的患者资料仍不作为公开线索。钥匙丢失时仍有移柜副联可核对。",
                 ],
             ),
@@ -825,7 +807,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="KP：护士提到病历室时应立即打断自己，并催调查员先别开门。",
+                                prompt_text="主持人：护士提到病历室时应立即打断自己，并催调查员先别开门。",
                                 category="npc_pressure",
                                 scene_id="scene.clinic_reception",
                                 priority=KeeperPromptPriority.HIGH,
@@ -868,10 +850,10 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 consequences=[BeatConsequence(
                     reveal_scenes=[{"scene_id": "scene.clinic_observation"}],
                     queue_kp_prompts=[QueueKPPromptConsequence(
-                        prompt_text="KP：核对照护与电气风险；不因拿到钥匙或维修单就自动送电、治愈患者或扣减 SAN。",
+                        prompt_text="主持人：核对照护与电气风险；不因拿到钥匙或维修单就自动送电、治愈患者或扣减 SAN。",
                         category="hazard", scene_id="scene.clinic_service_yard",
                         priority=KeeperPromptPriority.HIGH,
-                        reason="是否靠近设备、等待工作人员或暂停交接应先由玩家说明，再由 Keeper 裁定。",
+                        reason="是否靠近设备、等待工作人员或暂停交接应先由玩家说明，再由主持人裁定。",
                     )],
                     mark_scene_objectives_complete=[
                         MarkSceneObjectiveCompleteConsequence(
@@ -905,21 +887,21 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 npc_id="npc.clinic_nurse",
                 name="许护士",
                 role="夜班护士",
-                initial_attitude="anxious",
+                initial_attitude="焦急",
                 keeper_notes=[
                     "她知道移柜但不知管理人要掩盖违规收费；保护患者资料是底线，愿意陪同核对去标识记录，不因一次魅惑放弃隐私。",
                     "惊慌不等于有罪或失去判断；合理解释用途、保全封条可获得配合，威胁则让她要求主管或其他见证人在场。",
                 ],
             ),
             ScenarioNPC(
-                npc_id="npc.clinic_orderly", name="老余", role="临时护工", initial_attitude="guarded",
+                npc_id="npc.clinic_orderly", name="老余", role="临时护工", initial_attitude="戒备",
                 keeper_notes=[
                     "只执行移柜任务，收到两版交接地点后留下第一版副联；没有亲见销毁，不能替管理人承认动机。",
                     "怕被当成失窃者，但愿在护士见证下核对编号。被逼迫时仍可改查前台复本，不把冲突变成必打战斗。",
                 ],
             ),
             ScenarioNPC(
-                npc_id="npc.clinic_technician", name="唐芸", role="夜间维修电工", initial_attitude="cautious",
+                npc_id="npc.clinic_technician", name="唐芸", role="夜间维修电工", initial_attitude="谨慎",
                 keeper_notes=[
                     "希望设备不被乱动，会提供维修单与线路用途；不能仅凭过载推断谁有罪，也不会为讨好调查员冒险送电。",
                     "无合适技能的调查员也可等她陪同核对纸质编号，不需要强制检定才继续。",
@@ -953,7 +935,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.clinic_withdrawal", title="在停电夜撤离",
                 outcome=ScenarioConclusionOutcome.ABANDONED,
-                public_epilogue="调查员退出本次委托，保留已经确认的行动与公开记录。诊所未解的问题仍在；Keeper 结合实际选择确认本场结束，不自动替调查员救治、夺取病历或决定责任。",
+                public_epilogue="调查员退出本次委托，保留已经确认的行动与公开记录。诊所未解的问题仍在；主持人结合实际选择确认本场结束，不自动替调查员救治、夺取病历或决定责任。",
                 public_follow_up_hook="是否再次接受调查由下一场的公开委托与人物状态决定。",
                 keeper_notes=["不因失败检定、无人回应或模型不可用自动撤离；仍需明确人工确认。"],
             ),
@@ -1036,7 +1018,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 ],
                 keeper_notes=[
                     "阿岚先报时间再说人；她不会主动承认自己锁起过缺页账册。",
-                    "核对林守潮的留言后，Keeper 可安排巡夜邮差沈青到公共厅见面；他愿意协查时再登记。"
+                    "核对林守潮的留言后，主持人可安排巡夜邮差沈青到公共厅见面；他愿意协查时再登记。"
                     "若不等他，玩家照常检查复写纸或追问阿岚。",
                 ],
             ),
@@ -1061,7 +1043,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 ],
                 keeper_notes=[
                     "近看可发现门槛异常干燥，锁芯周围结着新鲜盐晶；只开放可验证的声源与物证，不直接揭示林守潮的位置或搬运者身份。",
-                    "公共厅与钟楼外侧均可在开场走访，可分组调查，不要求先找脚印再访旅店；机械层与潮洞仍需核对线索或由 Keeper 单独确认进入。",
+                    "公共厅与钟楼外侧均可在开场走访，可分组调查，不要求先找脚印再访旅店；机械层与潮洞仍需核对线索或由主持人单独确认进入。",
                     "可用短信和账册核对时间，也可把后门鞋印和账册压痕交叉核对。两份记录核实后才开放机械层；物证不等于阿岚已经作证。",
                 ],
             ),
@@ -1252,7 +1234,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         npc_attitude_updates=[
                             UpdateNPCAttitudeConsequence(
                                 npc_id="npc.fog_harbor.alan",
-                                attitude="cautiously_cooperative",
+                                attitude="谨慎地愿意配合",
                                 note="调查员核对了时间与短信，阿岚开始提供可验证细节。",
                             )
                         ],
@@ -1369,7 +1351,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 npc_id="npc.fog_harbor.alan",
                 name="阿岚",
                 role="潮线旅店夜班柜员",
-                initial_attitude="guarded",
+                initial_attitude="戒备",
                 keeper_notes=[
                     "先报时间再说人；她藏起了缺页账册，也看见过一枚湿纽扣。"
                 ],
@@ -1378,21 +1360,21 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 npc_id="npc.fog_harbor.zhou",
                 name="周伯",
                 role="退役灯塔看守",
-                initial_attitude="protective",
+                initial_attitude="护着旧事，不愿多说",
                 keeper_notes=["否认保留钥匙，却能准确描述最近被海盐卡住的后门锁芯。"],
             ),
             ScenarioNPC(
                 npc_id="npc.fog_harbor.shen",
                 name="沈青",
                 role="巡夜邮差",
-                initial_attitude="helpful_but_nervous",
+                initial_attitude="愿意帮忙，但很紧张",
                 keeper_notes=["钟声说法保持不变，但隐瞒自己替林守潮送过短信。"],
             ),
             ScenarioNPC(
                 npc_id="npc.fog_harbor.lin",
                 name="林守潮",
                 role="失踪的潮汐记录员",
-                initial_attitude="trapped_but_alert",
+                initial_attitude="被困，但还清醒",
                 keeper_notes=[
                     "他拒绝继续替搬运者校准钟声，因此被困潮洞；他只在获救后提供可核验名单。"
                 ],
@@ -1401,9 +1383,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 npc_id="npc.fog_harbor.he",
                 name="贺凛",
                 role="潮洞搬运头目",
-                initial_attitude="hostile_and_cornered",
+                initial_attitude="敌对，已无退路",
                 keeper_notes=[
-                    "只在潮洞终局由 Keeper 明确公开并登记在场；他会先威胁、再寻找退路，不会自动开战。"
+                    "只在潮洞终局由主持人公开并登记在场；他会先威胁、再寻找退路，不会自动开战。"
                 ],
                 combat_profile=ScenarioNpcCombatProfile(
                     strength=65,
@@ -1440,7 +1422,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_id="scene.fog_harbor_inn",
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(
-                    "核对林守潮的留言后，先在旅店公共厅用 Keeper 叙事确认沈青实际到场，并征得他同意。"
+                    "核对林守潮的留言后，先在旅店公共厅用主持人叙事确认沈青实际到场，并征得他同意。"
                     "他在柜台比对自留的交接便笺和旅店复写纸，"
                     "熟悉自己的交接记录，所以给一颗奖励骰；他不会交代夜里走过的路线。"
                     "若未达到难度，只可提示柜台压痕模糊、可以请阿岚取出原册，不把猜测当作完整账册证据。"
@@ -1557,7 +1539,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "当晚旧钟楼没有再响，码头与旅店留下的证据也首次能够相互核验。"
                 ),
                 public_follow_up_hook=(
-                    "货签中仍有一枚外港仓库暗号，Keeper 可在幕间成长后决定是否延伸为后续案件。"
+                    "货签中仍有一枚外港仓库暗号，主持人可在幕间成长后决定是否延伸为后续案件。"
                 ),
                 keeper_notes=[
                     "完整证据足以收束本地搬运链，但不自动决定后续司法或超自然解释。",
@@ -1580,7 +1562,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "调查员在潮水封洞前带回林守潮，但受潮货签未能形成完整证据链。"
                     "雾港暂时安静下来，谁在利用钟声掩护搬运仍留待追查。"
                 ),
-                public_follow_up_hook="未解的货签暗号可作为下一次会话的公开调查线索。",
+                public_follow_up_hook="未解的货签暗号可作为下一次团的公开调查线索。",
                 keeper_notes=[
                     "这是救援成功、调查未完全收束的安全部分结局。",
                     "实际救援条件满足后，可撤回安全地点再确认结局，无需重返潮洞。",
@@ -1594,9 +1576,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 outcome=ScenarioConclusionOutcome.PARTIAL,
                 public_epilogue=(
                     "原定救援窗口已经错过，调查员通过另行准备与补救带回了林守潮。"
-                    "这不是无代价的及时救援，实际经过与后续影响以 Keeper 本次确认的记录为准。"
+                    "这不是无代价的及时救援，实际经过与后续影响以主持人本次确认的记录为准。"
                 ),
-                public_follow_up_hook="本次补救的实际代价与仍未解决的问题，可由 Keeper 根据记录继续追踪。",
+                public_follow_up_hook="本次补救的实际代价与仍未解决的问题，可由主持人根据记录继续追踪。",
                 required_completed_beat_ids=["beat.fog_harbor_rescue"],
                 required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
                 required_clock_outcome="late",
@@ -1609,8 +1591,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "调查员带着已确认的公开线索离开雾港，没有让未经核验的猜测写入案件结论。"
                     "旧钟声仍在雾后回荡，本局以主动撤离收束。"
                 ),
-                public_follow_up_hook="Keeper 可保留尚未解决的公开线索，待未来会话重新进入雾港。",
-                keeper_notes=["撤离必须由 Keeper 明确确认，不能由系统因超时自动触发。"],
+                public_follow_up_hook="主持人可保留尚未解决的公开线索，待未来团重新进入雾港。",
+                keeper_notes=["撤离必须由主持人确认，不能由系统因超时自动触发。"],
                 required_completed_beat_ids=["beat.fog_harbor_arrival"],
             ),
         ],

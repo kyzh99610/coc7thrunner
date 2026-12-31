@@ -62,9 +62,9 @@ def require_sanity_condition_source(
 ) -> AuthoritativeAction:
     source = require_san_loss_source(session, prompt)
     if (prompt.san_loss_applied or 0) <= 0:
-        raise ValueError("没有可靠关联的原始 SAN 回执；请由 Keeper 核对，系统不会猜测诊断来源。")
+        raise ValueError("找不到那次理智损失，请主持人手动处理。")
     if prompt.status == "dismissed":
-        raise ValueError("该后续已被撤销，不能用于确认疯狂状态。")
+        raise ValueError("这条后续已经撤销了。")
     return source
 
 
@@ -119,10 +119,10 @@ def confirm_sanity_condition(
     temporary_hours: int | None, game_day_confirmed: bool,
 ) -> SanityCondition:
     if kind == "indefinite" and not game_day_confirmed:
-        raise ValueError("请由 Keeper 确认累计损失所对应的游戏日边界。")
+        raise ValueError("请由主持人确认累计损失所对应的游戏日边界。")
     if previous and previous.phase != "recovered":
         if previous.phase == "bout" or _RANK[kind] < _RANK[previous.kind]:
-            raise ValueError("不能重启当前发作或把尚未康复的疯狂降级。")
+            raise ValueError("他还没好，不能重新开始这次发作，也不能改成更轻的疯狂。")
         if previous.kind == kind:
             if temporary_hours not in {None, previous.temporary_hours}:
                 raise ValueError("复发沿用原临时疯狂时长，不能重新掷骰或重置持续时间。")
@@ -143,7 +143,7 @@ def confirm_sanity_condition(
 
 def finish_sanity_bout(condition: SanityCondition, *, reason: str, current_time: datetime) -> SanityCondition:
     if condition.phase != "bout":
-        raise ValueError("当前没有可结束的疯狂发作；结束发作也不等于康复。")
+        raise ValueError("现在没有疯狂发作。")
     return SanityCondition.model_validate({**condition.model_dump(), "phase": "underlying",
                                           "reason": reason, "updated_at": current_time})
 
@@ -153,13 +153,13 @@ def recover_sanity_condition(
     elapsed_hours: float, safe_rest_confirmed: bool, monthly_care_verified: bool = False,
 ) -> SanityCondition:
     if condition.kind == "permanent" or condition.phase != "underlying":
-        raise ValueError("请先结束发作；永久性疯狂不能通过普通康复流程解除。")
+        raise ValueError("要先结束发作。永久疯狂不能这样康复。")
     if condition.kind == "temporary":
         valid = ((basis == "elapsed_duration" and elapsed_hours >= int(condition.temporary_hours or 0))
                  or (basis == "safe_night_rest" and safe_rest_confirmed))
         if not valid:
-            raise ValueError("临时疯狂须已满原记录时长，或由 Keeper 确认安全地点的一夜充分休息。")
+            raise ValueError("时间还没到，也没有在安全的地方好好休息一晚。")
     elif basis != "keeper_ruling" and not (basis == "monthly_care" and monthly_care_verified):
-        raise ValueError("不定性疯狂不因休息自动康复；须由 Keeper 明确裁定康复依据。")
+        raise ValueError("不定性疯狂休息不会好，请写明是怎么康复的。")
     return SanityCondition.model_validate({**condition.model_dump(), "phase": "recovered",
         "recovery_basis": basis, "reason": reason, "updated_at": current_time})

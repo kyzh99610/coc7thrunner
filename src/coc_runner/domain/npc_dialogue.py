@@ -73,7 +73,7 @@ def confirmed_briefing(session: SessionState, source: AuthoritativeAction, npc_i
     )
     if any(now.text_is_excerpt or (then.title, then.text) != (now.title, now.text)
            for then, now in zip(quote.materials, current.materials, strict=True)):
-        raise ValueError("出示的材料已更正，请先核对原声明，再由玩家重新出示。")
+        raise ValueError("材料改过了，请玩家重新拿出来。")
     return tuple(item.clue_id for item in quote.materials)
 
 
@@ -128,7 +128,7 @@ def validate_clue_briefings(
                 or data.get("type") != KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
                 or data.get("npc_id") != record.npc_id or data.get("npc_conversation_record_id") != record.record_id
                 or data.get("briefed_clue_id") != record.briefed_clue_id):
-            raise ValueError("出示记录与调查员的原始材料或 Keeper 确认不符。")
+            raise ValueError("出示记录与调查员的原始材料或主持人确认不符。")
         seen.add(source.action_id)
 
 
@@ -138,12 +138,12 @@ def npc_dialogue_witnesses(
     """A reply stays within both the original question audience and present witnesses."""
     actor = next((actor for actor in session.participants if actor.actor_id == source.actor_id), None)
     if actor is None or actor.kind != ParticipantKind.HUMAN:
-        raise ValueError("只能回应真人调查员的待裁定声明。")
+        raise ValueError("只能回应真人调查员的还没处理的行动。")
     if not npc_id.strip():
-        raise ValueError("请选择实际回应的人物；回答尚未保存。")
+        raise ValueError("请选由谁来回答。")
     runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
     if runtime is None or npc_id not in {npc.npc_id for npc in session.scenario.npcs}:
-        raise ValueError("当前案件没有这个 NPC；前案人物需先带回。")
+        raise ValueError("没有找到这个人物。")
     scene_id = investigator_scene(session, source.actor_id).scene_id
     check_pledge_recipient(session, source, npc_id, scene_id)
     if "favor_to" in source.structured_action:
@@ -154,20 +154,20 @@ def npc_dialogue_witnesses(
     if quote and quote.show_to and (npc_id != quote.show_to.npc_id or scene_id != quote.show_to.scene_id):
         raise ValueError("只能由调查员指定的人物在原地点回应出示请求。")
     if not runtime.present_in_scene or (runtime.active_scene_id or session.current_scene.scene_id) != scene_id:
-        raise ValueError("NPC 不在提问者当前地点；请先会合，不能远程代答。")
+        raise ValueError("他们不在一个地方，不能当面回答。")
     present = present_investigators_at_scene(session, scene_id)
     if source.actor_id not in present:
-        raise ValueError("提问者不在场；请先恢复其出席，或另用 Keeper 叙事处理。")
+        raise ValueError("提问的玩家缺席了，请改用叙述来回应。")
     if source.visibility_scope == VisibilityScope.PUBLIC:
         original = {actor.actor_id for actor in session.participants}
     elif source.visibility_scope in {VisibilityScope.SHARED_SUBSET, VisibilityScope.INVESTIGATOR_PRIVATE}:
         original = {source.actor_id, *source.visible_to}
     else:
-        raise ValueError("这条声明没有调查员可见范围，不能登记公开对话。")
+        raise ValueError("这条行动没有调查员可见范围，不能登记公开对话。")
     witnesses = npc_conversation_witnesses(
         runtime, current_scene_id=scene_id,
         scene_witness_ids=[actor_id for actor_id in present if actor_id in original],
     )
     if source.actor_id not in witnesses:
-        raise ValueError("提问者尚未认识此 NPC；请先单独介绍人物。")
+        raise ValueError("提问的人还不认识他，请先介绍。")
     return witnesses

@@ -29,19 +29,19 @@ def record_environmental_damage(service: SessionService, session_id: str, reques
     target_sources = [a.action_id for a in batch.source_actions if a.actor_id == request.target_actor_id]
     require_source_checks_finished(session, target_sources)
     if any(source in batch.pending_draft_source_ids for source in target_sources):
-        raise ConflictError("调查员仍有待审行动草稿；请先处理草稿，再确认事故后果。")
+        raise ConflictError("这位调查员还有草稿没处理，先处理它。")
     receipt_sources = {a.action_id: a.structured_action.get("source_player_action_id") for a in session.authoritative_actions}
     if any(receipt_sources.get(a.structured_action.get("rule_check_receipt_action_id")) in target_sources
            for a in (*pending_push_check_requests(session.authoritative_actions), *pending_push_check_authorizations(session.authoritative_actions))):
-        raise ConflictError("所选调查员仍有未处理的孤注一掷请求／授权；请先处理或取消，再确认事故后果。")
+        raise ConflictError("这位调查员还有孤注一掷没处理，先处理它。")
     if request.source_player_action_id:
         if request.source_player_action_id not in target_sources:
-            raise ValueError("关联声明不属于该调查员当前待办；没有掷伤害骰。")
+            raise ValueError("这条行动已经处理过了，没有掷伤害。")
         if request.source_player_action_id in environmental_damage_source_ids(session):
-            raise ConflictError("这条声明已有环境伤害回执，不能再次结算同一事故；后续独立事故须另行明确登记。")
+            raise ConflictError("这次事故已经算过伤害了。")
     raw = (roll_damage_expression(request.damage_expression) if request.dice_source == "server" else int(request.damage_total))
     if not plan.minimum <= raw <= plan.maximum:
-        raise ValueError("伤害出目超出公式范围，未保存任何伤势；请核对骰子来源。")
+        raise ValueError("填的点数不可能掷出来，请检查。")
     absorbed = min(raw, plan.armor_value)
     final = raw - absorbed
     state = session.character_states[request.target_actor_id]
@@ -60,17 +60,17 @@ def record_environmental_damage(service: SessionService, session_id: str, reques
         for old_prompt in session.progress_state.queued_kp_prompts:
             if old_prompt.combat_actor_id == request.target_actor_id and old_prompt.wound_consciousness_pending:
                 old_prompt.wound_consciousness_pending = False
-                old_prompt.notes.append("新的实际伤势已使调查员昏迷，不再补掷旧的保持清醒检定；其他伤势后续仍待 Keeper 处理。")
+                old_prompt.notes.append("新的实际伤势已使调查员昏迷，不再补掷旧的保持清醒检定；其他伤势后续仍待主持人处理。")
                 old_prompt.updated_at = now
     prompt_id = None
     if aftermath.kp_follow_up_required:
         prompt = QueuedKPPrompt(
             category="combat_follow_up", assigned_to=session.keeper_id,
-            prompt_text=f"{plan.target.display_name}的环境伤害需要 Keeper 处理伤势后续",
+            prompt_text=f"{plan.target.display_name}的环境伤害需要主持人处理伤势后续",
             combat_actor_id=request.target_actor_id, combat_actor_name=plan.target.display_name,
             priority=KeeperPromptPriority.HIGH if aftermath.dying else KeeperPromptPriority.MEDIUM,
             wound_consciousness_pending=hp > 0 and not state.is_unconscious and final * 2 >= plan.target.character.max_hit_points,
-            trigger_reason=f"{request.damage_label}：伤害 {final}，HP {before} → {hp}；不自动确认死亡。",
+            trigger_reason=f"{request.damage_label}：伤害 {final}，HP {before} → {hp}。",
             created_at=now, updated_at=now,
         )
         session.progress_state.queued_kp_prompts.append(prompt)
@@ -83,12 +83,11 @@ def record_environmental_damage(service: SessionService, session_id: str, reques
         "hp_before": before, "hp_after": hp, "aftermath": aftermath.model_dump(mode="json"),
         "prompt_id": prompt_id, "rules_reference": RULE_REFERENCE,
     }
-    text = (f"{plan.target.display_name}：{request.damage_label}，伤害 {raw} − 护甲吸收 {absorbed} = {final}，HP {before} → {hp}。"
-            "不会代为裁定玩家声明；未自动推进剧情、时间或确认死亡。")
+    text = (f"{plan.target.display_name}：{request.damage_label}，{raw} 点伤害" + (f"（护甲挡掉 {absorbed}）" if absorbed else "") + f"，生命 {before} → {hp}。")
     service._append_keeper_live_control_record(
         session=session, operator_id=request.operator_id, current_time=now, language=language,
         target_id=request.target_actor_id, control_type=ENVIRONMENTAL_DAMAGE,
-        event_text=f"Keeper 环境伤害审阅记录（仅主持人）：{plan.target.display_name}；事故依据已保存。",
+        event_text=f"{plan.target.display_name}受到环境伤害的依据（只有主持人能看到）。",
         details={**details, "result_text": text, "reason": request.reason},
     )
     receipt_id = session.timeline[-1].event_id

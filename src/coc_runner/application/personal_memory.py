@@ -32,9 +32,9 @@ def link_recall(
     memory = session.personal_memories.get(owner)
     if (not service.has_role_isolation(session.session_id) or event.actor_id != session.keeper_id
             or event.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or event.visible_to != [owner]):
-        raise PermissionError("回忆只能由守秘人发回本人。")
+        raise PermissionError("回忆只能由主持人发回本人。")
     if not memory or memory.revision != revision or memory.status != "offered":
-        raise ConflictError("请重新核对本人最近一次同意的回忆，已撤回或已用过的内容不能再用。")
+        raise ConflictError("这段回忆已经撤回或用过了，请重新选。")
     if not memory.can_recall_at(plan_id):
         raise ConflictError("本人只同意在指定的个人事件中重现这段回忆。")
     if (session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}
@@ -53,16 +53,16 @@ def change_memory(
         raise PermissionError("请使用独立身份进入本团。")
     session = service.repository.get(session_id)
     if session is None:
-        raise LookupError("找不到本场。")
+        raise LookupError("没有找到这个团。")
     service._resolve_mutation_expected_version(session, version, language=session.language_preference)
     if session.status == SessionStatus.COMPLETED:
         raise ConflictError("本场已结束，不能再改动回忆。")
     if owner not in {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}:
-        raise PermissionError("请核对本场真人调查员。")
+        raise PermissionError("请重新选调查员。")
     if choice in {"ask", "recall"}:
         service._authorize_operator(session, operator_id=actor, language=session.language_preference)
     elif actor != owner or choice not in {"offer", "decline"}:
-        raise PermissionError("须由本人决定是否提供回忆。")
+        raise PermissionError("想不想得起来由本人决定。")
 
     current = session.personal_memories.get(owner)
     now = datetime.now(timezone.utc)
@@ -70,11 +70,11 @@ def change_memory(
         if current:
             raise ConflictError("本场已经问过这名调查员。")
         if recall_plan_id is not None and not memory_window_open(session, owner, recall_plan_id):
-            raise ConflictError("指定的私人伏笔不存在，或对方已错过这次事件。请重新核对。")
+            raise ConflictError("没有这段伏笔，或已经错过了，请重新选。")
         invitation = PersonalMemory.ask(question, recall_plan_id=recall_plan_id)
         _store(service, session, owner, invitation, writer=actor, now=now)
     elif not current or current.revision != revision:
-        raise ConflictError("这段回忆已变化，请核对最新内容。")
+        raise ConflictError("这段回忆改过了，请再看一眼。")
     elif choice == "recall":
         if not 1 <= len(narration.strip()) <= 1200:
             raise ValueError("请写下 1 至 1200 字的现场叙事。")

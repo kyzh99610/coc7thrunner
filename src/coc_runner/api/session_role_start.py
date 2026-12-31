@@ -34,12 +34,12 @@ def prepare_session_role_start(
         if not access.is_protected(session_id):
             return start_request, False
         if session_role_from_request(request, access, session_id) != "keeper":
-            raise SessionRoleStartDenied("此团已存在，请使用主持人恢复码加入。")
+            raise SessionRoleStartDenied("这个团已经有了，请用主持人的加入码进入。")
         return start_request, True
     if not access.reserve(session_id) and session_role_from_request(
         request, access, session_id
     ) != "keeper":
-        raise SessionRoleStartDenied("此团已存在，请使用主持人恢复码加入。")
+        raise SessionRoleStartDenied("这个团已经有了，请用主持人的加入码进入。")
     return start_request, True
 
 
@@ -47,5 +47,5 @@ def reserve_restored_session_role(request: Request) -> str:
     """Claim a fresh restoration ID before the imported state becomes visible."""
     session_id = f"session-{uuid4().hex}"
     if not request.app.state.session_role_access.reserve(session_id):
-        raise SessionRoleStartDenied("恢复会话的访问凭据冲突，请重新操作。")
+        raise SessionRoleStartDenied("恢复没有成功，请重新操作。")
     return session_id

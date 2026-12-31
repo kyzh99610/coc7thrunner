@@ -18,8 +18,8 @@ from coc_runner.domain.npc_conversation import STATUS_LABELS as NPC_STATUS_LABEL
 from coc_runner.domain.scene_knowledge import requested_scene_introduction_ids
 
 
-COLLABORATION_LABELS = {"clue_share": "线索分享", "npc_share": "NPC 证言转述", "notebook_share": "笔记摘要交流"}
-DECISION_LABELS = {"pending": "等待人工决定", "approve": "已批准", "approved": "已批准",
+COLLABORATION_LABELS = {"clue_share": "线索分享", "npc_share": "人物证言转述", "notebook_share": "笔记摘要交流"}
+DECISION_LABELS = {"pending": "等你决定", "approve": "已批准", "approved": "已批准",
                    "reject": "未批准", "rejected": "未批准", "cancelled": "本人已撤回"}
 
 
@@ -36,7 +36,7 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
             "prompt_text": f"{requester} · {title}", "trigger_reason": f"{COLLABORATION_LABELS[kind]} → {recipients}",
             "category": kind, "priority": "medium", "scene_id": scene, "created_at": created,
             "status": "pending" if decision == "pending" else "completed" if decision in {"approve", "approved"} else "dismissed",
-            "decision_label": DECISION_LABELS.get(decision, "待核对的旧决定"), "notes": [text, *data.get("search_notes", [])],
+            "decision_label": DECISION_LABELS.get(decision, "以前的决定"), "notes": [text, *data.get("search_notes", [])],
             "source_text": text, **data})
 
     actions = snapshot.get("authoritative_actions") or []
@@ -58,7 +58,7 @@ def collaboration_queue_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any
         outcome = decision_action.get("structured_action") or {}
         clue = clues.get(request.get("clue_id"), {})
         add("clue_share", action["action_id"], action["actor_id"], request.get("target_actor_ids", []),
-            request.get("clue_title") or clue.get("title") or "待核对线索", request.get("share_note") or "没有附加说明。",
+            request.get("clue_title") or clue.get("title") or "等你看线索", request.get("share_note") or "没有附加说明。",
             outcome.get("decision") or "pending", action.get("created_at", ""),
             clue_id=request.get("clue_id"), clue_text=clue.get("text", ""), keeper_note=outcome.get("keeper_note") or "",
             source_actor_id=action["actor_id"], target_actor_ids=list(request.get("target_actor_ids") or []),
@@ -94,50 +94,50 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
     action = endpoint + "?" + urlencode({**query, "return_to_queue": "true", "prompt": item["prompt_id"]})
     proof = ""
     explanation = {
-        "clue_share": "只交付调查员已知的这条线索，不转移所有权，不发放其他线索。单独交付的附页不随线索转发。",
-        "npc_share": "交付申请时的证言副本，不包含未来跟进或 NPC 私密动机；人物说法不等于事实。",
-        "notebook_share": "只交付下方最终摘要。原笔记不公开；这仍是个人意见，不会授予线索或替玩家行动。",
+        "clue_share": "只分享这一条线索，附页要另外给。",
+        "npc_share": "对方会看到这段话。",
+        "notebook_share": "对方会看到下面这段话。",
     }[kind]
     if kind == "clue_share":
-        proof = '<h3>将交付的既有线索</h3>' + _paragraph(item.get("clue_text") or "来源线索不可用，请返回主持台核对。")
+        proof = '<h3>要给出的既有线索</h3>' + _paragraph(item.get("clue_text") or "线索不见了，请回到主持台。")
         proof += render_clue_handout((snapshot.get("authored_clue_handouts") or {}).get(item.get("clue_id")), keeper_preview=True)
         if contact := CLUE_CONTACT_CHANNEL_LABELS.get(item.get("remote_contact_channel")):
-            proof += _paragraph(f"已核实异地交接：{contact[0]}。")
+            proof += _paragraph(f"怎么隔地送到的：{contact[0]}。")
         introductions = [event for event in snapshot.get("timeline") or []
                          if (event.get("structured_payload") or {}).get("type") == "keeper_scene_introduction"
                          and (event.get("structured_payload") or {}).get("scene_id") in item.get("introduced_scene_ids", [])
                          and (event.get("structured_payload") or {}).get("clue_share_request_action_id") == item["collaboration_id"]]
         if introductions:
-            proof += '<h3>本次一并介绍的地点（已保存原文）</h3>' + ''.join(_paragraph(event["text"]) for event in introductions)
+            proof += '<h3>一起介绍的地点</h3>' + ''.join(_paragraph(event["text"]) for event in introductions)
         if item["status"] == "completed" and (receipt := item.get("share_receipt_event_id")):
-            href = root + "?" + urlencode({"demo_result": "clue-share-approved", "receipt_event_id": receipt})
+            href = root + "?" + urlencode({"done": "clue-share-approved", "receipt_event_id": receipt})
             proof += (f'<p><a class="button-link ghost" href="{escape(href, quote=True)}#keeper-clue-share-receipt">'
-                      '查看交接回执与可介绍的地点</a></p>')
+                      '查看交接记录与可介绍的地点</a></p>')
     elif kind == "npc_share":
         copy = item["snapshot"]
-        proof = '<h3>申请时的证言副本</h3>' + _paragraph(copy["text"])
-        proof += _paragraph("申请时的核验状态：" + NPC_STATUS_LABELS.get(copy.get("status"), "未登记"))
+        proof = '<h3>申请时的证言</h3>' + _paragraph(copy["text"])
+        proof += _paragraph("提出时：" + NPC_STATUS_LABELS.get(copy.get("status"), "没有记录"))
         proof += '<ul>' + ''.join(f'<li>{escape(str(note))}</li>' for note in copy.get("follow_up_notes", [])) + '</ul>'
     else:
         source = item["source_snapshot"]
-        proof = (f'<details><summary>核对申请时私人来源（第 {item["source_revision"]} 版，仅 Keeper 与本人可见）</summary>'
+        proof = (f'<details><summary>看他当时的笔记（第 {item["source_revision"]} 版，只有主持人和本人看得到）</summary>'
                  f'<h3>{escape(source["title"])}</h3>{_paragraph(source["text"])}</details>')
         if item.get("final"):
-            proof += '<h3>已交付的最终摘要</h3>' + _paragraph(item["final"]["title"]) + _paragraph(item["final"]["text"])
+            proof += '<h3>给出的内容</h3>' + _paragraph(item["final"]["title"]) + _paragraph(item["final"]["text"])
     for key in ["keeper_note", "reason"]:
-        if item.get(key): proof += '<p>Keeper 原因 / 备注：</p>' + _paragraph(item[key])
+        if item.get(key): proof += '<p>主持人原因 / 备注：</p>' + _paragraph(item[key])
     detail = '<p><strong>' + escape(item["decision_label"]) + '</strong></p><h3>调查员申请</h3>' + _paragraph(item["source_text"]) + proof + '<p class="helper">' + explanation + '</p>'
     allowed = snapshot.get("status") == "active" or kind != "clue_share" and snapshot.get("status") == "paused"
     if item["status"] != "pending" or read_only or not allowed:
-        return detail + '<p class="helper">这里只回顾保存的申请与决定；当前不能再次交付。</p>'
+        return detail + '<p class="helper">这里只是记录，不能再发一次。</p>'
     hidden = (f'<input type="hidden" name="operator_id" value="{escape(str(snapshot["keeper_id"]), quote=True)}" />'
               f'<input type="hidden" name="expected_state_version" value="{snapshot["state_version"]}" />')
-    fields = ('<label>Keeper 备注（可选）<textarea name="keeper_note" maxlength="300" rows="3"></textarea></label>' if kind == "clue_share" else '')
+    fields = ('<label>主持人备注（可选）<textarea name="keeper_note" maxlength="300" rows="3"></textarea></label>' if kind == "clue_share" else '')
     if kind == "notebook_share":
         title = item["excerpt_title"]
         fields = (f'<label>最终摘要标题<input name="title" aria-label="最终摘要标题" maxlength="80" required value="{escape(title, quote=True)}" /></label>'
                   f'<label>最终交流文本<textarea name="text" aria-label="最终交流文本" maxlength="600" rows="4" required>{escape(item["source_text"])}</textarea></label>')
-    consent = '<label><input type="checkbox" name="decision_confirmed" value="true" required />我已核对接收人和最终交付内容，确认本次决定</label>'
+    consent = '<input type="hidden" name="decision_confirmed" value="true" />'
     scenes = ""
     if kind == "clue_share":
         source_actor_id = str(item.get("source_actor_id") or "")
@@ -146,9 +146,9 @@ def render_collaboration_detail(session_id: str, snapshot: Mapping[str, Any], it
         scenes += render_clue_share_scene_choices(snapshot, source_actor_id=source_actor_id,
                                                  target_actor_ids=target_actor_ids,
                                                  requested_scene_ids=item.get("requested_scene_ids"))
-    approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{scenes}{consent}<button class="button-button" type="submit" name="decision" value="approve">批准本次交流</button></form>'
+    approve = f'<form class="form-stack collaboration-approval" method="post" action="{escape(action, quote=True)}">{hidden}{fields}{scenes}{consent}<button class="button-button" type="submit" name="decision" value="approve">同意</button></form>'
     reason = '<label>不批准原因<textarea name="reason" aria-label="不批准原因" maxlength="400" required></textarea></label>' if kind == "notebook_share" else fields if kind == "clue_share" else ''
-    reject = f'<details><summary>不批准这次交流</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不批准本次交流</button></form></details>'
+    reject = f'<details><summary>不批准这次交流</summary><form class="form-stack collaboration-rejection" method="post" action="{escape(action, quote=True)}">{hidden}{reason}{consent}<button class="button-button secondary" type="submit" name="decision" value="reject">不同意</button></form></details>'
     if kind == "clue_share" and (source_actor_id, item.get("clue_id")) in snapshot.get("missing_originals", ()):
         approve = "<p>请先找回原件，再批准整份分享。</p>"
     return detail + approve + reject
@@ -160,15 +160,15 @@ def _paragraph(text: str) -> str:
 
 async def read_collaboration_queue_form(request: Request, kind: str) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用完整待办中的交流审阅表单。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     data = bytearray()
     async for chunk in request.stream():
         data.extend(chunk)
-        if len(data) > 32 * 1024: raise ValueError("交流表单过长，尚未保存。")
+        if len(data) > 32 * 1024: raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     try:
         pairs = parse_qsl(data.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=22 if kind == "clue_share" else 8)
     except (UnicodeError, ValueError) as exc:
-        raise ValueError("交流表单编码或字段数量无效。") from exc
+        raise ValueError("这次没有保存。请刷新页面再试。") from exc
     limits = {"operator_id": 80, "expected_state_version": 12, "decision": 7, "decision_confirmed": 5}
     limits |= {"clue_share": {"keeper_note": 300}, "npc_share": {}, "notebook_share": {"title": 80, "text": 600, "reason": 400}}[kind]
     if kind == "clue_share":
@@ -177,9 +177,9 @@ async def read_collaboration_queue_form(request: Request, kind: str) -> dict[str
         limits.update({key: 5 for key, _ in pairs if key.startswith(SCENE_FIELD_PREFIX)
                        and 0 < len(key) - len(SCENE_FIELD_PREFIX) <= 120})
     if len({key for key, _ in pairs}) != len(pairs) or any(key not in limits or len(value) > limits[key] for key, value in pairs):
-        raise ValueError("交流表单含重复、不支持的字段或过长文本。")
+        raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     form = dict(pairs)
     if form.get("decision_confirmed") != "true":
-        raise ValueError("请明确核对对象与本次交流决定。")
+        raise ValueError("请选好给谁看，再决定同不同意。")
     keeper_prompt_version(form)
     return form

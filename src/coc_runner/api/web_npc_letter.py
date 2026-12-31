@@ -24,8 +24,8 @@ def _message(letter: AddressedReport) -> str:
 
 
 def _confirm(label: str, button: str) -> str:
-    return ('<label class="checkline"><input type="checkbox" name="confirmed" value="true" required> '
-            f'{label}</label><button class="button-button" type="submit">{button}</button></form>')
+    return ((f'<p class="helper">{escape(label)}</p>' if label else "") + '<input type="hidden" name="confirmed" value="true" />'
+            f'<button class="button-button" type="submit">{escape(button)}</button></form>')
 
 
 def keeper_letters(session: SessionState, values: Mapping[str, str]) -> dict[str, str]:
@@ -42,14 +42,14 @@ def keeper_letters(session: SessionState, values: Mapping[str, str]) -> dict[str
         action = f'{prefix}/{quote(task.task_id, safe="")}'
         if letter := task.letter:
             status = "已签收" if task.status == "reported" else (
-                "可在现场拆信" if can_open(session, task, letter.recipient) else "尚不能领取，核对地点、出勤和交付条件"
+                "可在现场拆信" if can_open(session, task, letter.recipient) else "现在还不能拿，看看地点和条件"
             )
-            attachment = " · 附关联线索" if letter.enclosure else " · 仅信件"
+            attachment = " · 附相关线索" if letter.enclosure else " · 只有信"
             body = (f'<p><strong>致 {people[letter.recipient]} · {status}</strong>{attachment}</p>'
                     f'<p class="meta-line">{_stamp(letter, sites[letter.scene_id])}</p>{_message(letter)}')
             if task.status == "rolled" and session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
                 body += (f'<form method="post" action="{action}/recall" autocomplete="off">{hidden}'
-                         + _confirm("撤回后保留原检定，可重新留信或改用其他方式。", "撤回留信"))
+                         + _confirm("收回之后，检定还算数，可以重新留信或换个办法。", "撤回留信"))
             controls[task.task_id] = body
             continue
         options = deposit_options(session, task)
@@ -69,17 +69,17 @@ def keeper_letters(session: SessionState, values: Mapping[str, str]) -> dict[str
                              f'随信交给本人：{escape(clue.title)}</label>'
                              f'<p class="meta-line">{escape(clue.text)}</p>')
         elif not task.succeeded:
-            enclosure = '<p>未达到难度，不能附线索。可以写下遇到的阻碍或下一条查访方向。</p>'
+            enclosure = '<p>检定没成功，不能给线索。可以写遇到的麻烦或下一步往哪查。</p>'
         expanded = " open" if current else ""
         controls[task.task_id] = (
             f'<details{expanded}><summary>在{escape(sites[site])}留信，等本人回来</summary>'
-            '<p>同伴留信后可以离开。收件人到现场亲自拆信才会收到内容，之前可撤回。</p>'
+            '<p>留了信就可以走。收信人到了那里拆开才看得到，之前可以收回。</p>'
             f'<form method="post" action="{action}/seal" autocomplete="off">{hidden}'
             f'<input type="hidden" name="scene_id" value="{escape(site)}">'
             f'<label>收件人<select name="recipient" required>{choices}</select></label>'
             '<label>信中原话<textarea name="message" rows="3" maxlength="600" required>'
             f'{escape(current.get("message", ""))}</textarea></label>{enclosure}'
-            + _confirm("已核对收件人、信件和附件，允许本人到场后拆信。", "封好留信") + '</details>'
+            + _confirm("", "封好留信") + '</details>'
         )
     return controls
 
@@ -110,7 +110,7 @@ def investigator_letters(session: SessionState, actor: str) -> tuple[str, str]:
                 f'<form method="post" action="{url}/open-letter" autocomplete="off"><p>{stamp}</p>'
                 f'<input type="hidden" name="letter_id" value="{letter.letter_id}">'
                 f'<input type="hidden" name="expected_state_version" value="{session.state_version}">'
-                + _confirm("这封信写给我，由我亲自领取。", "拆开留信")
+                + _confirm("", "拆开留信")
             )
     if not pending and not opened:
         return "", ""

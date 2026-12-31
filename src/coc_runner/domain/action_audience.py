@@ -23,23 +23,6 @@ def expands_source_action_audience(
     return any(not recipients.issubset(source_action_recipients(source, investigator_ids)) for source in sources)
 
 
-def default_draft_audience(
-    sources: Sequence[AuthoritativeAction], investigator_ids: Sequence[str],
-) -> tuple[VisibilityScope, list[str]]:
-    if not sources:
-        raise ValueError("draft_audience_requires_sources")
-    if all(source.visibility_scope == VisibilityScope.PUBLIC for source in sources):
-        return VisibilityScope.PUBLIC, []
-    common = set(investigator_ids)
-    for source in sources:
-        common.intersection_update(source_action_recipients(source, investigator_ids))
-    if not {source.actor_id for source in sources}.issubset(common):
-        raise ValueError("draft_audience_incompatible_sources")
-    recipients = [actor for actor in investigator_ids if actor in common]
-    scope = VisibilityScope.INVESTIGATOR_PRIVATE if len(recipients) == 1 else VisibilityScope.SHARED_SUBSET
-    return scope, recipients
-
-
 def _changed_ids(
     current: Collection[str], replacement: Collection[str], additions: Collection[str], removals: Collection[str],
 ) -> set[str]:

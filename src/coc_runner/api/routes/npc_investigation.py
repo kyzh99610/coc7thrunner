@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.dependencies import get_session_service
 from coc_runner.api.local_web_trust import session_role_from_request
-from coc_runner.api.routes.web_app import _demo_loop_redirect, _exception_status_code, _render_app_keeper_from_service
+from coc_runner.api.routes.web_app import _redirect_with_result, _exception_status_code, _render_app_keeper_from_service
 from coc_runner.application.npc_investigation import (
     cancel_npc_investigation, change_letter, dispatch_npc_searches, report_npc_investigation, roll_npc_investigation, start_npc_investigation,
     resume_npc_investigation, review_companion_care, send_npc_midway_message, suspend_npc_investigation,
@@ -22,7 +22,7 @@ from coc_runner.domain.models import (
     KeeperSeekRequest,
     KeeperNpcInvestigationReportRequest, KeeperNpcInvestigationStartRequest, KeeperNpcMidwayRequest,
 )
-from coc_runner.error_details import extract_error_detail
+from coc_runner.api.web_problems import explain
 from coc_runner.domain.scenario_authoring_limits import ROW_LIMITS
 
 
@@ -45,24 +45,24 @@ STEP_FIELDS = {"start": {"npc_id", "assignment", "skill", "skill_value", "diffic
 
 async def _read_form(request: Request, step: str) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用 NPC 调查表单。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 16 * 1024:
-            raise ValueError("NPC 调查表单过大。")
+            raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     try:
         limit = ROW_LIMITS["npc"] + len(BASE_FIELDS) if step == "dispatch" else 16
         pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=limit)
     except (ValueError, UnicodeError) as exc:
-        raise ValueError("NPC 调查表单编码或字段数量无效。") from exc
+        raise ValueError("这次没有保存。请刷新页面再试。") from exc
     fields = BASE_FIELDS | STEP_FIELDS[step]
     values = dict(pairs)
     if len(values) != len(pairs) or any(key not in fields and not (
         (step in {"report", "midway"} and key.startswith("recipient__"))
         or (step == "dispatch" and key.startswith("assign__") and values[key] == "true")
     ) for key in values):
-        raise ValueError("NPC 调查表单有重复或不支持的字段。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     return values
 
 
@@ -80,7 +80,7 @@ def _execute(service: SessionService, session_id: str, task_id: str, step: str, 
                   if key.startswith("recipient__") and value == "true"]
     if step == "seek":
         if fields.get("alone") not in {"yes", "no"}:
-            raise ValueError("请明确是否等对方落单。")
+            raise ValueError("请选要不要等对方落单。")
         arrange_visit(service, session_id, task_id, KeeperSeekRequest(
             **common, recipient=fields.get("recipient", ""), interval=int(fields.get("interval", "")),
             start=_minute(fields.get("start", "")), end=_minute(fields.get("end", "")), alone=fields["alone"] == "yes",
@@ -155,11 +155,11 @@ async def _submit(request: Request, service: SessionService, session_id: str, ta
     try:
         fields = await _read_form(request, step)
         await run_in_threadpool(_execute, service, session_id, task_id, step, fields)
-        response = _demo_loop_redirect(f'/app/sessions/{quote(session_id, safe="")}/keeper', result=f"npc-investigation-{step}",
+        response = _redirect_with_result(f'/app/sessions/{quote(session_id, safe="")}/keeper', result=f"npc-investigation-{step}",
                                        fragment="keeper-companion-care" if step in {"care", "rest-rule"} else "keeper-npc-investigation")
     except (ValueError, PermissionError, LookupError, ConflictError) as exc:
         response = await run_in_threadpool(_render_app_keeper_from_service, service=service, session_id=session_id,
-            detail=extract_error_detail(exc), status_code=_exception_status_code(exc),
+            detail=explain(exc), status_code=_exception_status_code(exc),
             npc_investigation_values={**fields, "task_id": task_id, "step": step})
     response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "same-origin"})
     return response

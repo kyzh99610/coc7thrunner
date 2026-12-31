@@ -22,12 +22,12 @@ from coc_runner.domain.world_time import format_elapsed_minutes, format_world_ti
 
 async def read_group_travel_form(request: Request) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用主持台的同行确认表单。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 4096:
-            raise ValueError("同行确认表单过长，未移动任何人。")
+            raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     try:
         encoded = body.decode("utf-8")
         if re.search(r"%(?![0-9a-fA-F]{2})", encoded):
@@ -35,10 +35,10 @@ async def read_group_travel_form(request: Request) -> dict[str, str]:
         pairs = parse_qsl(encoded, keep_blank_values=True, strict_parsing=True,
                           errors="strict", max_num_fields=9)
     except (UnicodeError, ValueError) as exc:
-        raise ValueError("同行确认表单无效，未移动任何人。") from exc
+        raise ValueError("这次没有保存。请刷新页面再试。") from exc
     result = dict(pairs)
     if len(result) != len(pairs):
-        raise ValueError("同行确认表单含重复字段，未移动任何人。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     return result
 
 
@@ -53,9 +53,9 @@ def render_travel_request_selector(scenes: Sequence[dict[str, Any]], *, current_
     if not options:
         return ""
     return f"""
-      <label>请求前往已知地点（可选）
-        <select name="travel_destination_scene_id"><option value="">不指定目的地</option>{options}</select>
-        <span class="helper">请在上方写你想怎么走。选择地点后，这条声明仅你和 Keeper 可见，不会立即移动。探索未知地点或引用材料时，只写自由行动，不选择此项。</span>
+      <label>去哪里
+        <select name="travel_destination_scene_id"><option value="">留在这里</option>{options}</select>
+        <span class="helper">主持人同意后才会动身。只有你和主持人看得到。</span>
       </label>
     """
 
@@ -64,8 +64,8 @@ def render_pending_travel_reference(pending: dict[str, Any]) -> str:
     reference = recorded_travel_request(pending)
     if reference is None:
         return ""
-    return (f'<p class="helper">请求前往：<strong>{escape(reference["destination_title"])}</strong>'
-            '。Keeper 确认前，你仍在原地点。</p>')
+    return (f'<p class="helper">想去：<strong>{escape(reference["destination_title"])}</strong>'
+            '。主持人同意前，你还在原地。</p>')
 
 
 def _travel_times(session: SessionState) -> dict[tuple[str, str], int]:
@@ -86,10 +86,10 @@ def _timing_forecast(session: SessionState, minutes: int, *, departure: str) -> 
         return f'<p class="helper keeper-travel-timing">参考路程：{duration}。<a href="#keeper-world-time">设置游戏内时钟</a>后可估算到达时刻。</p>'
     date = game_calendar_date(clock.calendar_day_one, arrival.game_day) if clock else None
     time = escape(format_world_time(game_day=arrival.game_day, minute_of_day=arrival.minute_of_day, calendar_date=date))
-    events = (f' <a href="#keeper-timed-plot">抵达前有 {arrival.pending_before_arrival} 条固定事件待核对</a>'
-              '（含已到点的事件）。' if arrival.pending_before_arrival else '')
+    events = (f' <a href="#keeper-timed-plot">抵达前有 {arrival.pending_before_arrival} 件事到点了</a>'
+              '（包括已经到时间的）。' if arrival.pending_before_arrival else '')
     return (f'<p class="helper keeper-travel-timing">{departure}，预计 {duration}，{time} 抵达。{events}'
-            '先核对经过的游戏内时间；查看预估不移动任何人，也不推进时钟。</p>')
+            '先看要花多久。</p>')
 
 
 def _regroup_timing(
@@ -98,10 +98,10 @@ def _regroup_timing(
     notes = "".join(f'<li>{escape(label)}：{escape(format_elapsed_minutes(minutes)) if minutes is not None else "未填写"}</li>'
                     for label, minutes in origins)
     shared = parallel_travel_minutes(minutes for _, minutes in origins)
-    estimate = (_timing_forecast(session, shared, departure="若所列各组同时从现在出发，按最长一段估算")
-                if shared is not None else '<p class="helper">有出发地尚无路程参考，不推算全部会合时间。</p>')
+    estimate = (_timing_forecast(session, shared, departure="大家现在一起出发，按最远的算")
+                if shared is not None else '<p class="helper">有人的路程不知道，算不出总时间。</p>')
     return '<div class="keeper-regroup-timing"><ul>' + notes + '</ul>' + estimate + (
-        '<p class="helper">只选部分人，或各组在不同时刻出发时，请按实际安排重新核对。</p></div>'
+        '<p class="helper">只选了几个人，或分头出发时，时间要重新算。</p></div>'
     )
 
 
@@ -120,13 +120,13 @@ def _render_group_confirmation(
     summary = (f"分头抵达会合：{destination}" if is_regroup
                else f"一起前往：{escape(origin_title)} → {destination}")
     legend = ("选择来自至少两处出发地、并各自提出相同目的地的调查员" if is_regroup
-              else "选择已各自提出请求的同行者（至少 2 人）")
-    confirmation = ("我已核对所选调查员都已各自请求前往此处，确认他们分别抵达后会合" if is_regroup
-                    else "我已核对每名选中调查员都同意一起前往")
-    button = "确认所选调查员分别抵达会合" if is_regroup else "确认所选调查员一起抵达"
-    helper = ("这不是一起出发。会合说明只写抵达后共同得知的情况，不写各人的出发地、原请求或私有线索。"
-              if is_regroup else "只写同行者可以共同得知的内容。各自原来的请求仍然私密；留守者不会移动。")
-    audience = "仅会合者可见" if is_regroup else "仅同行者可见"
+              else "选一起走的人（至少 2 人，都要自己提过）")
+    confirmation = ("他们都要去这里，到了会合" if is_regroup
+                    else "选中的人都同意一起去")
+    button = "分头到达，会合" if is_regroup else "一起到达"
+    helper = ("会合说明只写到了之后大家都知道的事。"
+              if is_regroup else "写同行的人都能知道的内容。")
+    audience = "只有会合的人看得到" if is_regroup else "只有同行的人看得到"
     return f"""
       <details class="list-card">
         <summary>{summary}</summary>
@@ -138,7 +138,7 @@ def _render_group_confirmation(
           <fieldset><legend>{legend}</legend>{checkboxes}</fieldset>
           <label>共同抵达说明（{audience}）<input name="reason" required maxlength="200" /></label>
           <p class="helper">{helper}</p>
-          <label class="checkbox-row"><input type="checkbox" name="group_travel_confirmed" value="true" required />{confirmation}</label>
+          <input type="hidden" name="group_travel_confirmed" value="true" />
           <button type="submit" class="button-button secondary">{button}</button>
         </form>
       </details>
@@ -166,7 +166,7 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
         details = f'<strong>{escape(names[actor_id])} 请求前往 {title}</strong><p>{escape(row["text"])}</p>'
         origin = investigator_scene(session, actor_id)
         if minutes := travel_times.get((origin.scene_id, scene_id)):
-            details += _timing_forecast(session, minutes, departure="若现在出发")
+            details += _timing_forecast(session, minutes, departure="现在出发的话")
         ready = (
             pending_counts[actor_id] == 1 and action_id not in blocked
             and can_use_direct_travel_confirmation(session, actor_id, scene_id)
@@ -182,20 +182,20 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
                 <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
                 <input type="hidden" name="expected_state_version" value="{session.state_version}" />
                 <input type="hidden" name="source_player_action_id" value="{escape(action_id, quote=True)}" />
-                <label>抵达说明（仅该调查员可见）<input name="reason" required maxlength="200" /></label>
-                <label class="checkbox-row"><input type="checkbox" name="transition_confirmed" value="true" required />我已裁定此人的请求，只移动这名调查员</label>
-                <button type="submit" class="button-button secondary">确认按请求抵达</button>
+                <label>到了之后看到什么（只有本人看得到）<input name="reason" required maxlength="200" /></label>
+                <input type="hidden" name="transition_confirmed" value="true" />
+                <button type="submit" class="button-button secondary">到达</button>
               </form>
             """
         else:
-            details += '<p class="helper">暂不能按原请求直接抵达；请先核对地点、待裁定行动或冲突，再用下方手动处理。</p>'
+            details += '<p class="helper">现在不能直接过去，请在下面手动安排。</p>'
         cards.append(f'<article class="list-card">{details}</article>')
     if not cards:
         return ""
     together = "".join(
         _render_group_confirmation(session, origin_title=group_titles[key][0], destination_title=group_titles[key][1],
                                    choices=choices,
-                                   timing_html=_timing_forecast(session, travel_times[key], departure="若同路现在出发")
+                                   timing_html=_timing_forecast(session, travel_times[key], departure="一起现在出发的话")
                                    if key in travel_times else "")
         for key, choices in groups.items() if 2 <= len(choices) <= 4
     )
@@ -213,7 +213,7 @@ def render_keeper_travel_requests(session: SessionState, turn_status: dict[str, 
     return f"""
       <div id="keeper-travel-requests">
         <h5>调查员的前往请求</h5>
-        <p class="helper">以下都是私下提交给 Keeper 的声明。可单独确认；同地同路可一起前往，不同出发地可在同一目的地会合。所有选中者须已各自提交请求。</p>
+        <p class="helper">他们各自说要去别处。同路的可以一起走。</p>
         {together}
         {regroup}
         {"".join(cards)}

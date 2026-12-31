@@ -3,7 +3,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -55,6 +55,11 @@ class SqlAlchemyInvestigatorWorkCopyRepository:
                 .order_by(InvestigatorWorkCopyRecord.updated_at.desc(), InvestigatorWorkCopyRecord.draft_id)
             )]
 
+    def delete(self, owner: str, draft_id: str) -> bool:
+        with self._session_factory.begin() as db:
+            return bool(db.execute(delete(InvestigatorWorkCopyRecord).where(
+                InvestigatorWorkCopyRecord.draft_id == draft_id, InvestigatorWorkCopyRecord.owner_hash == owner)).rowcount)
+
     def save(self, owner: str, draft_id: str, expected_revision: int,
              content: InvestigatorWorkCopy) -> SavedInvestigatorWorkCopy:
         try:
@@ -62,17 +67,17 @@ class SqlAlchemyInvestigatorWorkCopyRepository:
                 row = db.get(InvestigatorWorkCopyRecord, draft_id)
                 if row is not None:
                     if row.owner_hash != owner:
-                        raise LookupError("人物草稿不存在或不属于当前浏览器。")
+                        raise LookupError("人物这份草稿不在这个浏览器里。")
                     if expected_revision > row.revision:
                         raise ConflictError("草稿版本无效，请从人物草稿库重新打开。")
                     if self._item(row).content == content:
                         return self._item(row)
                     if self._item(row).content.fields["creation_request_id"] != content.fields["creation_request_id"]:
-                        raise ConflictError("人物草稿身份不能替换；请创建另一张人物卡。")
+                        raise ConflictError("这是另一张人物卡，请新建一份。")
                 now = datetime.now(timezone.utc)
                 if row is None:
                     if expected_revision != 0:
-                        raise ConflictError("人物草稿已变化或不存在，请从草稿库重新打开。")
+                        raise ConflictError("人物这份草稿变过或删掉了，请从“我的剧本”重新打开。")
                     row = InvestigatorWorkCopyRecord(draft_id=draft_id, owner_hash=owner,
                         revision=1, content_json=content.model_dump_json(), created_at=now, updated_at=now)
                     db.add(row)
@@ -85,11 +90,11 @@ class SqlAlchemyInvestigatorWorkCopyRepository:
                     ).values(revision=expected_revision + 1, content_json=content.model_dump_json(), updated_at=now),
                         execution_options={"synchronize_session": False})
                     if result.rowcount != 1:
-                        raise ConflictError("另一标签页已保存新版本；本页内容未覆盖新版本。")
+                        raise ConflictError("这份草稿在另一个窗口里改过了。")
                     db.refresh(row)
                 return self._item(row)
         except IntegrityError as exc:
             existing = self.get(owner, draft_id)
             if existing is not None and existing.content == content:
                 return existing
-            raise ConflictError("另一标签页已保存此人物草稿；未覆盖。") from exc
+            raise ConflictError("这份草稿在别的页面存过了，这里没有保存。") from exc

@@ -20,12 +20,12 @@ _Ref = TypeVar("_Ref", int, str)
 def check_ending_priorities(priorities: Iterable[int | None]) -> None:
     ranked = [value for value in priorities if value is not None]
     if len(ranked) != len(set(ranked)):
-        raise ValueError("结局推荐顺位不能重复；不参与推荐的结局请留空。")
+        raise ValueError("结局的推荐顺序不能重复，不推荐的请留空。")
 
 
 def check_afterword_refs(refs: list[_Ref], choices: set[_Ref], excluded: list[_Ref]) -> None:
     if len(set(refs)) != len(refs) or not set(refs) <= choices:
-        raise ValueError("个人后日谈须引用不同的单人声明或现场小组声明结果。")
+        raise ValueError("个人后日谈要对应不同的个人决定。")
     if set(refs).intersection(excluded):
         raise ValueError("个人后日谈不能引用本结局已排除的结果。")
 
@@ -41,4 +41,4 @@ PersonalEpilogues = Annotated[
 
 def validate_personal_epilogue_recipients(epilogues: PersonalEpilogues, human_investigator_ids: set[str]) -> None:
     if not epilogues.keys() <= human_investigator_ids:
-        raise ValueError("个人尾声只能交给本场的真人调查员；请重新核对接收者。")
+        raise ValueError("个人尾声只能给本局的调查员，请重新选。")

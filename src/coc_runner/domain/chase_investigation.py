@@ -31,7 +31,7 @@ def ordinary_chase_action_slot(
 ) -> ChaseActionContext | None:
     if not (is_positioned_chase_participant(session, actor_id) or is_positioned_chase_quarry(session, actor_id)):
         if cost != 1:
-            raise ValueError("AP 消耗只用于当前定位式追逐参与者。")
+            raise ValueError("只有正在追逐的人才用行动点。")
         return None
     chase = session.chase_context
     assert chase is not None
@@ -39,12 +39,12 @@ def ordinary_chase_action_slot(
         raise ValueError("只能在本人的定位式追逐行动位指定操作检定。")
     validate_chase_investigator(session, actor_id)
     if chase.pending_investigator_npc_melee_attack or chase.pending_investigator_npc_firearm_attack:
-        raise ConflictError("请先结算已经声明的追逐攻击。")
+        raise ConflictError("先把追逐里的攻击处理完。")
     if any(state.pending_damage_context is not None for state in session.character_states.values()):
-        raise ConflictError("请先结算待处理伤害，再预留追逐操作。")
+        raise ConflictError("还有伤害没算，算完再行动。")
     actor = chase_action_point_pool(chase, actor_id)
     if not 1 <= cost <= actor.movement_actions_remaining:
-        raise ValueError("当前行动点不足以预留本次操作；不会借用下一轮 AP。")
+        raise ValueError("行动点不够。")
     return {"chase_id": chase.chase_id, "round_number": chase.round_number, "actor_id": actor_id,
             "position": chase.quarry_position if actor_id == chase.quarry_id else actor.position,
             "action_points_before": actor.movement_actions_remaining,
@@ -54,7 +54,7 @@ def ordinary_chase_action_slot(
 def chase_action_point_pool(chase: ChaseContext, actor_id: str) -> ChasePursuerState | ChaseQuarryTurn:
     if actor_id == chase.quarry_id and chase.quarry_kind == 'investigator':
         if chase.quarry_turn is None or chase.quarry_turn.round_number != chase.round_number:
-            raise ConflictError('被追逐调查员的行动位尚未建立或已经变化。')
+            raise ConflictError("被追逐调查员的行动位还没建立或已经变化。")
         return chase.quarry_turn
     actor = next((entry for entry in chase.pursuers if entry.actor_id == actor_id), None)
     if actor is None or not actor.qualified or actor_id in chase.withdrawn_actor_ids:
@@ -67,11 +67,11 @@ def validate_chase_action_reservation(
 ) -> None:
     integer_fields = ('round_number', 'position', 'action_points_before', 'action_point_cost', 'action_points_after')
     if not isinstance(slot, dict) or any(type(slot.get(key)) is not int for key in integer_fields):
-        raise ConflictError("预留操作的结构记录无效，请先核对存档。")
+        raise ConflictError("存档里的追逐记录对不上，请到启动器里检查存档。")
     chase = session.chase_context
     if (not (is_positioned_chase_participant(session, actor_id) or is_positioned_chase_quarry(session, actor_id)) or chase is None
             or chase.status != ChaseStatus.ACTIVE or chase.current_turn_actor_id != actor_id):
-        raise ConflictError("追逐行动位已改变，不能执行或返还旧操作的预留。")
+        raise ConflictError("追逐已经往前走了，这次操作不算了。")
     actor = chase_action_point_pool(chase, actor_id)
     position = chase.quarry_position if actor_id == chase.quarry_id else actor.position
     budget = chase.quarry_movement_actions_per_round if actor_id == chase.quarry_id else actor.movement_actions_per_round
@@ -81,7 +81,7 @@ def validate_chase_action_reservation(
             or not 1 <= slot.get('action_point_cost', 0) <= 12
             or slot.get('action_points_before') != actor.movement_actions_remaining + slot['action_point_cost']
             or slot['action_points_before'] > budget):
-        raise ConflictError("预留操作的轮次、位置或 AP 已改变，请先核对存档。")
+        raise ConflictError("追逐已经往前走了，请看一眼现在的位置再做。")
 
 
 def is_positioned_chase_quarry(session: SessionState, actor_id: str) -> bool:
@@ -93,4 +93,4 @@ def is_positioned_chase_quarry(session: SessionState, actor_id: str) -> bool:
 
 def reject_unbound_chase_check(session: SessionState, actor_id: str) -> None:
     if is_positioned_chase_participant(session, actor_id) or is_positioned_chase_quarry(session, actor_id):
-        raise ValueError("追逐中的其他操作需由 Keeper 在你的行动位指定单项检定并预留 AP；不能免费掷骰。")
+        raise ValueError("追逐中想做别的，要轮到你时请主持人安排检定。")

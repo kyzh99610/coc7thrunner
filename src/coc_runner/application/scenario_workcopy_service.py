@@ -12,6 +12,7 @@ from coc_runner.domain.scenario_workcopy import (
 class ScenarioWorkCopyRepository(Protocol):
     def get(self, owner: str, draft_id: str) -> SavedScenarioWorkCopy | None: ...
     def list(self, owner: str) -> list[SavedScenarioWorkCopy]: ...
+    def delete(self, owner: str, draft_id: str) -> bool: ...
     def save(self, owner: str, draft_id: str, expected_revision: int, content: ScenarioWorkCopy) -> SavedScenarioWorkCopy: ...
 
 
@@ -22,21 +23,25 @@ class ScenarioWorkCopyService:
     @staticmethod
     def _owner(token: str) -> str:
         if not re.fullmatch(r"[0-9a-f]{64}", token):
-            raise PermissionError("请先打开剧本编写台，再保存或读取私有草稿。")
+            raise PermissionError("还没有草稿。先写一个新的。")
         return hashlib.sha256(token.encode("ascii")).hexdigest()
 
     def get(self, token: str, draft_id: str) -> SavedScenarioWorkCopy:
         item = self.repository.get(self._owner(token), draft_id)
         if item is None:
-            raise LookupError("草稿不存在或不属于当前浏览器；请从自己的草稿库打开。")
+            raise LookupError("这份草稿不在这个浏览器里，或者已经删掉了。")
         return item
 
     def list(self, token: str) -> list[SavedScenarioWorkCopy]:
         return self.repository.list(self._owner(token))
 
+    def delete(self, token: str, draft_id: str) -> None:
+        if not self.repository.delete(self._owner(token), draft_id):
+            raise LookupError("这份草稿已经不在了。")
+
     def save(self, token: str, draft_id: str, revision: int, form: dict[str, str]) -> SavedScenarioWorkCopy:
         if not re.fullmatch(r"[0-9a-f]{32}", draft_id) or revision < 0:
-            raise ValueError("草稿标识或版本无效，请重新打开编写台。")
+            raise ValueError("页面不是最新的，请从“我的剧本”重新打开。")
         allowed = workcopy_field_limits()
         # These optional writing fields have no non-empty defaults. Preserve empty row IDs via *_order.
         optional_fields = ("_keeper_note", "_additional_sources", "_player_handout", "_previous_search", "_after_result",

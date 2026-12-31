@@ -5,12 +5,11 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from coc_runner.domain.errors import ConflictError, StoredSessionUnreadable
-from coc_runner.domain.keeper_review_workcopy import KeeperReviewCopyExpectation
 from coc_runner.domain.personal_memory import reset_stale_offers
 from coc_runner.domain.npc_midway import reset_stale_replies
 from coc_runner.domain.npc_letter import reset_stale_letters
@@ -32,9 +31,12 @@ from coc_runner.domain.rollback import (
 )
 from coc_runner.domain.session_autosave import AutosaveSummary, StoredAutosave
 from coc_runner.infrastructure.models import (
+    InvestigatorActionWorkCopyRecord,
     KeeperReviewWorkCopyRecord,
     SessionCheckpointRecord,
     SessionRecord,
+    SessionRoleAccessRecord,
+    SessionRoleCredentialRecord,
     SessionSnapshotRecord,
 )
 from coc_runner.infrastructure.session_lineage import follow_up_evidence
@@ -43,9 +45,6 @@ from coc_runner.infrastructure.stored_session_payload import read_stored_session
 
 class SessionRepository(Protocol):
     def create(self, session: SessionState, *, reason: str) -> None:
-        ...
-
-    def list_sessions(self) -> list[SessionState]:
         ...
 
     def list_session_ids(self) -> list[str]:
@@ -62,6 +61,9 @@ class SessionRepository(Protocol):
     def get(self, session_id: str) -> SessionState | None:
         ...
 
+    def current_version(self, session_id: str) -> int | None:
+        ...
+
     def list_autosaves(
         self, session_id: str, *, before: str | None = None, limit: int = 21,
     ) -> list[AutosaveSummary]:
@@ -72,7 +74,6 @@ class SessionRepository(Protocol):
 
     def save(
         self, session: SessionState, *, reason: str, expected_version: int,
-        review_copy: KeeperReviewCopyExpectation | None = None,
     ) -> None:
         ...
 
@@ -95,6 +96,9 @@ class SessionRepository(Protocol):
         ...
 
     def delete_checkpoint(self, source_session_id: str, checkpoint_id: str) -> None:
+        ...
+
+    def delete(self, session_id: str) -> None:
         ...
 
 
@@ -148,7 +152,7 @@ class SqlAlchemySessionRepository:
         ).scalar_one_or_none()
         if (parent is None or parent.current_version != continuity.previous_session_version
                 or parent.status != "completed"):
-            raise ConflictError("来源场次已变化或缺失；请刷新并重新核对人物状态与队伍，没有创建下一场。")
+            raise ConflictError("上一场的记录变了，没有创建下一场。请刷新再试。")
         evidence = follow_up_evidence(db, continuity.previous_session_id)
         if evidence.linked_ids:
             raise ConflictError("follow_up_session_already_exists")
@@ -162,20 +166,16 @@ class SqlAlchemySessionRepository:
                 return None
             return self._read_current(record)
 
+    def current_version(self, session_id: str) -> int | None:
+        """The stored version alone, cheap enough to ask several times a second."""
+        with self.session_factory() as db:
+            return db.scalar(select(SessionRecord.current_version).where(SessionRecord.session_id == session_id))
+
     @staticmethod
     def _read_current(record: SessionRecord) -> SessionState:
         return read_stored_session(record.session_json, session_id=record.session_id,
                                    state_version=record.current_version,
                                    header=(record.status, record.language_preference))
-
-    def list_sessions(self) -> list[SessionState]:
-        with self.session_factory() as db:
-            statement = (
-                select(SessionRecord)
-                .order_by(SessionRecord.updated_at.desc(), SessionRecord.session_id.desc())
-            )
-            records = db.execute(statement).scalars().all()
-            return [self._read_current(record) for record in records]
 
     def list_session_ids(self) -> list[str]:
         with self.session_factory() as db:
@@ -187,7 +187,7 @@ class SqlAlchemySessionRepository:
         self, session_id: str, *, before: str | None = None, limit: int = 21,
     ) -> list[AutosaveSummary]:
         if not 1 <= limit <= 50:
-            raise ValueError("自动存档每页数量必须在 1 到 50 之间。")
+            raise ValueError("自动存档每页数量要在 1 到 50 之间。")
         with self.session_factory() as db:
             statement = select(
                 SessionSnapshotRecord.snapshot_id, SessionSnapshotRecord.session_id,
@@ -267,7 +267,6 @@ class SqlAlchemySessionRepository:
 
     def save(
         self, session: SessionState, *, reason: str, expected_version: int,
-        review_copy: KeeperReviewCopyExpectation | None = None,
     ) -> None:
         if session.state_version != expected_version + 1:
             raise ValueError(
@@ -291,13 +290,6 @@ class SqlAlchemySessionRepository:
                         updated_at=now,
                     )
                 )
-                if review_copy is not None:
-                    # Check the independent editor revision in the same write that publishes the review.
-                    copy_revision = select(KeeperReviewWorkCopyRecord.revision).where(
-                        KeeperReviewWorkCopyRecord.session_id == session.session_id,
-                        KeeperReviewWorkCopyRecord.draft_id == review_copy.draft_id,
-                    ).scalar_subquery()
-                    statement = statement.where(func.coalesce(copy_revision, 0) == review_copy.revision)
                 result = db.execute(statement)
                 if result.rowcount != 1:
                     current_version = db.execute(
@@ -307,8 +299,6 @@ class SqlAlchemySessionRepository:
                     ).scalar_one_or_none()
                     if current_version is None:
                         raise LookupError(f"session {session.session_id} was not found")
-                    if review_copy is not None and current_version == expected_version:
-                        raise ConflictError('keeper_review_copy_changed')
                     raise ConflictError(
                         f"expected session version {expected_version}, found {current_version}"
                     )
@@ -524,6 +514,27 @@ class SqlAlchemySessionRepository:
             if record is None:
                 raise LookupError(f"checkpoint {checkpoint_id} was not found")
             db.delete(record)
+
+    def delete(self, session_id: str) -> None:
+        """Remove one campaign with its saves, drafts and join codes. A later part must go first."""
+        try:
+            with self.session_factory.begin() as db:
+                if db.get_bind().dialect.name == "sqlite":
+                    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                if db.get(SessionRecord, session_id) is None:
+                    raise LookupError(f"session {session_id} was not found")
+                if follow_up_evidence(db, session_id).linked_ids:
+                    raise ConflictError("session_delete_has_follow_up")
+                for owner in (
+                    InvestigatorActionWorkCopyRecord.session_id, KeeperReviewWorkCopyRecord.session_id,
+                    SessionCheckpointRecord.source_session_id, SessionSnapshotRecord.session_id,
+                    SessionRoleCredentialRecord.session_id, SessionRoleAccessRecord.session_id,
+                    SessionRecord.session_id,
+                ):
+                    db.execute(delete(owner.class_).where(owner == session_id))
+        except OperationalError as exc:
+            self._raise_if_sqlite_busy(exc)
+            raise
 
     @staticmethod
     def _serialize_session(session: SessionState) -> str:

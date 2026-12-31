@@ -25,7 +25,7 @@ def record_copy_change(
     elif step.owner != operator:
         raise PermissionError("只能重查自己的原件。")
     if not any(p.actor_id == step.owner and p.kind == ParticipantKind.HUMAN for p in session.participants):
-        raise ValueError("请核对这份资料的持有人。")
+        raise ValueError("请重新选是谁的资料。")
     active = missing_copies(session)
     key = (step.owner, step.clue_id)
     if step.choice == "lose":
@@ -34,10 +34,10 @@ def record_copy_change(
     else:
         current = active.get(key)
         if not current or step.clue_id not in known_handout_ids(session, step.owner):
-            raise ValueError("请核对原件状态。")
+            raise ValueError("这份原件的情况变了，请刷新再试。")
         current.apply(step)
         if step.choice in {"search", "recover"} and not at_source(session, step.owner, step.site):
-            raise ConflictError("须由当事人在指定出处重查。请在自由调查时到场，或请守秘人核对其他补发途径。")
+            raise ConflictError("要本人回到原来的地方去找，或请主持人补发。")
 
     # Leave room to settle or withdraw every outstanding request, even in a very long case.
     reserved = sum(1 + int(bool(case.request)) for case in active.values())
@@ -46,7 +46,7 @@ def record_copy_change(
     else:
         reserved += 1
     if len(session.handout_changes) + 1 + reserved > MAX_CHANGES:
-        raise ValueError("本案资料重查记录已满，已有遗失仍可由守秘人另行补发。")
+        raise ValueError("重找次数用完了，主持人可以直接补发。")
 
     now = datetime.now(timezone.utc)
     session.handout_changes.append(step)

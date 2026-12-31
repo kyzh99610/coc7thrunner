@@ -21,6 +21,10 @@ class ParsedMultipartFileUpload:
     size_bytes: int
 
 
+def _size(limit: int) -> str:
+    return f"{limit // (1024 * 1024)} MB" if limit >= 1024 * 1024 else f"{limit // 1024} KB"
+
+
 def _upload_error(
     code: str,
     message: str,
@@ -60,7 +64,7 @@ async def read_single_multipart_file(
     ):
         raise _upload_error(
             f"{error_code_prefix}_invalid_content_type",
-            f"请选择一个本地{file_label}后再导入。",
+            f"请先选一个{file_label.strip()}再导入。",
             scope=error_scope,
             field_name=field_name,
         )
@@ -73,14 +77,14 @@ async def read_single_multipart_file(
         except ValueError as exc:
             raise _upload_error(
                 f"{error_code_prefix}_invalid_length",
-                "上传请求长度无效，未读取或保存文件。",
+                "文件没有传完，请重新选择再试。",
                 scope=error_scope,
                 field_name=field_name,
             ) from exc
         if declared_length < 0 or declared_length > envelope_limit:
             raise _upload_error(
                 f"{error_code_prefix}_too_large",
-                f"{file_label}不能超过 {max_file_bytes // (1024 * 1024)} MiB。",
+                f"{file_label}不能超过 {_size(max_file_bytes)}。",
                 scope=error_scope,
                 field_name=field_name,
             )
@@ -90,7 +94,7 @@ async def read_single_multipart_file(
         if len(body) + len(chunk) > envelope_limit:
             raise _upload_error(
                 f"{error_code_prefix}_too_large",
-                f"{file_label}不能超过 {max_file_bytes // (1024 * 1024)} MiB。",
+                f"{file_label}不能超过 {_size(max_file_bytes)}。",
                 scope=error_scope,
                 field_name=field_name,
             )
@@ -101,7 +105,7 @@ async def read_single_multipart_file(
     except UnicodeEncodeError as exc:
         raise _upload_error(
             f"{error_code_prefix}_invalid_content_type",
-            "上传请求格式无效，未读取或保存文件。",
+            "文件没有传上来，请重新选择再试。",
             scope=error_scope,
             field_name=field_name,
         ) from exc
@@ -115,7 +119,7 @@ async def read_single_multipart_file(
     if not message.is_multipart() or message.defects:
         raise _upload_error(
             f"{error_code_prefix}_invalid_multipart",
-            "上传请求格式无效，未读取或保存文件。",
+            "文件没有传上来，请重新选择再试。",
             scope=error_scope,
             field_name=field_name,
         )
@@ -124,7 +128,7 @@ async def read_single_multipart_file(
     if len(parts) > DEFAULT_MAX_MULTIPART_PARTS or (file_only and len(parts) != 1):
         raise _upload_error(
             f"{error_code_prefix}_too_many_parts",
-            "上传请求包含过多字段，未读取或保存文件。",
+            "这次上传的内容不对，没有保存。",
             scope=error_scope,
             field_name=field_name,
         )
@@ -139,7 +143,7 @@ async def read_single_multipart_file(
     ):
         raise _upload_error(
             f"{error_code_prefix}_invalid_multipart",
-            "上传请求格式无效，未读取或保存文件。",
+            "文件没有传上来，请重新选择再试。",
             scope=error_scope,
             field_name=field_name,
         )
@@ -172,7 +176,7 @@ async def read_single_multipart_file(
     if uploaded_content_type not in allowed_content_types:
         raise _upload_error(
             f"{error_code_prefix}_invalid_file_type",
-            f"所选文件不是可识别的{file_label}。",
+            f"这不是{file_label}。",
             scope=error_scope,
             field_name=field_name,
         )
@@ -188,7 +192,7 @@ async def read_single_multipart_file(
     if len(file_bytes) > max_file_bytes:
         raise _upload_error(
             f"{error_code_prefix}_too_large",
-            f"{file_label}不能超过 {max_file_bytes // (1024 * 1024)} MiB。",
+            f"{file_label}不能超过 {_size(max_file_bytes)}。",
             scope=error_scope,
             field_name=field_name,
         )

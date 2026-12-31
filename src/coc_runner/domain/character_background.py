@@ -39,12 +39,12 @@ def validate_creation_background(
     missing = missing_creation_background(values)
     if override_confirmed:
         if len((override_reason or "").strip()) < 8:
-            raise ValueError("背景例外必须填写至少 8 个字的 campaign 人工裁定理由。")
+            raise ValueError("请写明为什么可以不填完背景（至少 8 个字）。")
     elif missing:
-        raise ValueError("人物背景尚缺：" + "、".join(missing)
-                         + "。可先保存未完成人物卡；定稿前请补齐，或由 Keeper 明确确认本团背景例外。")
+        raise ValueError("人物背景还缺：" + "、".join(missing)
+                         + "。没写完可以先留着草稿。")
     elif override_reason:
-        raise ValueError("填写背景例外理由后，仍须由 Keeper 明确确认本团裁定。")
+        raise ValueError("写了理由，还要勾选确认。")
 
 
 class CharacterBackground(BaseModel):
@@ -111,12 +111,12 @@ class BackgroundDossier(BaseModel):
         previous = self.initial
         times = [item.created_at for item in self.revisions]
         if any(time.utcoffset() is None for time in times) or times != sorted(times):
-            raise ValueError("背景修订时间必须带时区，并按先后保留。")
+            raise ValueError("背景修订时间要带时区，并按先后保留。")
         if len({item.revision_id for item in self.revisions}) != len(self.revisions):
             raise ValueError("背景修订记录不能重复。")
         for revision in self.revisions:
             if previous == revision.final:
-                raise ValueError("背景修订必须包含实际变化。")
+                raise ValueError("背景修订要包含实际变化。")
             previous = revision.final
         return self
 
@@ -126,14 +126,14 @@ def amend_background(
     session_id: str, scenario_title: str, now: datetime, language: str,
 ) -> tuple[BackgroundDossier, BackgroundRevision, list[str]]:
     if not request.player_agreement_confirmed or not request.amendment_confirmed:
-        raise ValueError("请先与玩家核对并取得同意，再由 Keeper 明确确认背景修订。")
+        raise ValueError("要先和玩家说好，再勾选确认。")
     original = dossier or BackgroundDossier()
     changed = [field for field in BACKGROUND_LABELS
                if getattr(original.current, field) != getattr(request.final, field)]
     if not changed:
         raise ValueError("背景没有变化，未写入新修订。")
     if len(original.revisions) >= 128:
-        raise ValueError("此人物已保留 128 次背景修订；不会覆盖或丢弃旧记录。")
+        raise ValueError("背景改过太多次了，不能再改。")
     revision = BackgroundRevision(
         session_id=session_id, scenario_title=scenario_title, operator_id=request.operator_id,
         created_at=now, language_preference=language, final=request.final, reason=request.reason,

@@ -4,22 +4,13 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from coc_runner.domain.action_audience import expands_source_action_audience
 from coc_runner.domain.document_consultation import unseen_consultation_steps
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.environmental_damage import environmental_damage_source_ids
 from coc_runner.domain.player_declaration import is_keeper_declaration_author
 from coc_runner.domain.turn_evidence import (
-    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE as KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
-    KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE as KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE,
-    KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE as KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
-    KEEPER_NARRATION_ACTION_TYPE,
-    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE as KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
-    KEEPER_SCENE_TRANSITION_ACTION_TYPE as KEEPER_SCENE_TRANSITION_ACTION_TYPE,
-    PLAYER_DECLARATION_ACTION_TYPE,
-    action_resolved_player_action_ids as action_resolved_player_action_ids,
-    extract_source_player_action_ids,
+    KEEPER_NARRATION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE, extract_source_player_action_ids,
     resolved_player_action_ids,
 )
 from coc_runner.domain.scenario_beat_outcome import REMOTE_NARRATION_REBASE_KEY
@@ -27,7 +18,13 @@ from coc_runner.domain.models import (
     ActorType,
     AuthoritativeAction,
     AuthoritativeActionSource,
+    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
     ParticipantKind,
     ParticipantAttendanceStatus,
     ReviewStatus,
@@ -35,10 +32,21 @@ from coc_runner.domain.models import (
     SessionState,
     VisibilityScope,
 )
-from coc_runner.application.push_check_workflow import effective_rule_check_receipt
+from coc_runner.domain.turn_evidence import effective_rule_check_receipt
 from coc_runner.application.san_check_workflow import rebasable_san_check_action_count
 from coc_runner.application.combined_skill_check_workflow import rebasable_combined_skill_check_action_count
 from coc_runner.application.opposed_check_workflow import rebasable_opposed_check_action_count
+
+
+# Spending Luck on or pushing a roll only ever touches the investigator who rolled.
+_ROLL_FOLLOW_UP_TYPES = frozenset({
+    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +208,11 @@ def build_player_turn_token(session: SessionState, *, actor_id: str | None = Non
             1 for event in session.timeline
             if event.handout_delivery and actor_id not in event.handout_delivery.readers
         )
+        normalized_state_version -= sum(
+            action.structured_action.get("type") in _ROLL_FOLLOW_UP_TYPES
+            and actor_id not in {action.actor_id, action.structured_action.get("target_actor_id")}
+            for action in session.authoritative_actions
+        )
         for action in session.authoritative_actions:
             record = action.structured_action.get(REMOTE_NARRATION_REBASE_KEY)
             if (not isinstance(record, dict) or action.invalidated_by_rollback_version is not None
@@ -329,8 +342,9 @@ def _require_player_rule_check_open(
 
 
 def _is_rebasable_turn_record(action: AuthoritativeAction) -> bool:
-    if action.structured_action.get("development_mark_added") is True:
-        return False
+    if action.structured_action.get("type") == DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE:
+        # Stands in for the roll it adjusts, which had no effects of its own.
+        return True
     effects = action.effects
     has_declared_effects = any(
         (

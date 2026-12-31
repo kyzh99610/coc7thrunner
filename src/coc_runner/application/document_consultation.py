@@ -27,14 +27,14 @@ def submit_consultation(
     elif step.actor not in humans:
         raise PermissionError("请用本人身份处理摘句求助。")
     if keeper != (step.choice in {"show", "reject", "relay", "return"}):
-        raise PermissionError("请核对本次操作与身份。")
+        raise PermissionError("请用自己的加入链接打开。")
 
     threads = consultation_history(session)
     current = threads.get(step.thread)
     if not step.passage and (not current or step.choice not in current.choices(step.actor, session.keeper_id)):
-        raise ValueError("没有可处理的摘句求助，请刷新后核对。")
+        raise ValueError("这次请人看资料已经处理过了。")
     if current and step.choice in {"show", "relay", "reply"} and not may_pass(session, current):
-        raise ValueError("请在双方都能当面交流时再试；出示前还需要核对原件。")
+        raise ValueError("要面对面才能给对方看。")
     uses_original = isinstance(step.counterquote, OriginalQuote) or (step.passage and not step.passage.observed_at)
     originals = investigator_originals(session, step.actor) if uses_original else {}
     citing = isinstance(step.counterquote, Counterquote) or (step.passage and step.passage.observed_at)
@@ -46,13 +46,13 @@ def submit_consultation(
     # Keep a slot for ending each outstanding request, including declining after a returned answer.
     reserved = sum({"pending": 3, "open": 1, "answering": 2}.get(t.status, 0) for t in threads.values())
     if len(session.document_consultations) + 1 + reserved > MAX_STEPS:
-        raise ValueError("本场摘句记录空间不足，已保留旧记录。")
+        raise ValueError("这一场给人看的资料太多了，不能再加。")
     now = datetime.now(timezone.utc)
     receipt = None
     if step.choice in {"show", "relay"}:
         receipt = thread.receipt(session, step, now)
         if any(len(session.notebook_communications.get(a, [])) >= MAX_COMMUNICATIONS for a in thread.audience):
-            raise ValueError("一方的交流记录已满，未向任何人交付。")
+            raise ValueError("有一方的记录满了，没有发出去。")
         for actor in thread.audience:
             session.notebook_communications.setdefault(actor, []).append(receipt.model_copy(deep=True))
     session.document_consultations.append(step)

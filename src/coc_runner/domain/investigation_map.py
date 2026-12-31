@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from coc_runner.domain.document_consultation import ComparisonSource
 from coc_runner.domain.models import InvestigatorView, LanguagePreference, ViewerRole
+from coc_runner.domain.npc_attitude import npc_attitude_text
 from coc_runner.domain.npc_conversation import KIND_LABELS, STATUS_LABELS
 
 
@@ -69,34 +70,32 @@ def build_investigation_map(
 
     for scene in view.scenario.scenes:
         add_node("scene", scene.scene_id, title=scene.title, text=scene.summary,
-                 status="当前地点" if scene.scene_id == view.current_scene.scene_id else "已登记地点")
+                 status="现在的地点" if scene.scene_id == view.current_scene.scene_id else "知道的地点")
     clue_statuses = {
-        "undiscovered": "尚未发现（主持人资料）", "discovered": "已发现",
-        "partially_understood": "部分理解", "shared_with_party": "已共享",
-        "private_to_actor": "个人获知",
+        "undiscovered": "玩家还没发现", "discovered": "已发现",
+        "partially_understood": "只弄懂一部分", "shared_with_party": "全队都知道",
+        "private_to_actor": "只有一人知道",
     }
     for clue in view.scenario.clues:
         add_node("clue", clue.clue_id, title=clue.title, text=clue.text,
                  status=clue_statuses[clue.status.value], notes=[
-                     "可见范围：" + ("全桌公开" if clue.visibility_scope.value == "public" else
-                                    "仅主持人" if clue.visibility_scope.value == "kp_only" else "明确授权可见"),
+                     "谁知道：" + ("全桌" if clue.visibility_scope.value == "public" else
+                                    "只有主持人看得到" if clue.visibility_scope.value == "kp_only" else "部分调查员"),
                  ])
     projection = view.canonical_projection
-    stance_labels = {"neutral": "中立", "guarded": "戒备", "friendly": "友善", "hostile": "敌对",
-                     "suspicious": "怀疑", "cooperative": "愿意配合"}
     for npc in projection.npcs if projection is not None else []:
-        notes = [stance_labels.get(npc.stance, npc.stance)]
+        notes = [npc_attitude_text(npc.stance)]
         if npc.last_seen_scene_title:
-            notes.append(f"上次见于：{npc.last_seen_scene_title}（不代表当前位置）")
-        add_node("npc", npc.npc_id, title=npc.name or "已登记人物", text=npc.role or "",
-                 status="在场" if npc.present_in_scene else "当前是否在场未确认", notes=notes)
+            notes.append(f"上次见到是在{npc.last_seen_scene_title}")
+        add_node("npc", npc.npc_id, title=npc.name or "不知道名字的人", text=npc.role or "",
+                 status="在场" if npc.present_in_scene else "不在这里", notes=notes)
     for record in view.visible_npc_conversations:
         npc_key = map_node_id("npc", record.npc_id)
         if npc_key not in nodes:
-            add_node("npc", record.npc_id, title=record.npc_name, status="来自已知对话，当前位置未知")
+            add_node("npc", record.npc_id, title=record.npc_name, status="不知道现在在哪")
         notes = list(record.follow_up_notes)
         if record.relayed_by:
-            notes.insert(0, f"由 {record.relayed_by} 转述；不是亲耳听见。")
+            notes.insert(0, f"{record.relayed_by} 转述的")
         short_text = record.text[:32] + ("…" if len(record.text) > 32 else "")
         add_node("conversation", record.record_id, title=f"{record.npc_name} · {KIND_LABELS[record.kind]}：{short_text}",
                  text=record.text, status=STATUS_LABELS[record.status], notes=notes,
@@ -104,16 +103,16 @@ def build_investigation_map(
     for scene in view.scenario.scenes:
         for clue_id in scene.linked_clue_ids:
             connect(map_node_id("scene", scene.scene_id), map_node_id("clue", clue_id),
-                    "scene_clue", "地点资料关联，不等于在此发现")
+                    "scene_clue", "有关的线索")
     for npc in projection.npcs if projection is not None else []:
         if npc.present_in_scene and npc.active_scene_id:
             connect(map_node_id("npc", npc.npc_id), map_node_id("scene", npc.active_scene_id),
-                    "npc_present", "当前在场")
+                    "npc_present", "在这里")
     for record in view.visible_npc_conversations:
         source = map_node_id("conversation", record.record_id)
-        connect(map_node_id("npc", record.npc_id), source, "npc_statement", "说过 / 作出约定")
+        connect(map_node_id("npc", record.npc_id), source, "npc_statement", "说过")
         if record.reply_to_record_id:
-            connect(source, map_node_id("conversation", record.reply_to_record_id), "reply", "回应旧记录")
+            connect(source, map_node_id("conversation", record.reply_to_record_id), "reply", "回应")
     if comparisons and view.viewer_role == ViewerRole.INVESTIGATOR:
         names = {p.actor_id: p.display_name for p in view.participants}
         for receipt in view.visible_notebook_communications:
@@ -121,7 +120,7 @@ def build_investigation_map(
             if not ref or ref.reader != view.viewer_id or receipt.source_session_id != view.session_id:
                 continue
             node = add_node("comparison", ref.thread, title=f'{names.get(ref.peer, "队友")} · {receipt.title}',
-                            text=receipt.text, status="两人私下核对 · 看法未经证实")
+                            text=receipt.text, status="两人私下聊的")
             connect(node, map_node_id(ref.source_kind, ref.source_id), "quoted_from", "我出示的摘句来自")
     return InvestigationMap(
         session_id=view.session_id, state_version=view.state_version, title=view.scenario.title,

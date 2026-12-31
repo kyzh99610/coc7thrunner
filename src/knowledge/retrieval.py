@@ -58,9 +58,6 @@ class KnowledgeRetriever:
     def replace_chunks(self, chunks: list[RuleChunk]) -> None:
         self._chunks = list(chunks)
 
-    def add_chunks(self, chunks: list[RuleChunk]) -> None:
-        self._chunks.extend(chunks)
-
     def query_rules(
         self,
         query_text: str,
@@ -433,21 +430,13 @@ class KnowledgeRetriever:
         chunks_mention_sanity = any(term in chunk_text for term in self._SANITY_REVIEW_TERMS)
 
         if conflicts_found:
-            return "同一主题命中相同优先级但内容不同的规则，建议Keeper人工复核。"
+            return "有几条规则说法不一样，请主持人决定用哪条。"
         if any(not chunk.is_authoritative for chunk in chunks):
-            return "当前结果包含非权威来源，建议人工确认。"
-        if query_mentions_sanity and query_mentions_human_review:
-            return "查询同时涉及理智高风险规则与人工审阅请求，建议Keeper人工复核。"
-        if query_mentions_sanity:
-            return "查询涉及理智、疯狂或秘密揭露等高风险规则，建议Keeper人工复核。"
-        if query_mentions_human_review:
-            return "查询直接涉及人工审阅或高风险节点，建议Keeper人工复核。"
-        if chunks_mention_sanity and chunks_mention_human_review:
-            return "匹配规则同时涉及理智高风险节点与人工审阅要求，建议Keeper人工复核。"
-        if chunks_mention_sanity:
-            return "匹配规则涉及理智、疯狂或秘密揭露等高风险场景，建议Keeper人工复核。"
-        if chunks_mention_human_review:
-            return "匹配规则涉及人工审阅或高风险节点，建议Keeper人工复核。"
+            return "有些内容不是正式规则，请主持人看过再用。"
+        if query_mentions_sanity or chunks_mention_sanity:
+            return "牵涉理智、疯狂或秘密，请主持人看过再用。"
+        if query_mentions_human_review or chunks_mention_human_review:
+            return "规则里写了要由人决定，请主持人看过再用。"
         return None
 
     @staticmethod

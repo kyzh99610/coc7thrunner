@@ -27,16 +27,16 @@ class AuthoredTravelEstimate(BaseModel):
     @model_validator(mode="after")
     def require_different_places(self) -> Self:
         if self.origin_scene == self.destination_scene:
-            raise ValueError("路程的出发地和目的地必须不同。")
+            raise ValueError("路上要多久：出发地和目的地要不一样。")
         return self
 
 
 def validate_travel_estimates(entries: Sequence[AuthoredTravelEstimate], *, scene_keys: set[int]) -> None:
     routes = {(entry.origin_scene, entry.destination_scene) for entry in entries}
     if len(routes) != len(entries):
-        raise ValueError("同一个方向的路程不能填写两次；反向路程可单独填写。")
+        raise ValueError("路上要多久：同一段路写了两次。")
     if any(origin not in scene_keys or destination not in scene_keys for origin, destination in routes):
-        raise ValueError("路程引用了未填写的场景。")
+        raise ValueError("路上要多久：有一个地点还没写。")
 
 
 def parallel_travel_minutes(estimates: Iterable[int | None]) -> int | None:

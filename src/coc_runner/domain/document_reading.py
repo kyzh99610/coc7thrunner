@@ -17,7 +17,7 @@ from coc_runner.domain.npc_investigation import available_npc_for_investigation
 from coc_runner.domain.scenario_authoring import HandoutInsert, HandoutReading
 
 STUDY = "keeper_document_study"
-STUDY_RECEIPT = "守秘人已核对个人查阅时间。"
+STUDY_RECEIPT = "记下了看资料花的时间。"
 
 
 class StudyRecord(BaseModel):
@@ -39,7 +39,7 @@ def reading_progress(
     # The private receipt immediately precedes the matching public clock tick.
     # Audit records can outlive their timeline branch after a rollback.
     if any(not isinstance(a.details.get("event_id"), str) for a in records):
-        raise ValueError("查阅记录没有对应的游戏时钟。")
+        raise ValueError("查阅记录没有对应的剧情时间。")
     if any(a.action == AuditActionType.ROLLBACK for a in session.audit_log):
         live = {e.event_id for e in session.timeline}
         records = [a for a in records if a.details["event_id"] in live]
@@ -57,7 +57,7 @@ def reading_progress(
         private, event = session.timeline[index:index + 2]
         record = StudyRecord.model_validate(entry.details["handout_study"])
         if (private.actor_id != session.keeper_id or private.actor_type != ActorType.KEEPER
-                or private.event_type != EventType.MANUAL_ACTION or private.text != STUDY_RECEIPT
+                or private.event_type != EventType.MANUAL_ACTION
                 or not private.is_authoritative or private.hallucination_flag or private.visible_to
                 or private.visibility_scope != VisibilityScope.KP_ONLY or private.created_at != entry.created_at
                 or private.structured_payload != {"control_type": STUDY, "reader": record.model_dump(mode="json")}):
@@ -97,7 +97,7 @@ def validate_reading_receipt(
         for actor in receipt.readers:
             check = progress.get((receipt.clue_id, actor), StudyProgress()).check
             if check and not check.finalized:
-                raise ValueError("须先裁定双方已有的查阅检定。")
+                raise ValueError("两个人的查阅检定还没处理完。")
         return
     study = progress.get((receipt.clue_id, receipt.readers[0]), StudyProgress())
     if (not reading or not proof or len(receipt.readers) != 1
@@ -127,7 +127,7 @@ class ReadingOptions:
         if method == "ruling" and reason.strip():
             return ReadingEvidence(method="ruling", reason=reason)
         if reason.strip():
-            raise ValueError("只有另行裁定才能填写原因。")
+            raise ValueError("选“由主持人决定”时才写原因。")
         if method == "self" and self.score is not None and self.score >= rule.minimum:
             return ReadingEvidence(method="self", score=self.score)
         if method == "study" and self.study.completed(rule):
@@ -135,7 +135,7 @@ class ReadingOptions:
         for key in self.interpreters:
             if method == f"npc:{key}":
                 return ReadingEvidence(method="interpreter", interpreter=key)
-        raise ValueError("请核对语种技能、在场译者或已用查阅时间；另行裁定时须注明原因。")
+        raise ValueError("语言、译者或时间不够，或写明为什么可以。")
 
 
 def reading_options(

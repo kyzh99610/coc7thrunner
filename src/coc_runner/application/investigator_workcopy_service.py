@@ -14,6 +14,7 @@ from coc_runner.domain.investigator_workcopy import (
 class InvestigatorWorkCopyRepository(Protocol):
     def get(self, owner: str, draft_id: str) -> SavedInvestigatorWorkCopy | None: ...
     def list(self, owner: str) -> list[SavedInvestigatorWorkCopy]: ...
+    def delete(self, owner: str, draft_id: str) -> bool: ...
     def save(self, owner: str, draft_id: str, expected_revision: int,
              content: InvestigatorWorkCopy) -> SavedInvestigatorWorkCopy: ...
 
@@ -26,23 +27,27 @@ class InvestigatorWorkCopyService:
     @staticmethod
     def _owner(token: str) -> str:
         if re.fullmatch(r"[a-f0-9]{64}", token) is None:
-            raise PermissionError("请先在当前浏览器打开人物卡创建页。")
+            raise PermissionError("请先打开做人物卡的页面。")
         return hashlib.sha256(token.encode("ascii")).hexdigest()
 
     def get(self, token: str, draft_id: str) -> SavedInvestigatorWorkCopy:
         item = self._repository.get(self._owner(token), draft_id)
         if item is None:
-            raise LookupError("人物草稿不存在或不属于当前浏览器。")
+            raise LookupError("这份草稿不在这个浏览器里。")
         return item
 
     def list(self, token: str) -> list[SavedInvestigatorWorkCopy]:
         return self._repository.list(self._owner(token))
 
+    def delete(self, token: str, draft_id: str) -> None:
+        if not self._repository.delete(self._owner(token), draft_id):
+            raise LookupError("这份草稿已经不在了。")
+
     def save(self, token: str, draft_id: str, expected_revision: int,
              form: Mapping[str, str]) -> SavedInvestigatorWorkCopy:
         owner = self._owner(token)
         if re.fullmatch(r"[a-f0-9]{32}", draft_id) is None or expected_revision < 0:
-            raise ValueError("人物草稿版本或标识无效。")
+            raise ValueError("这份人物草稿读不出来，请从列表重新打开。")
         content = InvestigatorWorkCopy(fields={
             key: value for key, value in form.items() if key in CHARACTER_WORKCOPY_LIMITS
         })

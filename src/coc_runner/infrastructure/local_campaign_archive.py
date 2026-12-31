@@ -32,6 +32,8 @@ MAX_BUNDLE_MANIFEST_BYTES = 16 * 1024
 MAX_BUNDLE_CONTAINER_BYTES = MAX_BUNDLE_DATABASE_BYTES + MAX_BUNDLE_MANIFEST_BYTES + 128 * 1024
 MAX_BUNDLE_DIRECTORY_BYTES = 4 * 1024
 BUNDLE_BLOCK_BYTES = 1024 * 1024
+AUTOMATIC_BACKUPS_KEPT = 10
+_AUTOMATIC_PREFIX = "campaigns-auto"
 _ZIP_DIRECTORY_TRAILER = struct.Struct("<4s4H2IH")
 _DETACHED_CREDENTIAL_TABLE = "campaign_restore_role_credentials"
 _DETACHED_CREDENTIAL_SQL = f"""CREATE TABLE {_DETACHED_CREDENTIAL_TABLE} (
@@ -239,7 +241,7 @@ def _write_manifest(path: Path, check: _DatabaseCheck | None) -> CampaignBackup:
     return backup
 
 
-def create_campaign_backup(project_root: Path) -> CampaignBackup:
+def create_campaign_backup(project_root: Path, *, automatic: bool = False) -> CampaignBackup:
     campaign_db, backups_dir = _campaign_paths(project_root)
     if not campaign_db.exists():
         raise CampaignArchiveError("no_campaign")
@@ -249,7 +251,7 @@ def create_campaign_backup(project_root: Path) -> CampaignBackup:
         _require_archive_space(backups_dir, campaign_db.stat().st_size)
     except OSError as exc:
         raise CampaignArchiveError("backup_failed") from exc
-    backup_path = backups_dir / _archive_name("campaigns")
+    backup_path = backups_dir / _archive_name(_AUTOMATIC_PREFIX if automatic else "campaigns")
     temporary_path = backups_dir / f".{backup_path.name}.tmp"
     try:
         with closing(sqlite3.connect(f"{campaign_db.as_uri()}?mode=ro", uri=True)) as source:
@@ -267,6 +269,24 @@ def create_campaign_backup(project_root: Path) -> CampaignBackup:
         temporary_path.unlink(missing_ok=True)
         if backup_path.exists() and not backup_path.with_suffix(".json").exists():
             backup_path.unlink()
+
+
+def keep_daily_backup(project_root: Path) -> CampaignBackup | None:
+    """Save a copy before the first game of the day. Never in the way: a failure only means no copy."""
+    try:
+        campaign_db, backups_dir = _campaign_paths(project_root)
+        if not campaign_db.is_file():
+            return None
+        newest = max((path.stat().st_mtime for path in backups_dir.glob("campaigns-*.sqlite")), default=0.0)
+        if campaign_db.stat().st_mtime <= newest or datetime.fromtimestamp(newest).date() == datetime.now().date():
+            return None
+        backup = create_campaign_backup(project_root, automatic=True)
+        for old in sorted(backups_dir.glob(f"{_AUTOMATIC_PREFIX}-*.sqlite"), reverse=True)[AUTOMATIC_BACKUPS_KEPT:]:
+            old.with_suffix(".json").unlink(missing_ok=True)
+            old.unlink()
+        return backup
+    except (CampaignArchiveError, OSError):
+        return None
 
 
 def _verified_backup(project_root: Path, selected_path: Path) -> tuple[Path, _DatabaseCheck, str]:

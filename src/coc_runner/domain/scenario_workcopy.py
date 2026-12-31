@@ -55,7 +55,8 @@ ROW_FIELDS = {
     "shared": ("title", "maximum", "initial", "keeper_note", "public"),
     "tie": ("title", "motivation", "prior_knowledge", "keeper_note", "track_key", "initial", "repeatable"),
 }
-MAX_WORKCOPY_BYTES = MAX_CONTENT_BYTES
+# Field names and empty rows take room too, so a full-length story must still fit as a draft.
+MAX_WORKCOPY_BYTES = 2 * MAX_CONTENT_BYTES
 
 
 def workcopy_field_limits() -> dict[str, int]:
@@ -132,22 +133,22 @@ class ScenarioWorkCopy(BaseModel):
     def bounded_content_only(self) -> Self:
         limits = workcopy_field_limits()
         if any(key not in limits or len(value) > limits[key] for key, value in self.fields.items()):
-            raise ValueError("草稿含不支持的字段或过长内容；只允许保存剧本写作内容。")
+            raise ValueError("草稿里有写得太长的内容，或不是剧本的内容。")
         if (era := self.fields.get("suggested_campaign_era")) and era not in CampaignEra:
-            raise ValueError("剧本建议时代无效；请选择受支持的时代或留空。")
+            raise ValueError("故事时代读不出来，请重新选。")
         if (rule := self.fields.get("suggested_investigation_rule")) and rule not in InvestigationRule:
-            raise ValueError("剧本建议的调查检定约定无效。")
+            raise ValueError("大成功和大失败的设置读不出来，请重新选。")
         if (rest := self.fields.get("suggested_companion_rest")) and rest not in CompanionRestRule:
-            raise ValueError("剧本建议的同伴休息规则无效。")
+            raise ValueError("同伴休息的设置读不出来，请重新选。")
         if len(self.model_dump_json().encode("utf-8")) > MAX_WORKCOPY_BYTES:
-            raise ValueError("剧本草稿过大，请缩短内容后重试。")
+            raise ValueError("草稿太长了，请缩短一些。")
         for kind, maximum in ROW_LIMITS.items():
             try:
                 order = [int(part.strip()) for part in self.fields.get(f"{kind}_order", "").split(',') if part.strip()]
             except ValueError as exc:
-                raise ValueError("草稿条目顺序无效，请核对导入文件。") from exc
+                raise ValueError("草稿的条目顺序读不出来。") from exc
             if len(order) != len(set(order)) or any(not 1 <= key <= maximum for key in order):
-                raise ValueError("草稿条目顺序无效或重复，请核对导入文件。")
+                raise ValueError("草稿的条目顺序读不出来。")
         return self
 
 

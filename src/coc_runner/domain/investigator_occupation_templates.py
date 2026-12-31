@@ -77,16 +77,16 @@ def review_occupation_template(
         return OccupationTemplateReview("custom_keeper_review", None, (), ())
     template = ORIGINAL_OCCUPATION_TEMPLATES.get(template_id)
     if template is None:
-        raise ValueError("未知的原创职业模板；请重新选择，或改为自定义职业。")
+        raise ValueError("没有这个职业，请重新选。")
     issues: list[str] = []
     if occupation != template.occupation:
-        issues.append("职业名称与所选模板不一致")
+        issues.append(f"职业不是“{template.occupation}”，就不能照它算点。请在“怎么算点”里选“自己定”。")
     if formula != template.formula or bonus_attribute != template.bonus_attribute:
-        issues.append("职业点公式与所选模板不一致")
+        issues.append(f"算职业点的方法和“{template.occupation}”不一样。")
     if (credit_minimum, credit_maximum) != (
         template.credit_minimum, template.credit_maximum
     ):
-        issues.append("信用评级范围与所选模板不一致")
+        issues.append(f"信用评级的范围和“{template.occupation}”不一样。")
     disallowed = sorted(
         allocation.skill_name
         for allocation in allocations
@@ -94,7 +94,7 @@ def review_occupation_template(
         and allocation.skill_name not in template.occupation_skills
     )
     if disallowed:
-        issues.append(f"职业点投向模板外技能：{'、'.join(disallowed)}")
+        issues.append(f"这些不是本职技能，不能加职业点：{'、'.join(disallowed)}。")
     status = (
         "keeper_override" if keeper_override_used else "requires_keeper_override"
     ) if issues else "verified"

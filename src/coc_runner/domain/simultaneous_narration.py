@@ -93,19 +93,19 @@ def plan_simultaneous_narration(
 ) -> list[KeeperNarrationRequest]:
     groups = narration_groups(session, pending)
     if len(groups) < 2 or len(groups) != len(request.results):
-        raise ValueError("同时揭晓需要至少两处现场，请核对所有在场小组。")
+        raise ValueError("要两处地点都有人，才能同时揭晓。")
     selected = [source for result in request.results for source in result.source_ids]
     if len(selected) != len(set(selected)) or sorted(selected) != sorted(a.action_id for a in pending):
-        raise ValueError("请逐人核对本轮声明，不能遗漏、重复或替人作决定。")
+        raise ValueError("每个人的行动都要处理，不能漏掉或重复。")
 
     rows = []
     for group, result in zip(groups, request.results, strict=True):
         if not group.ready or result.scene_id != group.scene_id or result.source_ids != group.source_ids:
-            raise ValueError("地点或声明与在场人员不一致，请重新核对分队。")
+            raise ValueError("有人已经不在这里了，请重新选人。")
         if result.beat_id is not None and result.beat_id not in group.outcomes:
-            raise ValueError("只能确认本地点尚未完成、没有附加效果的现场小组结果。")
+            raise ValueError("只能确认本地点还没完成、没有附加效果的现场小组结果。")
         if group.needs_sharing and not result.share_confirmed:
-            raise ValueError(f"请确认可以把「{group.title}」的结果分享给该组其他成员。")
+            raise ValueError(f"请确认可以把「{group.title}」的结果告诉同组的其他人。")
         actors = list(group.members)
         solo = len(actors) == 1
         rows.append(KeeperNarrationRequest(

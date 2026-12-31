@@ -101,9 +101,9 @@ def resolve_automatic_fire_skill_name(
         reviewed_name = str(reviewed_full_auto_skill_name).strip()
         reviewed_family = _automatic_fire_skill_family(reviewed_name)
         if reviewed_family not in {"submachine_gun", "machine_gun"}:
-            raise ValueError("全自动射击必须使用射击（冲锋枪）或射击（机枪）技能。")
+            raise ValueError("全自动射击要使用射击（冲锋枪）或射击（机枪）技能。")
         if base_family == "rifle_shotgun" and reviewed_family != "submachine_gun":
-            raise ValueError("步枪类武器的全自动射击必须使用射击（冲锋枪）技能。")
+            raise ValueError("步枪类武器的全自动射击要使用射击（冲锋枪）技能。")
         return reviewed_name
 
     if base_family in {"submachine_gun", "machine_gun"}:
@@ -112,7 +112,7 @@ def resolve_automatic_fire_skill_name(
         # The blank card's AK-47 row explicitly switches from Rifle to SMG skill.
         return "射击（冲锋枪）"
     raise ValueError(
-        "无法从人物卡确定这件武器应使用冲锋枪还是机枪技能；需 Keeper 明确复核。"
+        "人物卡没写明这件武器用冲锋枪还是机枪技能，请主持人补上。"
     )
 
 
@@ -128,7 +128,7 @@ def resolve_reviewed_automatic_fire_skill(
 
     base_skill_name = str(card_skill_name).strip()
     if not 1 <= int(card_skill_value) <= 100:
-        raise ValueError("人物卡武器栏射击技能值必须在 1 到 100 之间。")
+        raise ValueError("人物卡武器栏射击技能值要在 1 到 100 之间。")
     if mode != FirearmFiringMode.FULL_AUTO:
         return AutomaticFireSkillResolution(
             skill_name=base_skill_name,
@@ -139,7 +139,7 @@ def resolve_reviewed_automatic_fire_skill(
     has_reviewed_name = bool(str(reviewed_full_auto_skill_name or "").strip())
     has_reviewed_value = reviewed_full_auto_skill_value is not None
     if has_reviewed_name != has_reviewed_value:
-        raise ValueError("全自动技能名称和值必须由 Keeper 成对复核。")
+        raise ValueError("全自动射击要同时填技能名和数值。")
 
     skill_name = resolve_automatic_fire_skill_name(
         card_skill_name=base_skill_name,
@@ -150,9 +150,9 @@ def resolve_reviewed_automatic_fire_skill(
     )
     if has_reviewed_name:
         if reviewed_full_auto_skill_value is None:
-            raise ValueError("全自动技能名称和值必须由 Keeper 成对复核。")
+            raise ValueError("全自动射击要同时填技能名和数值。")
         if not 1 <= int(reviewed_full_auto_skill_value) <= 100:
-            raise ValueError("全自动射击技能值必须在 1 到 100 之间。")
+            raise ValueError("全自动射击技能值要在 1 到 100 之间。")
         return AutomaticFireSkillResolution(
             skill_name=skill_name,
             skill_value=int(reviewed_full_auto_skill_value),
@@ -160,7 +160,7 @@ def resolve_reviewed_automatic_fire_skill(
         )
     if skill_name != base_skill_name:
         raise ValueError(
-            f"{base_skill_name} 只适用于单发；全自动射击还需复核{skill_name}技能值。"
+            f"{base_skill_name}只能单发，全自动射击要用{skill_name}。"
         )
     return AutomaticFireSkillResolution(
         skill_name=base_skill_name,
@@ -227,7 +227,7 @@ def automatic_fire_transition_rounds(distance_feet: int) -> int:
     """
 
     if not 0 <= distance_feet <= 12000:
-        raise ValueError("目标间距必须在 0 到 12000 英尺之间。")
+        raise ValueError("目标间距要在 0 到 12000 英尺之间。")
     return (distance_feet + 2) // 3
 
 
@@ -245,14 +245,14 @@ def build_automatic_fire_sweep_plan(
         for target_id, rounds_to_fire in target_allocations
     ]
     if not 2 <= len(normalized_targets) <= 8:
-        raise ValueError("多目标全自动扫射必须按顺序选择 2 到 8 个目标。")
+        raise ValueError("多目标全自动扫射要按顺序选择 2 到 8 个目标。")
     if any(not target_id for target_id, _rounds in normalized_targets):
         raise ValueError("扫射目标标识不能为空。")
     target_ids = [target_id for target_id, _rounds in normalized_targets]
     if len(target_ids) != len(set(target_ids)):
         raise ValueError("一次多目标扫射不能重复选择同一目标。")
     if len(transition_distances_feet) != len(normalized_targets) - 1:
-        raise ValueError("多目标扫射必须具备每组相邻目标间距事实。")
+        raise ValueError("多目标扫射要具备每组相邻目标间距事实。")
 
     target_plans: list[AutomaticFireSweepTargetPlan] = []
     next_volley_number = 1
@@ -316,11 +316,11 @@ def build_automatic_fire_volley_plan(
     if not rate_profile.supports(mode):
         raise ValueError("人物卡每轮栏不支持所选自动射击模式。")
     if not 1 <= rounds_to_fire <= 500:
-        raise ValueError("自动射击声明弹数必须在 1 到 500 之间。")
+        raise ValueError("自动射击的弹数要在 1 到 500 之间。")
 
     if mode == FirearmFiringMode.BURST:
         if rate_profile.burst_size is None or rounds_to_fire != rate_profile.burst_size:
-            raise ValueError("短点射必须使用人物卡每轮栏规定的固定弹数。")
+            raise ValueError("短点射打几发，要照人物卡“每轮”一栏写的来。")
         bullet_groups = (rounds_to_fire,)
     else:
         volley_capacity = automatic_fire_volley_capacity(skill_value)
@@ -328,7 +328,7 @@ def build_automatic_fire_volley_plan(
             raise ValueError("全自动射击的每阵齐射至少需要 3 发子弹。")
         volley_count = (rounds_to_fire + volley_capacity - 1) // volley_capacity
         if rounds_to_fire < volley_count * 3:
-            raise ValueError("声明弹数无法分成每阵至少 3 发的合法全自动齐射。")
+            raise ValueError("这些子弹分不成每阵至少 3 发，请换个数。")
         remaining_rounds = rounds_to_fire
         groups: list[int] = []
         for remaining_volleys in range(volley_count, 0, -1):

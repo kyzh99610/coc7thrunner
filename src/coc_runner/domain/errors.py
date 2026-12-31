@@ -9,6 +9,6 @@ class StoredSessionUnreadable(ValueError):
     """A stored session could not be safely bound to its database record."""
 
     def __init__(self, session_id: str) -> None:
-        super().__init__("本局存档暂时无法读取；没有执行本次操作。")
+        super().__init__("现在读不了这局的存档，这次没有保存。")
         self.session_id = session_id
 

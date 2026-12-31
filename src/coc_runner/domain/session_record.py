@@ -27,7 +27,7 @@ class RecordFields(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-RecordCategory = Literal["开场", "玩家声明", "玩家操作", "规则结果", "正式结果"]
+RecordCategory = Literal["开场", "玩家的行动", "玩家操作", "规则结果", "正式结果"]
 _RULE_RECEIPT_TYPES = frozenset({
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE, DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE, DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE, COMPANION_RELIEF_RECEIPT,
@@ -36,7 +36,7 @@ _RULE_RECEIPT_TYPES = frozenset({
     DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
 })
 _EVENT_CATEGORIES: dict[EventType, RecordCategory] = {
-    EventType.SESSION_STARTED: "开场", EventType.PLAYER_ACTION: "玩家声明",
+    EventType.SESSION_STARTED: "开场", EventType.PLAYER_ACTION: "玩家的行动",
     EventType.REVIEWED_ACTION: "正式结果", EventType.MANUAL_ACTION: "正式结果",
 }
 
@@ -156,7 +156,7 @@ def build_session_record(
     if actor_id is not None and actor_id not in names:
         raise LookupError("找不到此调查员，未生成记录。")
     entries = [
-        _entry(event, category, names.get(event.actor_id or "", "Keeper" if event.actor_id == session.keeper_id else "桌面记录"))
+        _entry(event, category, names.get(event.actor_id or "", "主持人" if event.actor_id == session.keeper_id else "桌面记录"))
         for event in session.timeline
         if (category := session_history_category(event)) is not None
         and is_visible_to_viewer(

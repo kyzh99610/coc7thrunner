@@ -16,7 +16,7 @@ def withdrawal_block_reason(
     session: SessionState, source: AuthoritativeAction, *, current_time: datetime | None = None,
 ) -> str | None:
     if source.action_id in environmental_damage_source_ids(session):
-        return "这条声明已有 Keeper 确认的环境伤害后果，不能撤回后改口；请由 Keeper 继续裁定。"
+        return "这条行动已经让人受伤了，不能撤回。"
     batch = inspect_player_turn(session)
     check_requested = (
         any(prompt.structured_action.get("source_player_action_id") == source.action_id

@@ -21,12 +21,6 @@ COC7_FIREARM_RULE_REFERENCE = (
     "（远程攻击、近距离、瞄准、多发射击、自动射击齐射、射程难度、"
     "霰弹枪、装填、贯穿与故障）"
 )
-COC7_FIREARM_SHEET_REFERENCE = (
-    "COC七版规则空白卡.xlsx 人物卡!AN10（护甲）、B54:AJ56"
-    "（名称、技能、成功率、伤害、射程、贯穿、每轮、装弹量、故障值）；"
-    "武器列表!B58:I66（霰弹枪分段伤害与射程）；"
-    "武器列表!B67:N89（自动武器射速与技能说明）"
-)
 COC7_MELEE_WEAPON_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 PDF p86-88"
     "（使用武器格斗、伤害、极限伤害与贯穿伤害）"
@@ -259,9 +253,9 @@ def parse_melee_damage_profile(damage_notation: str) -> ParsedMeleeDamageProfile
     try:
         maximum_damage = maximum_damage_expression(damage_expression)
     except ValueError as exc:
-        raise ValueError("近战武器的基础伤害必须能造成至少 1 点伤害。") from exc
+        raise ValueError("近战武器的基础伤害要能造成至少 1 点伤害。") from exc
     if maximum_damage <= 0:
-        raise ValueError("近战武器的基础伤害必须能造成至少 1 点伤害。")
+        raise ValueError("近战武器的基础伤害要能造成至少 1 点伤害。")
     return ParsedMeleeDamageProfile(
         damage_expression=damage_expression,
         damage_bonus_mode=damage_bonus_mode,
@@ -302,16 +296,16 @@ def melee_impaling_extra_damage_expression(damage_expression: str) -> str:
     current_index = 0
     for match in re.finditer(r"([+-]?)(\d+d\d+|\d+)", normalized):
         if match.start() != current_index:
-            raise ValueError("近战武器伤害表达式无效。")
+            raise ValueError("近战武器的伤害写法读不出来。")
         sign, term = match.groups()
         if "d" in term:
             dice_terms.append(f"{sign if dice_terms else sign.lstrip('+')}{term}")
         current_index = match.end()
     if current_index != len(normalized) or not dice_terms:
-        raise ValueError("可贯穿武器必须包含可额外投掷的武器伤害骰。")
+        raise ValueError("可贯穿武器要包含可额外投掷的武器伤害骰。")
     expression = "".join(dice_terms)
     if maximum_damage_expression(expression) <= 0:
-        raise ValueError("可贯穿武器的额外伤害骰必须能造成至少 1 点伤害。")
+        raise ValueError("可贯穿武器的额外伤害骰要能造成至少 1 点伤害。")
     return expression
 
 
@@ -390,7 +384,7 @@ def resolve_firearm_attack_parameters(
             range_band=FirearmRangeBand.EXTREME,
             required_outcome=RollOutcome.EXTREME_SUCCESS,
         )
-    raise ValueError("目标超出该武器四倍基础射程。")
+    raise ValueError("目标超出这把武器四倍基础射程。")
 
 
 def _resolve_range_dependent_firearm_parameters(
@@ -401,12 +395,12 @@ def _resolve_range_dependent_firearm_parameters(
     range_damage_bands: Sequence[FirearmDamageBand],
 ) -> FirearmAttackParameters:
     if len(range_damage_bands) not in {2, 3}:
-        raise ValueError("分段伤害枪械必须有两段或三段射程。")
+        raise ValueError("分段伤害枪械要有两段或三段射程。")
     ranges = [band.maximum_range_yards for band in range_damage_bands]
     if ranges[0] != base_range_yards:
-        raise ValueError("分段伤害枪械的首段射程必须等于基础射程。")
+        raise ValueError("分段伤害枪械的首段射程要等于基础射程。")
     if any(current >= following for current, following in zip(ranges, ranges[1:])):
-        raise ValueError("分段伤害枪械的射程必须严格递增。")
+        raise ValueError("分段伤害枪械的射程要严格递增。")
 
     selected_index = next(
         (
@@ -417,7 +411,7 @@ def _resolve_range_dependent_firearm_parameters(
         None,
     )
     if selected_index is None:
-        raise ValueError("目标超出该武器分段表的最大射程。")
+        raise ValueError("目标超出这把武器分段表的最大射程。")
 
     selected_band = range_damage_bands[selected_index]
     if selected_index == 0 and distance_feet * 5 <= dexterity * 3:

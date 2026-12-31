@@ -25,7 +25,7 @@ def interrupt(
 ) -> NpcInvestigation:
     now = clock.elapsed_minutes_total
     if not clock.clock_configured or task.status != "pending" or not task.start_elapsed <= now < task.due_elapsed:
-        raise ValueError("只能暂停正在进行、尚未到点的查访。")
+        raise ValueError("这次查访没有在进行，不能暂停。")
     gap = InvestigationBreak(stopped_at=now, stop_event_id=event_id, reason=reason)
     return NpcInvestigation.model_validate({
         **task.model_dump(), "breaks": (*task.breaks, gap), "status": "suspended",
@@ -34,21 +34,21 @@ def interrupt(
 
 def resume_blocker(session: SessionState, task: NpcInvestigation) -> str | None:
     if task.npc_id in session.active_npc_searches:
-        return "同伴另有查访在进行，请先暂停、结算或取消那一项。"
+        return "同伴还有别的查访没办完，请先暂停、处理或取消。"
     try:
         runtime = available_npc_for_investigation(session, task.npc_id)
         require_investigation_promise(session, task.source_plan_id)
     except (ValueError, LookupError) as exc:
         return str(exc)
     if not runtime.present_in_scene or runtime.active_scene_id != task.scene_id:
-        return "同伴尚未回到原查访地点，请先核对实际地点。"
+        return "同伴还没回到要查的地方。"
     return partner_blocker(session, task)
 
 
 def resume(session: SessionState, task: NpcInvestigation, *, event_id: str) -> NpcInvestigation:
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if task.status != "suspended" or not clock or not clock.clock_configured:
-        raise ValueError("请选择已暂停的查访，并先确认游戏内时钟。")
+        raise ValueError("请选一次暂停了的查访。")
     if reason := resume_blocker(session, task):
         raise ValueError(reason)
     now = clock.elapsed_minutes_total
@@ -71,7 +71,7 @@ def validate_team_departures(session: SessionState) -> None:
         return
     now = dialogue_time(session)
     if not now or not session.canonical_state or len(starts) != len(teams):
-        raise ValueError("双人查访须逐项核对出发记录与游戏时钟。")
+        raise ValueError("两个人一起查时，出发时间要和记录一致。")
     origin = absolute_minute(now) - session.canonical_state.world_time_state.elapsed_minutes_total
     order = {e.event_id: i for i, e in enumerate(session.timeline)}
     times = event_minutes(session, now, {e.event_id for e in starts})
@@ -97,7 +97,7 @@ def validate_investigation_breaks(session: SessionState) -> None:
         return
     now = dialogue_time(session)
     if not now or not session.canonical_state:
-        raise ValueError("中断查访缺少游戏时钟。")
+        raise ValueError("中断查访缺少剧情时间。")
     origin = absolute_minute(now) - session.canonical_state.world_time_state.elapsed_minutes_total
     event_ids = {e.event_id for e in events}
     resolutions = {t.resolution_event_id for t in tasks if t.resolution_event_id}
@@ -105,7 +105,7 @@ def validate_investigation_breaks(session: SessionState) -> None:
     order = {e.event_id: i for i, e in enumerate(session.timeline)}
     pending = {e.event_id: e for e in events}
     if len(events) != len(pending):
-        raise ValueError("查访中断回执重复。")
+        raise ValueError("查访中断记录重复。")
     for task in tasks:
         end = order.get(task.resolution_event_id, -1) if task.resolution_event_id else len(session.timeline)
         letter = order.get(task.midway_receipt.event_id, -1) if task.midway_receipt else -1
@@ -128,6 +128,6 @@ def validate_investigation_breaks(session: SessionState) -> None:
             if order[gap.stop_event_id] < letter < order.get(gap.resume_event_id, end):
                 raise ValueError("查访暂停期间不能报信。")
         if task.roll and times[task.resolution_event_id] - origin < task.due_elapsed:
-            raise ValueError("查访中断后不能提前结算。")
+            raise ValueError("查访中断过，还没到时间。")
     if pending:
-        raise ValueError("查访中断回执缺少对应记录。")
+        raise ValueError("查访中断记录缺少对应记录。")

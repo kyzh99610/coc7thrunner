@@ -11,10 +11,10 @@ from coc_runner.domain.models import MAX_ACTION_CLUES, ClueProgressState, Scenar
 
 QUOTE_LIMIT = 8192
 CLUE_STATUS_LABELS = {
-    ClueProgressState.DISCOVERED: "已发现，内容仍可核对",
-    ClueProgressState.PARTIALLY_UNDERSTOOD: "部分理解，仍待核对",
-    ClueProgressState.SHARED_WITH_PARTY: "已分享，不等同已核验",
-    ClueProgressState.PRIVATE_TO_ACTOR: "个人已知材料",
+    ClueProgressState.DISCOVERED: "已发现",
+    ClueProgressState.PARTIALLY_UNDERSTOOD: "只弄懂一部分",
+    ClueProgressState.SHARED_WITH_PARTY: "全队都知道",
+    ClueProgressState.PRIVATE_TO_ACTOR: "只有你知道",
 }
 
 
@@ -29,7 +29,7 @@ class ClueQuote(BaseModel):
     @model_validator(mode="after")
     def require_known_material(self) -> ClueQuote:
         if self.status not in CLUE_STATUS_LABELS:
-            raise ValueError("不能引用尚未获知的材料。")
+            raise ValueError("不能引用还没获知的材料。")
         return self
 
 
@@ -53,9 +53,9 @@ class ClueActionReference(ClueQuote):
     @model_validator(mode="after")
     def distinct_materials(self) -> ClueActionReference:
         if self.show_to and any(quote.text_is_excerpt for quote in self.materials):
-            raise ValueError("当面出示的每份本案材料都必须完整。")
+            raise ValueError("要出示的材料里有一份看不到了，请重新选。")
         if len({quote.clue_id for quote in self.materials}) != len(self.materials):
-            raise ValueError("一条声明中不能重复引用同一份材料。")
+            raise ValueError("同一份材料放一次就行。")
         return self
 
 
@@ -71,7 +71,7 @@ def clue_action_reference(
     for key in (clue_id, *comparison_clue_ids):
         matches = [item for item in clues if item.clue_id == key]
         if len(matches) != 1 or not is_clue_known_to_investigator(matches[0], actor_id=actor_id):
-            raise ValueError("无法引用未获知的线索；请刷新并选择自己已知的材料。")
+            raise ValueError("你还不知道这条线索，请重新选。")
         clue = matches[0]
         audience = [viewer for viewer in audience if is_clue_known_to_investigator(clue, actor_id=viewer)]
         quotes.append(ClueQuote(

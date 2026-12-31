@@ -11,7 +11,7 @@ PROFILE_LABELS = {
     "combat_profile": "战斗资料", "firearm_profile": "枪械资料",
     "strength": "力量", "constitution": "体质", "size": "体型", "dexterity": "敏捷",
     "fighting_brawl": "格斗（斗殴）", "dodge": "闪避", "armor_value": "护甲",
-    "attack_label": "近战攻击名称", "damage_expression": "近战伤害（可使用 db）",
+    "attack_label": "近战攻击名称", "damage_expression": "近战伤害（db 是伤害加值）",
     "firearm_name": "枪械名称", "firearm_skill_name": "射击技能名称", "firearm_skill_value": "射击技能值",
     "firearm_damage": "枪械伤害", "firearm_range": "射程（码）", "firearm_attacks": "每轮射击次数",
     "firearm_capacity": "装弹容量", "firearm_loaded": "初始装填弹药", "firearm_reserve": "初始备用弹药",
@@ -32,24 +32,24 @@ GUN_FIELDS = {
 def parse_npc_profile_fields(row: dict[str, str], number: int) -> dict[str, object] | None:
     def checked(field: str) -> bool:
         if row[field] not in {"", "true"}:
-            raise ValueError(f"NPC {number} 的战斗确认选项无效。")
+            raise ValueError(f"NPC {number} 的战斗资料没有勾选好。")
         return row[field] == "true"
 
     enabled, armed, impaling = (checked(field) for field in ("combat_enabled", "firearm_enabled", "firearm_impaling"))
     if armed and not enabled:
-        raise ValueError(f"NPC {number} 配置枪械前，请先启用并核对战斗资料。")
+        raise ValueError(f"NPC {number} 要先填好战斗资料，才能加枪。")
     if not enabled:
         return None
     result: dict[str, object] = {field: row[field] for field in CORE_FIELDS}
     if row.get('melee_impaling', '') not in {'', 'true'}:
-        raise ValueError(f'NPC {number} 的近战贯穿选项无效。')
+        raise ValueError(f'NPC {number} 的近战贯穿没有选好。')
     if row.get('melee_impaling') == 'true':
         result['melee_impaling'] = True
     if armed:
         try:
             bands = parse_firearm_damage_profile(damage_notation=row["firearm_damage"], range_notation=row["firearm_range"])
         except ValueError as exc:
-            raise ValueError(f"NPC {number} 的枪械伤害 / 射程无效；请按相同数量填写一至三段，射程须递增。") from exc
+            raise ValueError(f"第 {number} 个人物的枪械伤害和射程对不上，请写一到三段，射程从近到远。") from exc
         gun: dict[str, object] = {key: row[field] for key, field in GUN_FIELDS.items()}
         gun["weapon_id"] = gun["weapon_id"] or f"authored-npc-{number}.firearm"
         for key in ("full_auto_skill_name", "full_auto_skill_value", "source_anchor"):
@@ -99,34 +99,32 @@ def render_npc_profile_editor(values: dict[str, str], number: int, *, live: bool
     enabled = values.get(f'npc_{number}_combat_enabled') == 'true'
     gun_controls = ''.join(control(field) for field in NPC_COMBAT_FIELDS if field in PROFILE_LABELS and field.startswith('firearm_'))
     weapon_id = escape(values.get(f'npc_{number}_firearm_weapon_id', ''), quote=True)
-    explanation = ('登记时按体质与体型计算初始 HP；只初始化这个新人物，不修改其他 NPC 的伤势或弹药。'
-                   if live else '创建新团时按体质与体型计算初始 HP；此处是剧本初始配置，不是旧团伤势记录。')
+    explanation = ('生命值会按体质和体型算好。'
+                   if live else '开新团时按体质和体型算生命，不影响已经开的团。')
     if revision:
-        explanation = ('只在首次补齐资料时按体质与体型初始化 HP；首次添枪时核对初始弹药。'
-                       '已有 HP、弹药、故障与伤势保留，不会按初始值重发；不能借此换枪或删除既有枪械。')
-    continuation = ('这是原 NPC 的资料修订，不会新建、介绍或移动人物。' if revision else
-                    '继续同一人物请使用跨场次回忆与生命值裁定。')
-    heading = '战斗资料（仅 Keeper）' if revision else '战斗资料（可选，仅 Keeper）'
+        explanation = ('第一次填时会按体质和体型算生命。以后再改，不会补满生命和弹药，也不能换枪。')
+    continuation = ('这是原人物的资料修订，不会新建、介绍或移动人物。' if revision else
+                    '')
+    heading = '战斗资料（只有主持人看得到）' if revision else '战斗资料（不打架可不填）'
     return (f'<details class="list-card" {"open" if enabled or revision else ""}><summary>{heading}</summary>'
-            '<p>普通人物可不填写。勾选后须核对数值。' + explanation
-            + '不会自动介绍 NPC 或开始战斗；' + continuation + '</p>'
-            + checkbox('combat_enabled', '我已核对并启用此 NPC 的战斗资料')
+            '<p>不打架的人不用填。' + explanation
+            + '' + continuation + '</p>'
+            + checkbox('combat_enabled', '这个人会参加战斗')
             + f'<div class="form-grid">{"".join(control(field) for field in CORE_FIELDS)}</div>'
-            + checkbox('melee_impaling', '我已核对：这件近战武器可贯穿（不按名称推断）')
-            + '<details><summary>枪械与初始弹药（可选）</summary><p>按人物卡武器栏填写；霰弹伤害与射程可成对填写，如 4d6/2d6/1d6 与 10/20/50。'
-            '枪械伤害不加 db。全自动必须同时核对对应技能名称与技能值。</p>'
-            + checkbox('firearm_enabled', '我已核对此 NPC 的枪械与初始弹药')
+            + checkbox('melee_impaling', '这件武器能贯穿')
+            + '<details><summary>枪械与初始弹药（可选）</summary><p>照人物卡的武器栏填。霰弹枪写成 4d6/2d6/1d6 和 10/20/50。枪不加伤害加值。</p>'
+            + checkbox('firearm_enabled', '枪和弹药都填对了')
             + f'<input type="hidden" name="npc_{number}_firearm_weapon_id" value="{weapon_id}" />'
-            + f'<div class="form-grid">{gun_controls}</div>' + checkbox('firearm_impaling', '此枪械可贯穿')
+            + f'<div class="form-grid">{gun_controls}</div>' + checkbox('firearm_impaling', '能贯穿')
             + '</details></details>')
 
 
 def render_npc_profile_summary(profile: ScenarioNpcCombatProfile | None) -> str:
     if profile is None:
-        return '<p>战斗资料：未配置；不会自动补数值。</p>'
-    rows = [('初始 HP', str(profile.max_hit_points))] + [(PROFILE_LABELS[field], str(getattr(profile, field))) for field in CORE_FIELDS]
+        return '<p>没有战斗资料。</p>'
+    rows = [('开场时的生命', str(profile.max_hit_points))] + [(PROFILE_LABELS[field], str(getattr(profile, field))) for field in CORE_FIELDS]
     if profile.melee_impaling:
-        rows.append(('近战贯穿', '已核对，可贯穿'))
+        rows.append(('近战贯穿', '看过了，可贯穿'))
     gun = profile.firearm_profile
     if gun is not None:
         damage, distance = format_firearm_damage_profile(damage_expression=gun.damage_expression,
@@ -136,5 +134,5 @@ def render_npc_profile_summary(profile: ScenarioNpcCombatProfile | None) -> str:
                  ('每轮 / 故障 / 贯穿', f'{gun.attacks_per_round} / {gun.malfunction_threshold} / {"是" if gun.impaling else "否"}')]
         if gun.full_auto_skill_name is not None:
             rows.append(('全自动技能', f'{gun.full_auto_skill_name} {gun.full_auto_skill_value}'))
-    return '<details open><summary>战斗资料（仅 Keeper，初始配置）</summary><dl class="detail-list">' + ''.join(
+    return '<details open><summary>战斗资料（只有主持人看得到，初始配置）</summary><dl class="manual-facts">' + ''.join(
         f'<dt>{escape(label)}</dt><dd>{escape(value)}</dd>' for label, value in rows) + '</dl></details>'

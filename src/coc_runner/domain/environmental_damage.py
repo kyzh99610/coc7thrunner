@@ -19,7 +19,7 @@ _FORMULA = re.compile(r"(?:(?P<count>[1-9][0-9]?)d(?P<sides>[1-9][0-9]{0,2})|(?P
 def damage_range(expression: str) -> tuple[int, int]:
     match = _FORMULA.fullmatch(expression)
     if match is None:
-        raise ValueError("伤害公式只支持固定值或有界骰式，例如 2、1d3、2d6+1；不含伤害加值 DB。")
+        raise ValueError("伤害请写成 2、1d3 或 2d6+1 这样。")
     modifier = int(match["modifier"] or 0)
     if match["fixed"] is not None:
         low = high = int(match["fixed"]) + modifier
@@ -29,7 +29,7 @@ def damage_range(expression: str) -> tuple[int, int]:
             raise ValueError("伤害骰最多 20 颗，每颗 2–100 面。")
         low, high = count + modifier, count * sides + modifier
     if high > 2000:
-        raise ValueError("本次伤害公式的最大值不能超过 2000。")
+        raise ValueError("伤害太大了，最多 2000。")
     return max(0, low), max(0, high)
 
 
@@ -56,11 +56,11 @@ class KeeperEnvironmentalDamageRequest(KeeperLiveControlRequest):
     def validate_damage(self) -> "KeeperEnvironmentalDamageRequest":
         low, high = damage_range(self.damage_expression)
         if not self.damage_confirmed:
-            raise ValueError("请确认实际环境事故、伤害公式与护甲处理；不会根据失败检定自动受伤。")
+            raise ValueError("没有保存，请再确认一次。")
         if self.dice_source == "server" and self.damage_total is not None:
             raise ValueError("系统掷骰时请留空桌面伤害出目。")
         if self.dice_source == "table" and (self.damage_total is None or not low <= self.damage_total <= high):
-            raise ValueError("桌面伤害出目必须落在所选公式的范围内。")
+            raise ValueError("填的点数不可能掷出来，请检查。")
         return self
 
 
@@ -74,14 +74,14 @@ class EnvironmentalDamagePlan:
 
 def plan_environmental_damage(session: SessionState, request: KeeperEnvironmentalDamageRequest) -> EnvironmentalDamagePlan:
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or session.active_development_phase is not None:
-        raise ValueError("只能在进行中或暂停的案件内结算环境事故；幕间成长时不能使用。")
+        raise ValueError("本局进行中或暂停时才能算环境伤害。")
     target = next((p for p in session.participants if p.actor_id == request.target_actor_id), None)
     if target is None or target.kind != ParticipantKind.HUMAN or target.actor_id not in session.character_states:
-        raise ValueError("请选择本局有当前人物卡的真人调查员。")
+        raise ValueError("请选一位有人物卡的玩家调查员。")
     state = session.character_states[target.actor_id]
     attendance = session.participant_attendance.get(target.actor_id)
     if state.death_confirmed or state.current_hit_points == 0 or attendance and attendance.status == ParticipantAttendanceStatus.ABSENT:
-        raise ValueError("调查员已离席、HP 为零或已确认死亡；请先核对伤势，不能在此追加事故伤害。")
+        raise ValueError("他不在场，或生命已经是 0，请到“伤势与理智”里处理。")
     combat = session.combat_context
     target_pending_hit = any(s.pending_damage_context and target.actor_id in {
         s.pending_damage_context.source_actor_id, s.pending_damage_context.target_actor_id,
@@ -91,7 +91,7 @@ def plan_environmental_damage(session: SessionState, request: KeeperEnvironmenta
         combat.pending_npc_attack, combat.pending_npc_fighting_maneuver,
         combat.pending_investigator_npc_melee_attack, combat.pending_investigator_npc_fighting_maneuver,
     )):
-        raise ValueError("请先处理已有攻击／伤害待办；环境伤害不能替代武器命中或防御结算。")
+        raise ValueError("还有攻击或伤害没处理，先处理它。")
     low, high = damage_range(request.damage_expression)
     return EnvironmentalDamagePlan(target, target.character.armor_value if request.armor_mode == "apply" else 0, low, high)
 

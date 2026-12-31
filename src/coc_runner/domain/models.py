@@ -63,13 +63,7 @@ from coc_runner.domain.combat import (
 )
 from coc_runner.domain.clue_discovery import ClueContactChannel, ClueDiscoveryOutcomeKind
 from coc_runner.domain.dice import (
-    InvestigationRule,
-    AttackDefenseMode,
-    AttackResolution,
-    D100Roll,
-    HitLocation,
-    OpposedCheckResolution,
-    RollOutcome,
+    InvestigationRule, AttackDefenseMode, AttackResolution, D100Roll, OpposedCheckResolution, RollOutcome,
     maximum_damage_expression,
 )
 from coc_runner.domain.firearm_profiles import (
@@ -122,7 +116,7 @@ from coc_runner.domain.npc_social import (
     PersonalNpcAttitude,
 )
 from coc_runner.domain.npc_health import NpcHealthRulingKind
-from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile, ScenarioNpcFirearmProfile
+from coc_runner.domain.npc_combat_profile import NpcCombatPreparation, ScenarioNpcCombatProfile
 from coc_runner.domain.npc_conversation import (
     NpcConversationKind,
     NpcConversationRecord,
@@ -737,9 +731,9 @@ class NpcStateEffect(BaseModel):
         if value is None:
             return None
         if not value or any(not actor_id.strip() for actor_id in value):
-            raise ValueError("NPC 已知调查员列表不能为空。")
+            raise ValueError("人物已知调查员列表不能为空。")
         if len(value) != len(set(value)):
-            raise ValueError("NPC 已知调查员不能重复。")
+            raise ValueError("人物已知调查员不能重复。")
         return value
 
 
@@ -1122,17 +1116,17 @@ class KeeperOutcomeSpec(BaseModel):
         if len(set(self.required_evidence_clue_ids)) != len(self.required_evidence_clue_ids):
             raise ValueError("重大结果的必要证据不能重复。")
         if self.requires_all_player_declarations and (self.requires_player_declaration or self.personal_ending_group):
-            raise ValueError("全队共同决定不能同时设为单人声明或个人结局。")
+            raise ValueError("“全队一起决定”不能同时算个人决定或个人结局。")
         if self.requires_scene_player_declarations and (
             self.requires_player_declaration or self.requires_all_player_declarations or self.personal_ending_group
         ):
-            raise ValueError("现场小组声明不能同时设为单人声明、全队共同决定或个人结局。")
+            raise ValueError("“在场的人各自决定”不能同时算个人决定、全队决定或个人结局。")
         if self.personal_ending_group and not self.requires_player_declaration:
-            raise ValueError("个人结局必须由该调查员亲自声明。")
+            raise ValueError("个人结局要由这位调查员自己决定。")
         if self.reporter_npc_id is not None and (
             self.requires_player_declaration or self.requires_all_player_declarations or self.requires_scene_player_declarations
         ):
-            raise ValueError("需玩家亲自声明的结果不能由 NPC 异地回报。")
+            raise ValueError("要玩家亲口决定的结果，不能靠人物事后报信。")
         return self
 
 
@@ -1376,66 +1370,6 @@ class KeeperWorkflowState(BaseModel):
     active_prompts: list[QueuedKPPrompt] = Field(default_factory=list)
     unresolved_objectives: list[ActiveSceneObjective] = Field(default_factory=list)
     summary: KeeperWorkflowSummary = Field(default_factory=KeeperWorkflowSummary)
-
-
-class KeeperContextPackIdentity(BaseModel):
-    session_id: str
-    scenario_title: str | None = None
-    playtest_group: str | None = None
-    status: SessionStatus = SessionStatus.PLANNED
-    current_scene: str | None = None
-    current_beat: str | None = None
-    current_beat_title: str | None = None
-    in_game_time: str | None = None
-
-
-class KeeperContextPackCombatSummary(BaseModel):
-    in_combat: bool = False
-    current_actor_id: str | None = None
-    current_actor_name: str | None = None
-    round_number: int | None = None
-    turn_order_count: int = 0
-    wound_follow_up_count: int = 0
-    pending_damage_actor_count: int = 0
-    summary_line: str | None = None
-
-
-class KeeperContextPack(BaseModel):
-    identity: KeeperContextPackIdentity
-    summary_lines: list[str] = Field(default_factory=list)
-    recent_event_lines: list[str] = Field(default_factory=list)
-    objective_lines: list[str] = Field(default_factory=list)
-    prompt_lines: list[str] = Field(default_factory=list)
-    combat: KeeperContextPackCombatSummary = Field(default_factory=KeeperContextPackCombatSummary)
-    recent_keeper_notes: list[str] = Field(default_factory=list)
-    knowledge_highlights: list[str] = Field(default_factory=list)
-    open_threads: list[str] = Field(default_factory=list)
-    npc_conversation_lines: list[str] = Field(
-        default_factory=list, exclude_if=lambda value: not value
-    )
-    narrative_work_note: str | None = None
-    disclaimer: str = Field(
-        default="这是 keeper-side 当前工作摘要 / context pack，只用于查看与 AI copilot 输入，不是 authoritative truth。"
-    )
-
-
-class KeeperCompressedContext(BaseModel):
-    session_id: str
-    scenario_title: str | None = None
-    status: SessionStatus = SessionStatus.PLANNED
-    current_scene: str | None = None
-    current_beat_title: str | None = None
-    in_game_time: str | None = None
-    situation_summary: str = Field(min_length=1, max_length=220)
-    immediate_pressures: list[str] = Field(default_factory=list)
-    next_focus: list[str] = Field(default_factory=list)
-    active_prompt_briefs: list[str] = Field(default_factory=list)
-    combat_summary: str | None = Field(default=None, max_length=160)
-    narrative_work_summary: str | None = Field(default=None, max_length=160)
-    knowledge_direction: list[str] = Field(default_factory=list)
-    disclaimer: str = Field(
-        default="这是 keeper-side 的 compressed context / compact recap，只用于查看与 AI 输入，不是 authoritative truth。"
-    )
 
 
 class ScenarioProgressState(BaseModel):
@@ -1771,7 +1705,7 @@ class CampaignNpcMemory(BaseModel):
     @model_validator(mode="after")
     def validate_hit_points(self) -> "CampaignNpcMemory":
         if not self.keeper_personal_stances.keys() <= set(self.known_to_actor_ids or ()):
-            raise ValueError("前案个人态度必须有明确的原知情调查员。")
+            raise ValueError("上一场个人态度必须有明确的原知情调查员。")
         if self.known_to_actor_ids is not None:
             actor_ids = self.known_to_actor_ids
             if (
@@ -2199,9 +2133,9 @@ class PendingNpcAutomaticFireSweepTarget(BaseModel):
             self.response_source = "investigator"
         if self.response_source == "keeper_absence_proxy":
             if self.proxy_operator_id is None:
-                raise ValueError("Keeper 缺席代管回应必须记录 operator。")
+                raise ValueError("主持人缺席代管回应必须记录 operator。")
         elif self.proxy_operator_id is not None:
-            raise ValueError("调查员本人回应不能携带 Keeper 代管 operator。")
+            raise ValueError("调查员本人回应不能携带主持人代管 operator。")
         if self.responded_at is None:
             raise ValueError("已回应的扫射目标必须记录回应时间。")
         if self.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER:
@@ -2284,34 +2218,34 @@ class PendingNpcAttack(BaseModel):
                 or self.shot_count != 1
                 or self.automatic_rounds is None
             ):
-                raise ValueError("NPC 多目标扫射只支持全自动枪械声明。")
+                raise ValueError("只有全自动武器能扫射几个人。")
             if len(self.sweep_targets) < 2:
-                raise ValueError("NPC 多目标扫射至少需要两个目标。")
+                raise ValueError("人物多目标扫射至少需要两个目标。")
             target_ids = [target.target_actor_id for target in self.sweep_targets]
             if len(target_ids) != len(set(target_ids)):
-                raise ValueError("NPC 多目标扫射不能重复选择同一调查员。")
+                raise ValueError("人物多目标扫射不能重复选择同一调查员。")
             first_target = self.sweep_targets[0]
             if (
                 self.target_actor_id != first_target.target_actor_id
                 or self.target_display_name != first_target.target_display_name
                 or self.distance_feet != first_target.distance_feet
             ):
-                raise ValueError("NPC 多目标扫射兼容字段必须对应第一个目标。")
+                raise ValueError("人物多目标扫射兼容字段必须对应第一个目标。")
             if (
                 first_target.transition_distance_feet_before != 0
                 or first_target.transition_rounds_before != 0
             ):
-                raise ValueError("NPC 多目标扫射首目标不能包含转移耗弹。")
+                raise ValueError("人物多目标扫射首目标不能包含转移耗弹。")
             for target in self.sweep_targets[1:]:
                 expected_transition_rounds = automatic_fire_transition_rounds(
                     target.transition_distance_feet_before
                 )
                 if target.transition_rounds_before != expected_transition_rounds:
-                    raise ValueError("NPC 多目标扫射转移耗弹必须由目标间距确定。")
+                    raise ValueError("人物多目标扫射转移耗弹必须由目标间距确定。")
             if self.automatic_rounds != sum(
                 target.rounds_allocated for target in self.sweep_targets
             ):
-                raise ValueError("NPC 多目标扫射声明弹数必须等于各目标分配总和。")
+                raise ValueError("总弹数要等于分给每个目标的子弹之和。")
         return self
 
 
@@ -2333,7 +2267,7 @@ class PendingNpcFightingManeuver(BaseModel):
     def validate_maneuver_subject(self) -> "PendingNpcFightingManeuver":
         if self.effect == FightingManeuverEffect.DISARM:
             if self.subject_label is None:
-                raise ValueError("NPC 缴械战技必须注明公开目标物件。")
+                raise ValueError("人物缴械战技必须注明公开目标物件。")
         elif self.subject_label is not None:
             raise ValueError("只有缴械战技可以携带目标物件。")
         return self
@@ -2391,7 +2325,7 @@ class PendingInvestigatorNpcFightingManeuver(BaseModel):
         elif self.subject_label is not None:
             raise ValueError("只有缴械战技可以携带目标物件。")
         if self.build_difference >= 3:
-            raise ValueError("体格差达到 3 或以上时不能建立战技声明。")
+            raise ValueError("体格差了 3 或更多，用不了战技。")
         if self.penalty_dice != self.build_difference:
             raise ValueError("战技惩罚骰必须与允许范围内的体格差一致。")
         return self
@@ -2414,14 +2348,14 @@ class CombatSweepTransitionFact(BaseModel):
     @model_validator(mode="after")
     def normalize_actor_pair(self) -> "CombatSweepTransitionFact":
         if self.first_target_actor_id == self.second_target_actor_id:
-            raise ValueError("扫射转移事实必须引用两个不同目标。")
+            raise ValueError("请选两个不同的目标。")
         if self.shooter_actor_id in {
             self.first_target_actor_id,
             self.second_target_actor_id,
         }:
-            raise ValueError("扫射射手不能同时作为目标。")
+            raise ValueError("不能扫射自己。")
         if not self.within_sweep_arc_confirmed:
-            raise ValueError("扫射转移事实必须由 Keeper 确认目标位于同一射界。")
+            raise ValueError("扫射转移事实必须由主持人确认目标位于同一射界。")
         self.first_target_actor_id, self.second_target_actor_id = sorted(
             (self.first_target_actor_id, self.second_target_actor_id)
         )
@@ -2559,34 +2493,34 @@ class CombatContext(BaseModel):
         participant_ids = set(self.participant_actor_ids)
         if any(not actor.strip() or actor in participant_ids or actor in self.selected_npc_ids
                or not 1 <= count <= 20 for actor, count in self.departed_action_debts.items()):
-            raise ValueError("离场行动欠账只能引用尚未回到战斗顺序的调查员，次数须为 1–20。")
+            raise ValueError("离场行动欠账只能引用还没回到战斗顺序的调查员，次数须为 1–20。")
         if any(actor not in participant_ids or actor in self.selected_npc_ids
                or not 1 <= round_number <= self.round_number + 1
                for actor, round_number in self.action_available_from_round.items()):
             raise ValueError("增援行动轮必须引用调查员，且不能晚于下一轮。")
         if (self.status == CombatStatus.ACTIVE and self.current_actor_id is not None
                 and self.action_available_from_round.get(self.current_actor_id, 1) > self.round_number):
-            raise ValueError("尚未到首次行动轮的增援不能成为当前行动者。")
+            raise ValueError("还没到首次行动轮的增援不能成为轮到谁。")
         if any(
             fact.shooter_actor_id not in participant_ids
             or fact.first_target_actor_id not in participant_ids
             or fact.second_target_actor_id not in participant_ids
             for fact in self.sweep_transition_facts
         ):
-            raise ValueError("扫射转移事实必须引用当前战斗顺序中的行动者。")
+            raise ValueError("请选正在战斗的人。")
         selected_npc_ids = set(self.selected_npc_ids)
         if any(
             (fact.first_target_actor_id in selected_npc_ids)
             != (fact.second_target_actor_id in selected_npc_ids)
             for fact in self.sweep_transition_facts
         ):
-            raise ValueError("扫射转移的两个目标必须同为调查员或同为 NPC。")
+            raise ValueError("两个目标要在同一边。")
         if any(
             (fact.shooter_actor_id in selected_npc_ids)
             == (fact.first_target_actor_id in selected_npc_ids)
             for fact in self.sweep_transition_facts
         ):
-            raise ValueError("扫射射手必须与两个目标处于战斗顺序的相对阵营。")
+            raise ValueError("不能扫射自己这边的人。")
         transition_keys = [
             fact.fact_key for fact in self.sweep_transition_facts
         ]
@@ -2979,7 +2913,7 @@ class ChaseContext(BaseModel):
     current_gap: int = Field(ge=0, le=20)
     escape_threshold: int = Field(ge=2, le=20)
     difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
-    obstacle_label: str = Field(default="穿越当前障碍", min_length=1, max_length=120)
+    obstacle_label: str = Field(default="拥挤的街道", min_length=1, max_length=120)
     round_number: int = Field(default=1, ge=1, le=100)
     max_rounds: int = Field(default=6, ge=1, le=20)
     acted_actor_ids: list[str] = Field(default_factory=list)
@@ -3036,7 +2970,7 @@ class ChaseContext(BaseModel):
             self.rules_profile != ChaseRulesProfile.LEGACY_GAP
             or self.quarry_kind != ChaseQuarryKind.NPC
         ):
-            raise ValueError("脱身模式目前只支持房规简化追逐，由 NPC 追赶调查员。")
+            raise ValueError("脱身模式目前只支持房规简化追逐，由人物追赶调查员。")
         unresolved = (
             self.direction == ChaseDirection.ESCAPE
             and self.outcome_reason == "round_limit"
@@ -3053,7 +2987,7 @@ class ChaseContext(BaseModel):
             raise ValueError("退出追逐者必须是原参与者，且不能重复。")
         if (self.status == ChaseStatus.ACTIVE
                 and self.current_turn_actor_id in self.withdrawn_actor_ids):
-            raise ValueError("退出者不能保留当前追逐行动位。")
+            raise ValueError("退出者不能保留这场追逐行动位。")
         if len(actor_ids) != len(actor_id_set):
             raise ValueError("chase pursuer actor_ids must be unique")
         if self.quarry_id in actor_id_set:
@@ -3271,13 +3205,13 @@ class ChaseContext(BaseModel):
                     or self.quarry_turn.movement_actions_remaining > self.quarry_movement_actions_per_round
                     or self.rules_profile != ChaseRulesProfile.POSITIONED_COC7
                     or (self.status == ChaseStatus.ACTIVE and self.current_turn_actor_id != self.quarry_id)):
-                raise ValueError('目标追逐行动位与当前轮次、行动者或 AP 不一致。')
+                raise ValueError("追逐的轮次记录不一致。")
         quarry_receipts = [entry.receipt_action_id for entry in self.quarry_action_history]
         if (len(quarry_receipts) != len(set(quarry_receipts))
                 or any(entry.actor_id != self.quarry_id or entry.round_number > self.round_number
                        or entry.movement_actions_before > self.quarry_movement_actions_per_round
                        for entry in self.quarry_action_history)):
-            raise ValueError('目标追逐回执与目标身份、轮次或行动点不一致。')
+            raise ValueError('目标追逐记录与目标身份、轮次或行动点不一致。')
         if len(obstacle_ids) != len(set(obstacle_ids)):
             raise ValueError("chase obstacle ids must be unique")
         obstacle_cleared_actor_ids = {
@@ -3674,7 +3608,7 @@ class ScenarioScaffold(BaseModel):
         )
         npc_ids = {npc.npc_id for npc in self.npcs}
         if (self.npc_schedule or self.npc_investigation_plans) and len(npc_ids) != len(self.npcs):
-            raise ValueError("模组 NPC 编号重复，不能唯一定位计划中的人物。")
+            raise ValueError("剧本人物编号重复，不能唯一定位计划中的人物。")
         if self.npc_investigation_plans:
             clue_ids = {clue.clue_id for clue in self.clues}
             validate_npc_investigation_plans(self.npc_investigation_plans, npc_ids=npc_ids,
@@ -3693,7 +3627,7 @@ class ScenarioScaffold(BaseModel):
             if beat.keeper_outcome is not None and beat.keeper_outcome.personal_ending_group
         }
         if len(personal_ending_ids) > ROW_LIMITS["result"]:
-            raise ValueError("个人结局条目数量超过模组上限。")
+            raise ValueError("个人结局条目数量超过剧本上限。")
         clue_id_set = set(clue_ids)
         core_clue_ids = {clue.clue_id for clue in self.clues if clue.core_clue_flag}
         objective_ids: set[str] = set()
@@ -3822,7 +3756,7 @@ class ScenarioScaffold(BaseModel):
                 raise ValueError(f"scenario beat {beat.beat_id} references an unknown outcome reporter")
             if (beat.keeper_outcome is not None and beat.keeper_outcome.deadline_timed_plot_id is not None
                     and beat.keeper_outcome.deadline_timed_plot_id not in timed_plot_ids):
-                raise ValueError(f"重大结果 {beat.title} 的截止时间引用了不存在的固定事件。")
+                raise ValueError(f"重大结果 {beat.title} 的截止时间引用了不存在的定时事件。")
             if beat.keeper_outcome is not None and set(beat.keeper_outcome.required_evidence_clue_ids) - core_clue_ids:
                 raise ValueError(f"重大结果 {beat.title} 的必要证据只能引用本剧本已定义的核心线索。")
             validate_condition_refs(unlock_condition, beat_id=beat.beat_id)
@@ -3925,7 +3859,7 @@ class ScenarioScaffold(BaseModel):
             and beat.keeper_confirmation_required and not beat.consequences
         }
         if self.conclusions and all(c.simultaneous_beat_ids for c in self.conclusions):
-            raise ValueError("请为单人或错过同步的队伍保留至少一个不要求同次揭晓的结局。")
+            raise ValueError("至少留一个不要求同时揭晓的结局，给单人团或错过时机的队伍。")
         choices = {beat.beat_id for beat in self.beats if beat.keeper_confirmation_required and beat.keeper_outcome
                    and (beat.keeper_outcome.requires_player_declaration or beat.keeper_outcome.requires_scene_player_declarations)}
         check_ending_priorities(c.recommendation_priority for c in self.conclusions)
@@ -3933,7 +3867,7 @@ class ScenarioScaffold(BaseModel):
             check_afterword_refs(list(conclusion.afterword_by_beat_id), choices, conclusion.excluded_keeper_outcome_ids)
             check_simultaneous_sites(conclusion.simultaneous_beat_ids, group_sites)
             if not set(conclusion.simultaneous_beat_ids).issubset(conclusion.required_completed_beat_ids):
-                raise ValueError("同次揭晓的各组结果必须是必要结果。")
+                raise ValueError("要同时揭晓的结果，也得是这个结局需要的结果。")
             if fronts := conclusion.joint_fronts:
                 if fronts.scene_beat_id not in conclusion.required_completed_beat_ids:
                     raise ValueError("多线结局的现场决定必须是必要结果。")
@@ -3953,9 +3887,9 @@ class ScenarioScaffold(BaseModel):
                         f"scenario conclusion {conclusion.conclusion_id} references unknown beat {beat_id}"
                     )
             if any(not set(route).issubset(authored_outcome_ids) for route in conclusion.alternative_keeper_outcome_routes):
-                raise ValueError("结局的替代结果路径只能引用已定义的 Keeper 重大结果。")
+                raise ValueError("结局的替代结果路径只能引用已定义的主持人重大结果。")
             if not set(conclusion.excluded_keeper_outcome_ids).issubset(authored_outcome_ids):
-                raise ValueError("结局的排除结果只能引用已定义的 Keeper 重大结果。")
+                raise ValueError("结局的排除结果只能引用已定义的主持人重大结果。")
             for clue_id in conclusion.required_discovered_clue_ids:
                 if clue_id not in clue_id_set:
                     raise ValueError(
@@ -3963,7 +3897,7 @@ class ScenarioScaffold(BaseModel):
                     )
             for plan_id in conclusion.required_narrated_timed_plot_ids:
                 if plan_id in personal_plot_ids:
-                    raise ValueError("全队结局不能以个人固定事件为条件。")
+                    raise ValueError("全队结局不能以个人定时事件为条件。")
                 if plan_id not in timed_plot_ids:
                     raise ValueError(
                         f"scenario conclusion {conclusion.conclusion_id} references unknown timed plot event {plan_id}"
@@ -4179,7 +4113,7 @@ class DraftAction(BaseModel):
     core_clue_flag: bool = False
     affects_state: list[str] = Field(default_factory=list)
     requires_explicit_approval: bool = False
-    rationale_summary: str = Field(default="待人工审核")
+    rationale_summary: str = Field(default="等主持人看")
     rules_grounding: RuleGroundingSummary | None = None
     behavior_context: list["BehaviorPrecedent"] = Field(default_factory=list)
     supersedes_draft_id: str | None = None
@@ -4357,7 +4291,7 @@ class SessionParticipant(BaseModel):
     @model_validator(mode="after")
     def require_starting_inventory_confirmation(self) -> "SessionParticipant":
         if bool(self.starting_inventory) != self.starting_inventory_confirmed:
-            raise ValueError("填写开局物品须由 Keeper 明确确认；没有物品时不附带确认。")
+            raise ValueError("填写开局物品要由主持人确认；没有物品时不附带确认。")
         return self
 
 
@@ -4382,10 +4316,10 @@ class ParticipantAttendanceState(BaseModel):
     def validate_attendance_state(self) -> "ParticipantAttendanceState":
         if self.status == ParticipantAttendanceStatus.ABSENT:
             if self.absence_reason is None:
-                raise ValueError("缺席状态必须记录 Keeper 可见的原因。")
+                raise ValueError("缺席要写原因。")
             return self
         if self.keeper_npc_sweep_defense_proxy_enabled:
-            raise ValueError("只有明确缺席的调查员可以开启 NPC 扫射防御代管。")
+            raise ValueError("只有明确缺席的调查员可以开启人物扫射防御代管。")
         if self.absence_reason is not None:
             raise ValueError("在场状态不能保留缺席原因。")
         if self.return_requested_at is not None:
@@ -4589,13 +4523,13 @@ class SessionState(BaseModel):
         cls, records: list[NpcConversationRecord]
     ) -> list[NpcConversationRecord]:
         if len({record.record_id for record in records}) != len(records):
-            raise ValueError("NPC 对话记录 ID 不可重复。")
+            raise ValueError("人物对话记录 ID 不可重复。")
         earlier: dict[str, NpcConversationRecord] = {}
         for record in records:
             if record.reply_to_record_id is not None:
                 parent = earlier.get(record.reply_to_record_id)
                 if parent is None or parent.npc_id != record.npc_id or parent.created_at > record.created_at:
-                    raise ValueError("NPC 回答必须接续同一人物先前登记的证言或约定。")
+                    raise ValueError("人物回答必须接续同一人物先前登记的证言或约定。")
             earlier[record.record_id] = record
         return records
 
@@ -4611,7 +4545,7 @@ class SessionState(BaseModel):
                     or event.event_type != EventType.MANUAL_ACTION or not event.is_authoritative
                     or not any(npc.npc_id == change.npc_id for npc in self.scenario.npcs)
                     or not any(p.actor_id == change.investigator_id for p in self.participants)):
-                raise ValueError("个人态度记录必须来自主持人且仅限本案人物。")
+                raise ValueError("个人态度记录必须来自主持人且仅限本局人物。")
             people = current.setdefault(change.npc_id, {})
             if change.previous != people.get(change.investigator_id) or change.previous == change.stance:
                 raise ValueError("个人态度变更与上一条交往记录不符。")
@@ -4670,7 +4604,7 @@ class SessionState(BaseModel):
         ]
         if self.status == SessionStatus.PLANNED or not humans:
             if self.case_tie_keys or any("case_tie_keys" in event.structured_payload for event in receipts):
-                raise ValueError("尚未开局或没有真人调查员，不能预先交付开场关系。")
+                raise ValueError("还没开局或没有真人调查员，不能预先交付开场关系。")
             return self
         if (len(receipts) != 1 or receipts[0].visibility_scope != VisibilityScope.KP_ONLY
                 or not receipts[0].is_authoritative or receipts[0].actor_id != self.keeper_id
@@ -4681,7 +4615,7 @@ class SessionState(BaseModel):
         for actor, tie in assigned.items():
             track = tie.track_key
             if track is not None and track not in self.investigator_track_values.get(actor, {}):
-                raise ValueError("开场关系对应的个人计量记录缺失。")
+                raise ValueError("开场关系对应的个人计数记录缺失。")
         return self
 
     @model_validator(mode="after")
@@ -4690,7 +4624,7 @@ class SessionState(BaseModel):
             source = self.scenario.authoring_source
             limits = {spec.key: spec.maximum for spec in source.shared_tracks} if source else {}
             if any(key not in limits or value > limits[key] for key, value in self.shared_track_values.items()):
-                raise ValueError("全桌计量包含不存在的条目或越界数值。")
+                raise ValueError("全桌计数包含不存在的条目或越界数值。")
         if self.investigator_track_values:
             source = self.scenario.authoring_source
             allowed = {spec.key: spec.maximum for spec in source.investigator_tracks} if source else {}
@@ -4698,24 +4632,24 @@ class SessionState(BaseModel):
             if any(actor not in actors or not values or len(values) > MAX_INVESTIGATOR_TRACKS
                    or any(key not in allowed or value > allowed[key] for key, value in values.items())
                    for actor, values in self.investigator_track_values.items()):
-                raise ValueError("个人计量包含不存在的调查员、条目或越界数值。")
+                raise ValueError("个人计数包含不存在的调查员、条目或越界数值。")
         return self
 
     @field_validator("npc_schedule")
     @classmethod
     def validate_npc_schedule_ids(cls, records: list[NpcScheduleEntry]) -> list[NpcScheduleEntry]:
         if len({record.schedule_id for record in records}) != len(records):
-            raise ValueError("NPC 日程 ID 不能重复。")
+            raise ValueError("人物日程 ID 不能重复。")
         sources = [record.source_plan_id for record in records if record.source_plan_id is not None]
         if len(sources) != len(set(sources)):
-            raise ValueError("同一模组日程不能重复载入。")
+            raise ValueError("同一剧本日程不能重复载入。")
         return records
 
     @field_validator("timed_plot")
     @classmethod
     def validate_timed_plot_ids(cls, records: list[TimedPlotEntry]) -> list[TimedPlotEntry]:
         if len({record.plan_id for record in records}) != len(records):
-            raise ValueError("同一模组固定事件不能重复载入。")
+            raise ValueError("同一剧本定时事件不能重复载入。")
         return records
 
     @model_validator(mode="after")
@@ -4736,21 +4670,21 @@ class SessionState(BaseModel):
                         opening_day = event.structured_payload.get("game_day")
                         break
                 if type(opening_day) is not int or opening_day < 1:
-                    raise ValueError("个人抉择缺少本案开场日期。")
+                    raise ValueError("个人抉择缺少本局开场日期。")
             if private_plot_scopes(self.scenario.timed_plot, opening_day=opening_day) != private_plot_scopes(self.timed_plot):
-                raise ValueError("本案个人抉择或私人伏笔与固定事件的绑定不符。")
+                raise ValueError("本局个人抉择或私人伏笔与定时事件的绑定不符。")
             if branch_scopes(self.scenario.timed_plot) != branch_scopes(self.timed_plot):
-                raise ValueError("计量分支或接收范围与本案固定事件不一致。")
+                raise ValueError("计数分支或接收范围与本局定时事件不一致。")
             source = self.scenario.authoring_source
             for entry in self.timed_plot:
                 if entry.shared_branch and entry.shared_at_delivery is not None:
                     shared = entry.shared_branch.track(source.shared_tracks if source else ())
                     if entry.shared_at_delivery > shared.maximum:
-                        raise ValueError("固定事件发布时的全桌计量超过上限。")
+                        raise ValueError("定时事件发布时的全桌计数超过上限。")
                 if entry.track_branch:
                     track = entry.track_branch.track(source.investigator_tracks if source else ())
                     if any(value > track.maximum for value in entry.track_at_delivery.values()):
-                        raise ValueError("固定事件的发布时计量超过上限。")
+                        raise ValueError("定时事件的发布时计数超过上限。")
         receipts = [(actor, event_id) for entry in self.timed_plot for actor, event_id in entry.personal_receipts.items()]
         validate_personal_answers(self)
         validate_personal_memories(self)
@@ -4763,7 +4697,7 @@ class SessionState(BaseModel):
         if len(events) != len(receipts) or len({event_id for _, event_id in receipts}) != len(receipts) or any(
             event_id not in events or events[event_id].visible_to != [actor] for actor, event_id in receipts
         ):
-            raise ValueError("个人固定事件缺少与接收者一致的私密叙事回执。")
+            raise ValueError("个人定时事件缺少与接收者一致的私密叙事记录。")
         return self
 
     @field_validator("npc_investigations")
@@ -4771,10 +4705,10 @@ class SessionState(BaseModel):
     def validate_npc_investigation_ids(cls, records: list[NpcInvestigation]) -> list[NpcInvestigation]:
         active = [npc for record in records if record.status == "pending" for npc in record.npc_ids]
         if len({record.task_id for record in records}) != len(records) or len(set(active)) != len(active):
-            raise ValueError("NPC 调查编号重复，或同一人物已有进行中的任务。")
+            raise ValueError("人物调查编号重复，或同一人物已有进行中的任务。")
         sources = [record.source_plan_id for record in records if record.source_plan_id is not None]
         if len(set(sources)) != len(sources):
-            raise ValueError("同一模组 NPC 查访方案不能重复登记。")
+            raise ValueError("同一剧本人物查访方案不能重复登记。")
         return records
 
     @property
@@ -4860,7 +4794,7 @@ class SessionState(BaseModel):
                 raise ValueError("查访约定缺少对应的人物、方案或现场对话记录。")
         for task in self.npc_investigations:
             if task.investigation_rule != self.investigation_rule:
-                raise ValueError("NPC 查访检定与本团的检定约定不一致。")
+                raise ValueError("人物查访检定与本团的检定约定不一致。")
             key = task.source_plan_id
             if key is None:
                 check_independent_investigation(self.scenario.npc_investigation_plans, task, task.scene_id)
@@ -5142,7 +5076,7 @@ class SessionStartRequest(BaseModel):
             item.starting_inventory and item.imported_character_source_id
             for item in self.participants
         ):
-            raise ValueError("导入人物卡的装备须在原人物卡中复核；开局物品栏请留空。")
+            raise ValueError("用导入的人物卡时，物品栏请留空，装备从卡上读。")
         return self
 
     @field_validator("playtest_group")
@@ -5187,9 +5121,9 @@ class KeeperFollowUpSessionRequest(BaseModel):
             item.starting_inventory and item.imported_character_source_id
             for item in self.new_participants
         ):
-            raise ValueError("导入人物卡的装备须在原人物卡中复核；开局物品栏请留空。")
+            raise ValueError("用导入的人物卡时，物品栏请留空，装备从卡上读。")
         if bool(self.retirements or self.new_participants) != self.roster_change_confirmed:
-            raise ValueError("队伍变更须单独确认；没有变更时不要附带确认。")
+            raise ValueError("队伍变更需要确认；没有变更时不要附带确认。")
         actor_ids = [item.actor_id for item in self.retirements] + [item.actor_id for item in self.new_participants]
         if len(actor_ids) != len(set(actor_ids)):
             raise ValueError("退场与新加入身份必须唯一且互不重叠。")
@@ -5280,12 +5214,12 @@ class PlayerActionRequest(BaseModel):
             not self.clue_id or self.expected_state_version is None
             or self.archived_clue_key or self.npc_conversation_record_id or self.travel_destination_scene_id
         ):
-            raise ValueError("只能当面出示本案线索，请勿同时引用旧案、证言或前往别处。")
+            raise ValueError("出示线索时，不能同时引用以前的事、别人的话或前往别处。")
         if self.show_comparisons != bool(self.show_to_npc_id and self.comparison_clue_ids):
-            raise ValueError("请先核对出示对象，确认一并出示所选材料，或移除对照材料。")
+            raise ValueError("先选给谁看，并勾上一起出示；不出示就去掉对照的线索。")
         if self.comparison_clue_ids:
             if not self.clue_id or self.expected_state_version is None:
-                raise ValueError("请先选定主要线索，并核对当前版本后再对照。")
+                raise ValueError("先选好主要的那条线索，再选要对照的。")
             if len({self.clue_id, *self.comparison_clue_ids}) != 1 + len(self.comparison_clue_ids):
                 raise ValueError("请用不同的材料进行对照，不能重复引用同一条线索。")
         return self
@@ -5903,137 +5837,6 @@ class InvestigatorLuckSpendResponse(BaseModel):
     authoritative_action: AuthoritativeAction
 
 
-class InvestigatorOpposedCheckRequest(BaseModel):
-    actor_id: str
-    actor_label: str = Field(min_length=1, max_length=80)
-    actor_target_value: int = Field(ge=1)
-    opponent_label: str = Field(min_length=1, max_length=80)
-    opponent_target_value: int = Field(ge=1)
-    language_preference: LanguagePreference | None = None
-
-
-class InvestigatorOpposedCheckResponse(BaseModel):
-    message: str
-    session_id: str
-    viewer_id: str
-    state_version: int
-    language_preference: LanguagePreference
-    actor_label: str
-    actor_target_value: int = Field(ge=1)
-    opponent_label: str
-    opponent_target_value: int = Field(ge=1)
-    roll: D100Roll
-    opponent_roll: D100Roll
-    resolution: OpposedCheckResolution
-    success: bool
-
-
-class InvestigatorMeleeAttackRequest(BaseModel):
-    actor_id: str
-    target_actor_id: str = Field(min_length=1, max_length=80)
-    attack_label: str = Field(min_length=1, max_length=80)
-    attack_target_value: int = Field(ge=1)
-    defense_mode: AttackDefenseMode
-    defense_label: str = Field(min_length=1, max_length=80)
-    defense_target_value: int = Field(ge=1)
-    language_preference: LanguagePreference | None = None
-
-
-class InvestigatorMeleeAttackResponse(BaseModel):
-    message: str
-    session_id: str
-    viewer_id: str
-    state_version: int
-    language_preference: LanguagePreference
-    target_actor_id: str
-    target_actor_name: str
-    attack_label: str
-    attack_target_value: int = Field(ge=1)
-    defense_mode: AttackDefenseMode
-    defense_label: str
-    defense_target_value: int = Field(ge=1)
-    roll: D100Roll
-    defender_roll: D100Roll
-    opposed_resolution: OpposedCheckResolution
-    attack_resolution: AttackResolution
-    success: bool
-
-
-class InvestigatorRangedAttackRequest(BaseModel):
-    actor_id: str
-    target_actor_id: str = Field(min_length=1, max_length=80)
-    attack_label: str = Field(min_length=1, max_length=80)
-    attack_target_value: int = Field(ge=1)
-    bonus_dice: int = Field(default=0, ge=0, le=2)
-    penalty_dice: int = Field(default=0, ge=0, le=2)
-    modifier_label: str = Field(default="normal", min_length=1, max_length=40)
-    language_preference: LanguagePreference | None = None
-
-
-class InvestigatorRangedAttackResponse(BaseModel):
-    message: str
-    session_id: str
-    viewer_id: str
-    state_version: int
-    language_preference: LanguagePreference
-    target_actor_id: str
-    target_actor_name: str
-    attack_label: str
-    attack_target_value: int = Field(ge=1)
-    modifier_label: str
-    roll: D100Roll
-    attack_resolution: AttackResolution
-    success: bool
-
-
-class InvestigatorDamageResolutionRequest(BaseModel):
-    actor_id: str
-    target_actor_id: str = Field(min_length=1, max_length=80)
-    damage_expression: str = Field(min_length=1, max_length=40)
-    damage_bonus_expression: str | None = Field(default=None, max_length=40)
-    armor_value: int = Field(default=0, ge=0, le=99)
-    skip_hit_location: bool = False
-    language_preference: LanguagePreference | None = None
-
-    @field_validator("damage_expression", "damage_bonus_expression")
-    @classmethod
-    def _normalize_damage_fields(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
-
-
-class InvestigatorDamageResolutionResponse(BaseModel):
-    message: str
-    session_id: str
-    viewer_id: str
-    state_version: int
-    language_preference: LanguagePreference
-    target_actor_id: str
-    target_actor_name: str
-    damage_expression: str
-    damage_bonus_expression: str | None = None
-    armor_value: int = Field(ge=0, le=99)
-    raw_damage: int = Field(ge=0)
-    armor_absorbed: int = Field(ge=0)
-    final_damage: int = Field(ge=0)
-    hp_before: int = Field(ge=0)
-    hp_after: int = Field(ge=0)
-    hit_location_status: HitLocationStatus
-    hit_location_roll: int | None = Field(default=None, ge=1, le=20)
-    hit_location: HitLocation | None = None
-    heavy_wound: bool = False
-    heavy_wound_threshold: int = Field(ge=1)
-    is_unconscious: bool = False
-    is_dying: bool = False
-    is_stable: bool = False
-    rescue_window_open: bool = False
-    death_confirmed: bool = False
-    fatal_risk: bool = False
-    kp_follow_up_required: bool = False
-
-
 class InvestigatorFirstAidRequest(BaseModel):
     actor_id: str
     target_actor_id: str = Field(min_length=1, max_length=80)
@@ -6627,13 +6430,13 @@ class KeeperNpcAttackDeclarationRequest(BaseModel):
                 self.firing_mode != FirearmFiringMode.DISCRETE
                 or self.automatic_rounds is not None
             ):
-                raise ValueError("NPC 近战攻击不能携带自动射击字段。")
+                raise ValueError("人物近战攻击不能携带自动射击字段。")
             return self
         if self.firing_mode == FirearmFiringMode.DISCRETE:
             if self.automatic_rounds is not None:
-                raise ValueError("NPC 单发/半自动攻击不能携带自动射击弹数。")
+                raise ValueError("人物单发/半自动攻击不能携带自动射击弹数。")
         elif self.shot_count != 1 or self.automatic_rounds is None:
-            raise ValueError("NPC 自动射击必须声明短点射或全自动弹数。")
+            raise ValueError("请写短点射，或者全自动打几发。")
         return self
 
 
@@ -6669,7 +6472,7 @@ class KeeperNpcAutomaticFireSweepDeclarationRequest(BaseModel):
     ) -> "KeeperNpcAutomaticFireSweepDeclarationRequest":
         target_ids = [target.target_actor_id for target in self.targets]
         if len(target_ids) != len(set(target_ids)):
-            raise ValueError("一次 NPC 多目标扫射不能重复选择同一调查员。")
+            raise ValueError("一次人物多目标扫射不能重复选择同一调查员。")
         return self
 
 
@@ -6710,7 +6513,7 @@ class KeeperNpcFightingManeuverDeclarationRequest(BaseModel):
     def validate_subject_shape(self) -> "KeeperNpcFightingManeuverDeclarationRequest":
         if self.effect == FightingManeuverEffect.DISARM:
             if self.subject_label is None:
-                raise ValueError("NPC 缴械战技必须注明要打落的公开物件。")
+                raise ValueError("人物缴械战技必须注明要打落的公开物件。")
         elif self.subject_label is not None:
             raise ValueError("只有缴械战技可以填写目标物件。")
         return self
@@ -7093,7 +6896,7 @@ class InvestigatorNpcAutomaticFireSweepDefenseResponse(BaseModel):
     ) -> "InvestigatorNpcAutomaticFireSweepDefenseResponse":
         if self.resolution_completed:
             if self.remaining_response_count != 0 or len(self.target_results) < 2:
-                raise ValueError("已完成的 NPC 多目标扫射必须包含全部目标结果。")
+                raise ValueError("已完成的人物多目标扫射必须包含全部目标结果。")
         elif (
             self.target_results
             or self.transition_rounds_wasted
@@ -7148,7 +6951,7 @@ class StartChaseRequest(BaseModel):
     starting_lead: int = Field(default=2, ge=1, le=19)
     escape_threshold: int = Field(default=8, ge=2, le=20)
     difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
-    obstacle_label: str = Field(default="穿越当前障碍", min_length=1, max_length=120)
+    obstacle_label: str = Field(default="拥挤的街道", min_length=1, max_length=120)
     public_stage_goal: str = Field(default="追上目标", min_length=1, max_length=120)
     max_rounds: int = Field(default=6, ge=1, le=20)
     rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
@@ -7440,7 +7243,7 @@ class KeeperChaseParticipantExitRequest(BaseModel):
     @classmethod
     def require_exit_reason(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("请说明个人退出的桌面裁定。")
+            raise ValueError("请写明他为什么能退出。")
         return value.strip()
 
 
@@ -7777,12 +7580,12 @@ class KeeperCombatWithdrawalRequest(KeeperInvestigatorSceneRequest):
     @model_validator(mode="after")
     def no_implicit_npc_travel(self) -> "KeeperCombatWithdrawalRequest":
         if self.accompanying_npc_ids or self.npc_travel_confirmed:
-            raise ValueError("个人撤离不能顺带移动 NPC。")
+            raise ValueError("个人撤离不能顺带移动人物。")
         if self.assisted_actor_id is not None:
             if not self.assisted_actor_id.strip() or self.assisted_actor_id in self.actor_ids:
                 raise ValueError("请选择另一名需要协助的调查员。")
             if not self.rescue_confirmed:
-                raise ValueError("请确认同伴救援意愿、搬运条件与风险已裁定。")
+                raise ValueError("没有保存，请再确认一次。")
         elif self.rescue_confirmed:
             raise ValueError("请先选择需要协助的同伴。")
         return self
@@ -7800,10 +7603,10 @@ class KeeperCombatArrivalRequest(KeeperInvestigatorSceneRequest):
     @model_validator(mode="after")
     def validate_arrival_fields(self) -> "KeeperCombatArrivalRequest":
         if self.accompanying_npc_ids or self.npc_travel_confirmed:
-            raise ValueError("此入场入口只处理所选调查员，不会顺带移动 NPC。")
+            raise ValueError("此入场入口只处理所选调查员，不会顺带移动人物。")
         if any(not npc_id.strip() or not 0 <= distance <= 12000
                for npc_id, distance in self.npc_distance_feet.items()):
-            raise ValueError("请为每名战斗 NPC 填写 0–12000 英尺的距离。")
+            raise ValueError("请为每名战斗人物填写 0–12000 英尺的距离。")
         return self
 
 
@@ -7895,16 +7698,16 @@ class KeeperNarrationNpcOutcome(BaseModel):
         if value is None:
             return None
         if not value.strip():
-            raise ValueError("NPC 结果不能为空。")
+            raise ValueError("人物结果不能为空。")
         return value.strip()
 
     @model_validator(mode="after")
     def validate_introduction_mode(self) -> "KeeperNarrationNpcOutcome":
         if self.introduction_only:
             if self.stance is not None:
-                raise ValueError("仅首次介绍模式不修改态度，请清空 NPC 状态栏；如需改变状态，请取消仅介绍选项。")
+                raise ValueError("只介绍人物时不改态度。要改态度，请取消“只介绍”。")
         elif self.stance is None:
-            raise ValueError("请填写 NPC 状态，或明确选择仅首次介绍并保留当前态度。")
+            raise ValueError("写下人物现在怎样，或选“只是第一次登场”。")
         return self
 
 
@@ -7960,22 +7763,22 @@ class KeeperNarrationRequest(BaseModel):
     @model_validator(mode="after")
     def validate_keeper_narration_audience(self) -> "KeeperNarrationRequest":
         if self.track_settlement is not None and (not self.source_player_action_ids or self.beat_outcome_report):
-            raise ValueError("计量结算必须关联本次裁定的玩家声明，不能随独立叙事或异地回报登记。")
+            raise ValueError("计数要跟着一条玩家行动一起改，不能单独写。")
         if bool(self.confirmed_beat_id) != self.beat_outcome_confirmed:
-            raise ValueError("选择剧情节点后必须单独确认实际结果；不能只勾选确认而未选择节点。")
+            raise ValueError("选了剧情就要写实际结果；勾了确认也要选是哪一段剧情。")
         if self.beat_outcome_report is not None:
             if self.confirmed_beat_id is None or not self.beat_outcome_report.confirmed:
-                raise ValueError("异地回报必须同时选择重大结果、确认结果并明确核实回报。")
+                raise ValueError("从别处回报，要选好大事，再确认消息属实。")
             if self.visibility_scope == VisibilityScope.KP_ONLY:
-                raise ValueError("已核实的回报必须交付给接收调查员；仅 Keeper 的记录不能代替交付。")
+                raise ValueError("确认过的回报要发给收信的调查员，只留给主持人不算。")
             if self.npc_outcome is not None:
-                raise ValueError("核实异地回报不能同时改写 NPC 状态；请分开裁定。")
+                raise ValueError("确认别处带回的消息时，不能同时改人物状态，请分两次做。")
         if self.beat_outcome_override_reason is not None:
             self.beat_outcome_override_reason = self.beat_outcome_override_reason.strip()
         if bool(self.beat_outcome_override_reason) != self.beat_outcome_override_confirmed:
-            raise ValueError("逾时补救必须同时确认并填写实际补救与代价说明。")
+            raise ValueError("过了时间再补救，要写清怎么补救、付出什么代价。")
         if self.beat_outcome_override_confirmed and self.confirmed_beat_id is None:
-            raise ValueError("逾时补救必须选择要确认的剧情结果。")
+            raise ValueError("过了时间再补救，要选是哪个剧情结果。")
         allowed_scopes = {
             VisibilityScope.PUBLIC,
             VisibilityScope.INVESTIGATOR_PRIVATE,
@@ -8291,73 +8094,6 @@ class ClearSanAftermathRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
-class UpsertSuggestionHookRequest(BaseModel):
-    operator_id: str = Field(min_length=1, max_length=80)
-    hook_label: str = Field(min_length=1, max_length=80)
-    hook_text: str = Field(min_length=1, max_length=200)
-    language_preference: LanguagePreference | None = None
-
-    @field_validator("hook_label", "hook_text")
-    @classmethod
-    def _normalize_hook_fields(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("hook fields must not be empty")
-        return normalized
-
-
-class SeedSuggestionHookRequest(BaseModel):
-    operator_id: str = Field(min_length=1, max_length=80)
-    language_preference: LanguagePreference | None = None
-
-
-class ImportCharacterHookSeedRequest(BaseModel):
-    operator_id: str = Field(min_length=1, max_length=80)
-    occupation: str = Field(min_length=1, max_length=80)
-    notes: str | None = Field(default=None, max_length=200)
-    seed_hint: str | None = Field(default=None, max_length=80)
-    language_preference: LanguagePreference | None = None
-
-    @field_validator("occupation", "notes", "seed_hint")
-    @classmethod
-    def _normalize_character_seed_fields(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
-
-
-class ImportSceneHookSeedRequest(BaseModel):
-    operator_id: str = Field(min_length=1, max_length=80)
-    title: str | None = Field(default=None, max_length=120)
-    short_context: str = Field(min_length=1, max_length=200)
-    seed_hint: str | None = Field(default=None, max_length=80)
-    language_preference: LanguagePreference | None = None
-
-    @field_validator("title", "short_context", "seed_hint")
-    @classmethod
-    def _normalize_scene_seed_fields(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
-
-
-class ImportTemplateCharacterHookRequest(BaseModel):
-    operator_id: str = Field(min_length=1, max_length=80)
-    source_id: str = Field(min_length=1, max_length=120)
-    seed_hint: str | None = Field(default=None, max_length=80)
-    language_preference: LanguagePreference | None = None
-
-    @field_validator("source_id", "seed_hint")
-    @classmethod
-    def _normalize_template_hook_fields(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
-
-
 class UpdateKeeperPromptResponse(BaseModel):
     message: str
     session_id: str
@@ -8385,7 +8121,7 @@ class KeeperClockPlanRequest(KeeperLiveControlRequest):
     def validate_plan_input(self) -> "KeeperClockPlanRequest":
         if self.decision == "start":
             if self.planned_minutes is None or self.label is None:
-                raise ValueError("请填写计划时长和仅 Keeper 可见的名称。")
+                raise ValueError("请填要过多久，再起个名字。")
         elif self.planned_minutes is not None or self.label is not None:
             raise ValueError("继续或放弃时请使用已保存的剩余计划。")
         return self
@@ -8423,7 +8159,7 @@ class KeeperObjectiveControlRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def require_confirmation(self) -> "KeeperObjectiveControlRequest":
         if not self.objective_confirmed:
-            raise ValueError("请核对实际调查经过，并单独确认本次目标状态变更。")
+            raise ValueError("请勾选确认要改目标的状态。")
         return self
 
 
@@ -8439,7 +8175,7 @@ class KeeperObjectiveCreateRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def require_registration_confirmation(self) -> "KeeperObjectiveCreateRequest":
         if not self.registration_confirmed:
-            raise ValueError("请单独确认登记此临场调查目标；它不会替玩家行动或推进剧情。")
+            raise ValueError("请确认登记此临场调查目标；它不会替玩家行动或推进剧情。")
         return self
 
 
@@ -8473,7 +8209,7 @@ class KeeperWoundTreatmentRequest(KeeperLiveControlRequest):
         if (self.method == "stability_check") != (self.caregiver_actor_id is None):
             raise ValueError("急救／医学须选择治疗者；稳定复查不替治疗者检定。")
         if self.cooperative_first_aid and (self.method != "first_aid" or self.pushed):
-            raise ValueError("同时协作仅用于急救，不能与推动混用。")
+            raise ValueError("两人一起只能用在急救上，也不能和孤注一掷一起用。")
         return self
 
 
@@ -8783,16 +8519,16 @@ class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
     def validate_discovery_evidence(self) -> "KeeperClueDiscoveryResolutionRequest":
         if self.no_check_required_confirmed:
             if self.rule_check_receipt_action_id is not None or self.no_check_reason is None:
-                raise ValueError("无需检定必须填写 Keeper 理由，且不能附带检定回执。")
+                raise ValueError("不用掷骰时要写理由，也不能带检定结果。")
         elif self.rule_check_receipt_action_id is None or self.no_check_reason is not None:
-            raise ValueError("请提供最终检定回执，或明确确认无需检定并填写理由。")
+            raise ValueError("请选好检定结果，或勾选“不用检定”并写上理由。")
         if self.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_SELECTED_INVESTIGATORS:
             recipients = self.recipient_actor_ids
             if (not 2 <= len(recipients) <= 4 or len(set(recipients)) != len(recipients)
                     or any(not actor.strip() or actor != actor.strip() or len(actor) > 80 for actor in recipients)):
                 raise ValueError("指定接收者须为 2–4 名不重复的调查员，并包含本次行动者。")
         elif self.recipient_actor_ids:
-            raise ValueError("只有“仅指定调查员可见”可以填写接收者；其他结果请清空选择。")
+            raise ValueError("只有选“指定调查员”时才需要选人。")
         return self
 
 
@@ -8841,7 +8577,7 @@ class KeeperNpcCreateRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("NPC 所在地点不能留空。")
+            raise ValueError("人物所在地点不能留空。")
         return normalized
 
     @field_validator(
@@ -8853,17 +8589,17 @@ class KeeperNpcCreateRequest(BaseModel):
             return None
         normalized = value.strip()
         if not normalized:
-            raise ValueError("NPC 信息不能留空。")
+            raise ValueError("人物信息不能留空。")
         return normalized
 
     @model_validator(mode="after")
     def validate_introduction_boundary(self) -> "KeeperNpcCreateRequest":
         if self.combat_profile_confirmed != (self.combat_profile is not None):
-            raise ValueError("NPC 战斗资料必须单独核对确认；不配置时不要勾选。")
+            raise ValueError("填了战斗数值就要勾选确认；没填就不要勾。")
         if self.introduce_now != self.introduction_confirmed:
-            raise ValueError("公开介绍 NPC 需要单独确认。")
+            raise ValueError("公开介绍人物需要单独确认。")
         if self.introduce_now != (self.public_note is not None):
-            raise ValueError("公开介绍 NPC 时须填写公开安全说明；隐藏登记时不要填写。")
+            raise ValueError("公开介绍人物时须填写公开安全说明；隐藏登记时不要填写。")
         return self
 
 
@@ -8897,11 +8633,11 @@ class KeeperNpcRelocationRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def validate_witness_notes(self) -> "KeeperNpcRelocationRequest":
         if bool(self.departure_note or self.arrival_note) != self.witness_notes_confirmed:
-            raise ValueError("目击说明须单独确认；没有说明时不要勾选公开确认。")
+            raise ValueError("目击说明需要确认；没有说明时不要勾选公开确认。")
         if self.arrival_listener_id or self.arrival_words or self.arrival_conversation_confirmed:
             if not (self.schedule_id and self.arrival_listener_id and self.arrival_words
                     and self.arrival_conversation_confirmed):
-                raise ValueError("到场单独交谈须执行日程、选定一人、写下原话并单独确认。")
+                raise ValueError("要单独交谈，先选定一个人，写下说了什么，再勾选确认。")
             if any(note and conversation_text(self.arrival_words) == conversation_text(note)
                    for note in (self.departure_note, self.arrival_note)):
                 raise ValueError("请勿将单独交谈的原话同时填入目击说明。")
@@ -9106,7 +8842,7 @@ class KeeperNpcAttitudeRequest(KeeperLiveControlRequest):
     @model_validator(mode="after")
     def validate_witness_note(self) -> "KeeperNpcAttitudeRequest":
         if (self.public_note is not None) != self.witness_note_confirmed:
-            raise ValueError("现场说明须单独确认；没有说明时不要勾选公开确认。")
+            raise ValueError("现场说明需要确认；没有说明时不要勾选公开确认。")
         return self
 
 
@@ -9251,7 +8987,7 @@ class KeeperNpcDialogueResolutionRequest(KeeperLiveControlRequest):
         if bool(self.pledge_stance) != self.pledge_stance_confirmed or (
             self.pledge_stance and self.pledge_decision not in {"fulfilled", "broken", "closed"}
         ):
-            raise ValueError("调整个人态度时，请一并裁定原约定、填写新态度并单独确认。")
+            raise ValueError("改个人态度时，也要处理原来的约定，写上新态度，并勾选确认。")
         return self
 
 
@@ -9457,10 +9193,10 @@ class KeeperParticipantAttendanceRequest(BaseModel):
     def validate_attendance_request(self) -> "KeeperParticipantAttendanceRequest":
         if self.status == ParticipantAttendanceStatus.ABSENT:
             if self.absence_reason is None:
-                raise ValueError("标记缺席时必须填写 Keeper 可见原因。")
+                raise ValueError("标记缺席时要写原因（只有主持人看得到）。")
             return self
         if self.keeper_npc_sweep_defense_proxy_enabled:
-            raise ValueError("在场调查员不能开启 NPC 扫射防御代管。")
+            raise ValueError("在场调查员不能开启人物扫射防御代管。")
         if self.absence_reason is not None:
             raise ValueError("标记在场时不能同时提交缺席原因。")
         return self

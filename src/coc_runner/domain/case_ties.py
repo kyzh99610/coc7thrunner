@@ -32,7 +32,7 @@ class ScenarioCaseTie(CaseTieBrief):
     @model_validator(mode="after")
     def paired_track(self) -> Self:
         if (self.track_key is None) != (self.initial is None):
-            raise ValueError("开场关系的个人计量和起始值请同时填写，或同时留空。")
+            raise ValueError("哪一项计数、从多少开始，要一起填。")
         return self
 
     def brief(self) -> CaseTieBrief:
@@ -41,12 +41,12 @@ class ScenarioCaseTie(CaseTieBrief):
 
 def validate_case_ties(ties: Sequence[ScenarioCaseTie], tracks: Sequence[ScenarioInvestigatorTrack]) -> None:
     if len({tie.title.casefold() for tie in ties}) != len(ties):
-        raise ValueError("请给每份开场关系起不同的名称，方便对照接收人。")
+        raise ValueError("每份来历的名字要不一样。")
     limits = {track.key: track.maximum for track in tracks}
     for tie in ties:
         if tie.track_key is not None and tie.initial is not None:
             if tie.track_key not in limits or tie.initial > limits[tie.track_key]:
-                raise ValueError(f"开场关系 {tie.key} 引用了未填写的个人计量或起始值超过上限。")
+                raise ValueError(f"开场关系 {tie.key} 引用了未填写的个人计数或起始值超过上限。")
 
 
 def resolve_case_tie_keys(
@@ -58,9 +58,9 @@ def resolve_case_tie_keys(
     for actor, key in keys.items():
         tie = lookup.get(key)
         if tie is None or actor not in humans:
-            raise ValueError("开场关系与本案或接收人不符。")
+            raise ValueError("开场关系与本局或接收人不符。")
         if not tie.repeatable and tie in assigned.values():
-            raise ValueError(f"开场关系 {key} 仅限一人，请核对重复选择。")
+            raise ValueError(f"开场关系 {key} 只能选一个人，请看看有没有选重。")
         assigned[actor] = tie
     return assigned
 
@@ -82,12 +82,12 @@ class CaseTieDistribution(BaseModel):
         self, ties: Sequence[ScenarioCaseTie], humans: set[str], values: Mapping[str, Mapping[int, int]],
     ) -> dict[str, ScenarioCaseTie]:
         if not self.confirmed:
-            raise ValueError("请核对接收人与玩家商定的开场关系并确认。")
+            raise ValueError("请先和玩家说好各选哪份来历，再确认。")
         if len(self.choices) != len(humans) or {choice.actor_id for choice in self.choices} != humans:
-            raise ValueError("请为每名真人调查员各选一次开场关系，或明确选择只听公开委托。")
+            raise ValueError("每位调查员都要选一份来历，或选“只听公开委托”。")
         keys = {choice.actor_id: choice.tie_key for choice in self.choices if choice.tie_key is not None}
         assigned = resolve_case_tie_keys(ties, keys, humans)
         for actor, tie in assigned.items():
             if tie.track_key is not None and tie.track_key in values.get(actor, {}):
-                raise ValueError("该个人计量已有记录，不能用开场关系覆盖，请重新核对。")
+                raise ValueError("这个人的计数已经变过了，不能再用来历改掉。")
         return assigned

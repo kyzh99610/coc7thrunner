@@ -14,13 +14,13 @@ def validate_follow_up_roster(
     human_ids = {p.actor_id for p in source.participants if p.kind == ParticipantKind.HUMAN}
     retired = {item.actor_id for item in request.retirements}
     if not retired <= human_ids:
-        raise ValueError("只能确认本场人类调查员退场，不能移除 Keeper、AI 或未知身份。")
+        raise ValueError("只能确认本场人类调查员退场，不能移除主持人、AI 或未知身份。")
     retained = human_ids - retired
     if not 1 <= len(retained) + len(request.new_participants) <= 4:
-        raise ValueError("下一场须有 1–4 名人类调查员；全部退场时必须加入替补。")
+        raise ValueError("下一场要有 1 到 4 名调查员。都退场的话，请加入新人。")
     for participant in request.new_participants:
         if participant.kind != ParticipantKind.HUMAN:
-            raise ValueError("替补须为人类调查员，不能由 AI 自动接管席位。")
+            raise ValueError("替补要为人类调查员，不能由 AI 自动接管席位。")
         if not re.fullmatch(r"investigator-[A-Za-z0-9._-]{1,67}", participant.actor_id):
             raise ValueError("新身份须使用独立的 investigator- 标识。")
         if participant.actor_id == source.keeper_id or participant.actor_id in historical_actor_ids:

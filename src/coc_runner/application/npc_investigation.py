@@ -46,7 +46,7 @@ def _context(
 ) -> tuple[SessionState, LanguagePreference, int]:
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.confirmed:
-        raise ValueError("请在已开始的团中明确确认本次 NPC 调查操作。")
+        raise ValueError("开局之后才能安排查访。")
     service._require_no_active_development_phase(session, language)
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     return session, language, expected
@@ -55,13 +55,13 @@ def _context(
 def _get_task(session: SessionState, task_id: str, *, status: str, allow_suspended: bool = False) -> NpcInvestigation:
     task = next((item for item in session.npc_investigations if item.task_id == task_id), None)
     if task is None:
-        raise LookupError("找不到本局这条 NPC 调查。")
+        raise LookupError("找不到本局这条人物调查。")
     if task.status == "suspended" and status == "pending":
         if allow_suspended:
             return task
-        raise ValueError("这项查访已暂停，请核对实际地点并续办后再处理。")
+        raise ValueError("这次查访暂停了，请先继续。")
     if task.status != status:
-        raise ValueError("这条调查不在所需状态，不能重复处理。")
+        raise ValueError("这次查访已经处理过了。")
     return task
 
 
@@ -81,18 +81,17 @@ def review_companion_care(
     session, language, expected = _context(service, session_id, request)
     clock = session.canonical_state.world_time_state
     if not clock.clock_configured:
-        raise ValueError("请先确认团内时钟。")
+        raise ValueError("请先确认剧情时间。")
     elapsed = clock.elapsed_minutes_total
     care = session.companion_care
     if isinstance(request, KeeperCompanionRuleRequest):
         if care and not care.can_change_rule(elapsed):
-            raise ConflictError("仍有同伴等待裁定、带伤或休息中，请先处理。")
+            raise ConflictError("有同伴受伤、在休息或有结果没处理，先处理。")
         if request.rule == (care.rule if care else "off"):
-            raise ValueError("同伴休息规则没有改变。")
+            raise ValueError("什么都没有改。")
         session.companion_care = None if request.rule == "off" else CompanionCare(rule=request.rule)
         kind = "keeper_companion_rest_rule"
-        text = ("关闭同伴调查伤势记录。" if not session.companion_care else
-                f"从下一次调查开始，累计 {request.rule.threshold} 次同伴轻伤后休息两小时。")
+        text = ("不再记录同伴受的轻伤。" if not session.companion_care else f"从下一次调查开始，同伴累计 {request.rule.threshold} 次轻伤后要休息两小时。")
         subject = session_id
     else:
         if care is None:
@@ -101,9 +100,9 @@ def review_companion_care(
                               choice=request.choice, reason=request.reason)
         kind = "keeper_companion_care"
         label = {"mark": "记一次轻伤", "rest": "重摔休息", "waive": "不记伤", "clear": "解除伤势与休息"}
-        text = f"{updated.name}：{label[request.choice]}。当前轻伤 {updated.marks}/{care.rule.threshold}。"
+        text = f"{updated.name}：{label[request.choice]}。现在轻伤 {updated.marks}/{care.rule.threshold}。"
         if updated.remaining(elapsed):
-            text += "从当前团内时刻起休息两小时。"
+            text += "从现在起休息两小时。"
         if request.reason:
             text += f" 主持人说明：{request.reason}"
         subject = request.npc_id
@@ -154,11 +153,11 @@ def set_search_priority(
     session, language, expected = _context(service, session_id, request)
     plan = next((p for p in session.scenario.npc_investigation_plans if p.plan_id == plan_id), None)
     if not plan:
-        raise LookupError("找不到本案的查访方案。")
+        raise LookupError("找不到本局的查访方案。")
     if any(task.source_plan_id == plan_id for task in session.npc_investigations):
-        raise ValueError("已经登记的查访不能再排入待办。")
+        raise ValueError("这次查访已经安排过了。")
     if (search_priorities(session).get(plan.npc_id) == plan_id) == selected:
-        raise ConflictError("优先安排已变化，请刷新后再核对。")
+        raise ConflictError("顺序刚刚变了，请刷新再试。")
     event = record_search_priority(service, session, language, plan, selected=selected)
     session.state_version += 1
     session.updated_at = event.created_at
@@ -188,7 +187,7 @@ def start_prepared_npc_investigation(
     session, language, expected = _context(service, session_id, request)
     plan = next((plan for plan in session.scenario.npc_investigation_plans if plan.plan_id == plan_id), None)
     if plan is None:
-        raise LookupError("找不到本局剧本中的 NPC 查访方案。")
+        raise LookupError("找不到本局剧本中的人物查访方案。")
     return _start(service, session, plan, expected=expected, language=language)
 
 
@@ -199,12 +198,12 @@ def dispatch_npc_searches(
     ready = {row.plan.plan_id: row.plan for row in next_searches(session) if not row.blocker}
     chosen = set(request.plan_ids)
     if len(chosen) != len(request.plan_ids) or not chosen.issubset(ready):
-        raise ValueError("只能勾选当前可出发的同伴建议，不能重复或替换。请重新核对。")
+        raise ValueError("有人现在不能出发，请重新选。")
     if len(session.npc_investigations) + len(chosen) > MAX_NPC_INVESTIGATIONS:
-        raise ValueError("本案剩余查访名额不足，请减少勾选人数。")
+        raise ValueError("本局剩下的查访次数不够，请少选几个人。")
     people = [npc for key in chosen for npc in ready[key].npc_ids]
     if len(set(people)) != len(people):
-        raise ValueError("同一位同伴不能同时参加两项查访，请核对执行人和协作人后再选。")
+        raise ValueError("一个人不能同时去两个地方，请重新选。")
     # Use the reviewed agenda order, not the order a browser submitted the checkboxes.
     for key, plan in ready.items():
         if key in chosen:
@@ -230,40 +229,40 @@ def _stage_start(
     if plan:
         registered = {task.source_plan_id: task for task in session.npc_investigations if task.source_plan_id}
         if plan.plan_id in registered:
-            raise ValueError("这条查访方案已登记过；若情况改变，请另行登记新的查访。")
+            raise ValueError("这次查访已经安排过了。")
         if blocker := plan.start_blocker(clock) or investigation_branch_blocker(plan, registered, clock=clock):
             raise ValueError(blocker + "。")
         require_investigation_promise(session, plan.plan_id)
     if clock is None or not clock.clock_configured:
-        raise ValueError("请先确认游戏内时钟，再登记 NPC 调查。")
+        raise ValueError("请先设剧情时间。")
     if len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
-        raise ValueError("本案已达 NPC 调查记录上限，不会覆盖旧记录。")
+        raise ValueError("这一场的查访太多了，不能再加。")
     if spec.npc_id in session.active_npc_searches:
-        raise ValueError("这位 NPC 已有进行中的调查，请先结算或取消。")
+        raise ValueError("这个人还有别的查访没办完，请先处理或取消。")
     runtime = available_npc_for_investigation(session, spec.npc_id)
     scene = next((scene for scene in session.scenario.scenes if scene.scene_id == runtime.active_scene_id), None)
     if scene is None or not runtime.present_in_scene:
-        raise ValueError("请先安排 NPC 到实际调查地点；登记不会自动移动人物。")
+        raise ValueError("人还没到那里，请先移动他。")
     if plan is None:
         check_independent_investigation(session.scenario.npc_investigation_plans, spec, scene.scene_id)
     if plan is not None and plan.scene_id != scene.scene_id:
-        raise ValueError("NPC 尚未到达方案指定的查访地点；请先按实际情况安排移动。")
+        raise ValueError("人还没到那里，请先移动他。")
     if plan and (blocker := partner_blocker(session, plan)):
         raise ValueError(blocker)
     proof = investigation_briefing(plan, session.npc_conversations) if plan else None
     if proof and proof.missing:
-        raise ValueError("请先确认有调查员向这位 NPC 当面出示了指定材料。")
+        raise ValueError("请先确认有调查员向这位人物当面出示了指定材料。")
     if spec.clue_id is not None and not (
         spec.clue_id in scene.linked_clue_ids and any(clue.clue_id == spec.clue_id for clue in session.scenario.clues)
     ):
-        raise ValueError("关联线索须在此场景已有可查路径。请核对地点，或选择不关联线索。")
+        raise ValueError("这条线索不在那个地点，请重新选，或不选线索。")
     days, minute = divmod(clock.minute_of_day + spec.duration_minutes, 1440)
     task = NpcInvestigation(**spec.model_dump(include=set(NpcInvestigationSpec.model_fields)),
                             partner_id=plan.partner_id if plan else None,
                             investigation_rule=session.investigation_rule,
                             scene_id=scene.scene_id, start_elapsed=clock.elapsed_minutes_total,
                             due_day=clock.game_day + days, due_minute=minute, source_plan_id=plan.plan_id if plan else None)
-    event = _private_event(session, language, "keeper_npc_investigation_started", "已登记 NPC 私有调查，未掷骰或发放线索。")
+    event = _private_event(session, language, "keeper_npc_investigation_started", "已登记人物私有调查，未掷骰或发放线索。")
     if plan:
         event.structured_payload.update(task_id=task.task_id, source_plan_id=plan.plan_id)
     if task.partner_id:
@@ -334,7 +333,7 @@ def send_npc_midway_message(
     task = _get_task(session, task_id, status="pending")
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if not clock or not task.can_send_midway(clock):
-        raise ValueError("仅在预留报信的查访过半、尚未到点时，可以报信一次。")
+        raise ValueError("约好中途报信的查访，过半之后、到点之前可以报信一次。")
     require_investigation_promise(session, task.source_plan_id)
     receivers = request.recipient_actor_ids
     if not request.contact_confirmed:
@@ -365,7 +364,7 @@ def propose_midway_reply(
         raise PermissionError("请用本场独立身份回信。")
     session = service.repository.get(session_id)
     if session is None:
-        raise LookupError("找不到本场。")
+        raise LookupError("没有找到这个团。")
     service._resolve_mutation_expected_version(session, version, language=session.language_preference)
     letter = next((t.midway_receipt for t in session.npc_investigations
                    if t.midway_receipt and t.midway_receipt.event_id == letter_id), None)
@@ -375,7 +374,7 @@ def propose_midway_reply(
     current = letter.replies.get(actor)
     if (session.status == SessionStatus.COMPLETED or (current and current.decision != "pending")
             or revision != (current.revision if current else "")):
-        raise ConflictError("回信已处理或已变更，请核对最新内容。")
+        raise ConflictError("这封回信已经处理过了。")
     if words is None:
         if not current:
             raise ValueError("没有待撤回的回信。")
@@ -400,17 +399,17 @@ def review_midway_reply(
 ) -> None:
     session, language, expected = _context(service, session_id, request)
     if not service.has_role_isolation(session_id):
-        raise PermissionError("请先核对本场身份。")
+        raise PermissionError("请用自己的加入链接打开。")
     task = next((t for t in session.npc_investigations if t.task_id == task_id), None)
     letter = task.midway_receipt if task else None
     actor = next((a for a, r in letter.replies.items() if r.revision == request.revision), None) if letter else None
     if not task or not letter or not actor or letter.replies[actor].decision != "pending":
-        raise ConflictError("回信已撤回、改写或处理，请核对原信。")
+        raise ConflictError("这封回信已经变了，请看原信。")
     if request.decision != "missed":
         if reason := contact_blocker(session, task, actor):
             raise ConflictError(reason)
         if request.decision == "helped" and not task.can_reward_reply:
-            raise ConflictError("本次查访已经计入帮助，或净奖励已达上限。")
+            raise ConflictError("已经有人帮忙，或奖励骰到顶了。")
     name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
     event = SessionEvent(
         actor_id=session.keeper_id, actor_type=ActorType.KEEPER, event_type=EventType.MANUAL_ACTION,
@@ -437,10 +436,10 @@ def roll_npc_investigation(
     task = _get_task(session, task_id, status="pending")
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if not npc_investigation_is_due(clock, task):
-        raise ValueError("调查尚未到点；请先确认游戏内时间经过。")
+        raise ValueError("时间还没到，请先让剧情时间往前走。")
     require_investigation_promise(session, task.source_plan_id)
     if available_npc_for_investigation(session, task.npc_id).active_scene_id != task.scene_id:
-        raise ValueError("NPC 实际地点与登记地点不一致。请核对经过；原任务不再适用时可以取消。")
+        raise ValueError("他已经不在那个地方了。不需要这次查访就取消。")
     if blocker := partner_blocker(session, task):
         raise ValueError(blocker)
     roll = roll_d100(task.skill_value, bonus_dice=max(0, task.effective_modifier), penalty_dice=max(0, -task.effective_modifier))
@@ -451,7 +450,7 @@ def roll_npc_investigation(
             task.npc_id, name, elapsed=clock.elapsed_minutes_total, source="independent",
             evidence_id=task.task_id, skill=task.skill, roll=roll,
         )
-    event = _private_event(session, language, "keeper_npc_investigation_rolled", f"NPC 调查已结算：{task.skill} {roll.total}，结果仅 Keeper 可见。")
+    event = _private_event(session, language, "keeper_npc_investigation_rolled", f"人物调查已结算：{task.skill} {roll.total}，结果只有主持人看得到。")
     if task.source_plan_id:
         event.structured_payload.update(task_id=task.task_id, source_plan_id=task.source_plan_id, roll_total=roll.total)
     resolved = NpcInvestigation.model_validate({**task.model_dump(), "status": "rolled", "roll": roll,
@@ -464,7 +463,7 @@ def cancel_npc_investigation(
 ) -> KeeperNpcInvestigationResponse:
     session, language, expected = _context(service, session_id, request)
     task = _get_task(session, task_id, status="pending", allow_suspended=True)
-    event = _private_event(session, language, "keeper_npc_investigation_cancelled", f"已取消 NPC 调查：{request.reason}")
+    event = _private_event(session, language, "keeper_npc_investigation_cancelled", f"已取消人物调查：{request.reason}")
     cancelled = NpcInvestigation.model_validate({**task.model_dump(), "status": "cancelled", "resolution_event_id": event.event_id})
     return _save(service, session, cancelled, event, kind="keeper_npc_investigation_cancelled", expected=expected, language=language)
 
@@ -474,10 +473,10 @@ def _received_result(session: SessionState, task_id: str) -> NpcInvestigation:
     if task.seek:
         raise ConflictError("这份回报已安排找人。请先结束找人安排。")
     if task.letter:
-        raise ConflictError("这份回报已封好，若要改用其他方式，请先撤回留信。")
+        raise ConflictError("这封信已经封好。要换别的方式，先撤回它。")
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if task.awaiting_reply(clock):
-        raise ValueError(f"尚在等回信，预计 {task.reply_label()} 才可回报。")
+        raise ValueError(f"还在等回信，预计 {task.reply_label()} 才可回报。")
     return task
 
 
@@ -487,7 +486,7 @@ def withhold_npc_investigation(
     session, language, expected = _context(service, session_id, request)
     task = _received_result(session, task_id)
     kind = "keeper_npc_investigation_withheld"
-    event = _private_event(session, language, kind, f"NPC 查访结果仅留私档：{request.reason}")
+    event = _private_event(session, language, kind, f"查访结果只自己留着：{request.reason}")
     withheld = NpcInvestigation.model_validate({**task.model_dump(), "status": "withheld", "withheld_event_id": event.event_id})
     return _save(service, session, withheld, event, kind=kind, expected=expected, language=language)
 
@@ -498,10 +497,10 @@ def _clue_effects(
     if not share:
         return [], None
     if not task.succeeded or task.clue_id is None:
-        raise ValueError("只有达到难度且已关联的线索可以随回报交给玩家。失败可以回报新的方向或代价，不会关闭原调查路径。")
+        raise ValueError("检定没有成功，不能直接给出线索。可以写新的方向或代价。")
     clue = service._find_clue(session, clue_id=task.clue_id, clue_title=None)
     if clue is None:
-        raise LookupError("关联线索已不存在；可不附线索，仅回报叙事。")
+        raise LookupError("那条线索已经没有了，请不选线索，只写回报。")
     if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in recipients):
         return [], clue
     known = [p.actor_id for p in session.participants if is_clue_known_to_investigator(clue, actor_id=p.actor_id)]
@@ -522,19 +521,19 @@ def report_npc_investigation(
     recipients = request.recipient_actor_ids
     if (len(set(recipients)) != len(recipients) or not set(recipients) <= active
             or any(not is_npc_known_to_investigator(runtime, actor) for actor in recipients)):
-        raise ValueError("请只选择在场参与游戏、且已认识这位 NPC 的不同调查员；回报不会介绍陌生人物。")
+        raise ValueError("只能告诉认识他、而且在场的调查员。")
     if request.delivery == "in_person" and (not runtime.present_in_scene or runtime.active_scene_id is None
             or not set(recipients) <= set(present_investigators_at_scene(session, runtime.active_scene_id))):
-        raise ValueError("当面回报仅限当前与 NPC 同地点的调查员；已建立远程联络时请另选远程回报。")
+        raise ValueError("不在一起就不能当面说。有办法联系的话，请选远程。")
 
     effects, clue = _clue_effects(service, session, task, recipients, share=request.share_linked_clue)
     npc_name = next(npc.name for npc in session.scenario.npcs if npc.npc_id == task.npc_id)
     narration = request.narration
     if request.record_statement:
         if len(session.npc_conversations) >= 512:
-            raise ValueError("本场证言与约定已达上限，可取消勾选，仅回报叙事。")
+            raise ValueError("这一场的证言和约定已经满了。取消勾选，只写经过也行。")
         if not runtime.present_in_scene or not runtime.active_scene_id:
-            raise ValueError("请先核对发言人物的位置，或取消勾选，仅回报叙事。")
+            raise ValueError("说话的人不在那里。请移动他，或只写回报。")
         npc_name = conversation_text(npc_name)
         narration = conversation_text(narration)
     now = datetime.now(timezone.utc)
@@ -542,7 +541,7 @@ def report_npc_investigation(
         require_report_meeting(session, runtime=runtime, scene_id=request.meeting_scene_id, recipients=recipients)
         move = KeeperNpcRelocationRequest(
             operator_id=request.operator_id, expected_state_version=expected,
-            target_scene_id=request.meeting_scene_id, reason="查访后赶来与调查员碰面，已核对路程。",
+            target_scene_id=request.meeting_scene_id, reason="查访后赶来和调查员碰面。",
             relocation_confirmed=request.arrival_confirmed,
         )
         _, runtime = service._stage_npc_relocation(session, task.npc_id, move, language, now)
@@ -605,14 +604,14 @@ def change_letter(
     request: KeeperLeaveLetterRequest | KeeperNpcInvestigationDecisionRequest,
 ) -> None:
     if not service.has_role_isolation(session_id):
-        raise PermissionError("请在启用角色隔离的桌上处理留信。")
+        raise PermissionError("给每人发了加入码的团才能留信。")
     session, language, expected = _context(service, session_id, request)
     task = _get_task(session, task_id, status="rolled")
     if isinstance(request, KeeperLeaveLetterRequest):
         options = deposit_options(session, task)
         clock = dialogue_time(session)
         if not options or not clock or request.scene_id != options[0] or request.recipient not in options[1]:
-            raise ValueError("请核对同伴当前所在地点、可回报时间和认识同伴的收件人。")
+            raise ValueError("地点、时间或收信人对不上，请重新选。")
         clue = None
         if request.enclose_clue:
             _, clue = _clue_effects(service, session, task, [request.recipient], share=True)
@@ -628,7 +627,7 @@ def change_letter(
         details = {"step": "withdraw"}
         task.letter = None
     else:
-        raise ValueError("请明确选择留信或撤回。")
+        raise ValueError("请选择留信或撤回。")
     now = datetime.now(timezone.utc)
     service._append_audit_log(session, action=AuditActionType.NPC_LETTER, actor_id=session.keeper_id,
                               subject_id=letter.letter_id, current_time=now, details=details)

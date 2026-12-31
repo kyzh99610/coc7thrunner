@@ -1,34 +1,20 @@
+"""Rolled and bought attributes: how they enter the character form, and the record kept of them."""
 from __future__ import annotations
 
 from collections.abc import Mapping
 from html import escape
 
+from pydantic import ValidationError
+
 from coc_runner.application.investigator_creation import (
-    format_manual_skill_allocation_lines,
-    parse_manual_skill_allocation_lines,
+    format_manual_skill_allocation_lines, parse_manual_skill_allocation_lines,
 )
-from coc_runner.domain.character_creation import (
-    InvestigatorSkillAllocation,
-    resolve_expected_skill_base_value,
-)
+from coc_runner.domain.character_creation import InvestigatorSkillAllocation, resolve_expected_skill_base_value
+from coc_runner.domain.character_point_buy import InvestigatorPointBuy
 from coc_runner.domain.character_rolls import (
-    STANDARD_CHARACTERISTIC_ROLLS,
-    StandardInvestigatorRoll,
+    STANDARD_CHARACTERISTIC_ROLLS, InitialInvestigatorLuckRoll, StandardInvestigatorRoll, validate_initial_luck_sources,
 )
-
-
-_ROLL_TABLE_STYLE = """<style>
-.character-roll-table-wrap { overflow-x: auto; max-width: 100%; }
-.character-roll-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.character-roll-table th, .character-roll-table td {
-  padding: .65rem .75rem; text-align: left; border-bottom: 1px solid #e0d7c8;
-}
-.character-roll-table thead { background: #f4eee4; }
-.character-roll-table td:last-child { font-weight: 700; }
-@media (max-width: 600px) {
-  .character-roll-table th, .character-roll-table td { padding: .5rem .35rem; font-size: .85rem; }
-}
-</style>"""
+from coc_runner.domain.models import CharacterAttributes
 
 
 def apply_standard_roll_to_form(
@@ -67,53 +53,128 @@ def apply_standard_roll_to_form(
     values["roll_replace_confirmed"] = ""
 
 
-def render_standard_roll_section(values: Mapping[str, str], *, is_edit: bool) -> str:
-    local_receipt = values.get("standard_roll_receipt") or ""
-    external_reference = values.get("external_roll_reference") or ""
-    raw_receipt = local_receipt or external_reference
-    hidden = ''.join(f'<input type="hidden" name="{key}" value="{escape(raw, quote=True)}" />'
-                     for key, raw in (("standard_roll_receipt", local_receipt), ("external_roll_reference", external_reference)))
-    receipt_html = ""
-    if raw_receipt:
-        try:
-            receipt = StandardInvestigatorRoll.model_validate_json(raw_receipt)
-        except ValueError:
-            receipt_html = '<p class="helper">原始骰点记录无效；请重新开始或改为手工填写。</p>'
-        else:
-            offset = 0
-            rows: list[str] = []
-            results = receipt.results()
-            for name, label, count, bonus in STANDARD_CHARACTERISTIC_ROLLS:
-                dice = " + ".join(str(value) for value in receipt.dice[offset:offset + count])
-                formula = f"({dice}{' + 6' if bonus else ''}) × 5"
-                current = values.get(name if name == "starting_luck" else f"attribute_{name}") or ""
-                rows.append(
-                    f'<tr><th scope="row">{escape(label)}</th><td>{formula}</td>'
-                    f'<td>{results[name]}</td><td>{escape(current)}</td></tr>'
-                )
-                offset += count
-            receipt_html = (
-                _ROLL_TABLE_STYLE
-                + ('<h3>外来骰点参考（未由本机验证）</h3><p class="helper">以下是导入文件自带的记录，不是本机掷骰凭据。'
-                   '当前数值与已记录的年龄补正进度原样保留，不会自动重算；须由 Keeper 对照来源人工复核。</p>'
-                   if external_reference else '')
-                + '<h3>原始骰点与当前数值</h3><p class="helper">原始骰点不含年龄补正；当前数值允许人工修改。保存时两者分开留档。</p>'
-                '<div class="character-roll-table-wrap"><table class="character-roll-table"><thead><tr>'
-                '<th scope="col">属性</th><th scope="col">原始骰点</th>'
-                '<th scope="col">掷骰草案</th><th scope="col">当前填写</th></tr></thead><tbody>'
-                + "".join(rows) + '</tbody></table></div>'
-            )
-    if is_edit:
-        return hidden + (f'<fieldset><legend>创建时的掷骰记录</legend>{receipt_html}</fieldset>' if receipt_html else "")
-    disabled = "disabled" if values.get("age_adjustment_applied") == "confirmed" else ""
-    return hidden + f"""
-        <fieldset id="standard-character-rolls">
-          <legend>标准掷骰建卡</legend>
-          <p class="helper">STR / CON / DEX / APP / POW 与幸运使用 3d6 × 5；SIZ / INT / EDU 使用 (2d6 + 6) × 5。先生成草案，再应用下方年龄补正，最后分配技能并交 Keeper 核对。</p>
-          <p class="helper">同一张草案重复提交保持同一组骰点；想开始另一张卡，请重新选择上方起点。已应用年龄补正时须先撤销，不能直接覆盖。</p>
-          <label class="checkbox-row"><input type="checkbox" name="roll_replace_confirmed" value="confirmed" {disabled} />确认替换当前属性与幸运，并清空职业 / 兴趣加点（保留身份、背景与装备）</label>
-          <button class="button-button secondary" type="submit" name="intent" value="roll_standard_attributes" formnovalidate {disabled}>掷骰生成属性草案（不保存）</button>
-          {receipt_html}
-          <button class="button-button ghost" type="submit" name="intent" value="use_manual_attributes" formnovalidate>改为手工填写（保留当前数值）</button>
-        </fieldset>
-    """
+def validate_initial_luck_form(values: Mapping[str, str]) -> None:
+    if values.get("age_adjustment_applied") == "confirmed":
+        raise ValueError("先撤销年龄调整，再掷幸运。")
+    if values.get("standard_roll_receipt") or values.get("external_roll_reference"):
+        raise ValueError("掷出来的属性已经带了幸运，不用再掷。")
+    if values.get("luck_replace_confirmed") != "confirmed":
+        raise ValueError("请再确认一次，只会换掉幸运。")
+
+
+def apply_initial_luck_to_form(values: dict[str, str], receipt: InitialInvestigatorLuckRoll) -> None:
+    validate_initial_luck_form(values)
+    if receipt.verification_tag is None:
+        raise ValueError("请重新掷一次幸运。")
+    values["starting_luck"] = str(receipt.starting_luck)
+    values["luck_roll_receipt"] = receipt.model_dump_json()
+    values["external_luck_reference"] = ""
+    for key in ("luck_replace_confirmed", "keeper_review_confirmed", "keeper_point_buy_review_confirmed"):
+        values[key] = ""
+
+
+def _integer(values: Mapping[str, str], key: str, label: str) -> int:
+    try:
+        return int(values.get(key) or "")
+    except ValueError as exc:
+        raise ValueError(f"{label}请填整数。") from exc
+
+
+def apply_point_buy_to_form(values: dict[str, str], *, verified_luck_receipt: InitialInvestigatorLuckRoll | None = None) -> None:
+    if values.get("age_adjustment_applied") == "confirmed":
+        raise ValueError("先撤销年龄调整，再买点。")
+    if (values.get("standard_roll_receipt") or values.get("external_roll_reference")) and values.get("point_buy_replace_confirmed") != "confirmed":
+        raise ValueError("买点会换掉之前掷的属性，请再确认一次。")
+    reason = values.get("point_buy_minimum_exception_reason", "").strip()
+    if reason and values.get("keeper_point_buy_review_confirmed") != "confirmed":
+        raise ValueError("智力或体型低于 40，要主持人同意并写下理由。")
+    try:
+        allocation = InvestigatorPointBuy(
+            budget=_integer(values, "point_buy_budget", "总点数"),
+            attributes=CharacterAttributes.model_validate({
+                name: _integer(values, f"attribute_{name}", label)
+                for name, label, _, _ in STANDARD_CHARACTERISTIC_ROLLS if name != "starting_luck"
+            }), minimum_exception_reason=reason or None,
+        )
+    except ValidationError as exc:
+        reason_error = next((error.get("ctx", {}).get("error") for error in exc.errors()
+                             if isinstance(error.get("ctx", {}).get("error"), ValueError)), None)
+        raise ValueError(str(reason_error) if reason_error is not None else
+            "总点数要在 120 到 720 之间，每项属性要在 15 到 90 之间。") from exc
+    local_luck = (InitialInvestigatorLuckRoll.model_validate_json(values["luck_roll_receipt"])
+                  if values.get("luck_roll_receipt") else None)
+    external_luck = (InitialInvestigatorLuckRoll.model_validate_json(values["external_luck_reference"])
+                     if values.get("external_luck_reference") else None)
+    validate_initial_luck_sources(local_luck, external_luck,
+        has_standard=bool(values.get("standard_roll_receipt") or values.get("external_roll_reference")))
+    if values.get("standard_roll_receipt") and values.get("external_roll_reference"):
+        raise ValueError("只能用一份掷骰记录，请重新选。")
+    if values.get("standard_roll_receipt"):
+        original = StandardInvestigatorRoll.model_validate_json(values["standard_roll_receipt"])
+        if verified_luck_receipt is None or verified_luck_receipt.verification_tag is None or verified_luck_receipt.dice != original.dice[-3:]:
+            raise ValueError("旧的骰点读不出来，请先点“改成自己填”。")
+        values["luck_roll_receipt"] = verified_luck_receipt.model_dump_json()
+    elif values.get("external_roll_reference"):
+        original = StandardInvestigatorRoll.model_validate_json(values["external_roll_reference"])
+        values["external_luck_reference"] = InitialInvestigatorLuckRoll(dice=original.dice[-3:]).model_dump_json()
+    values["point_buy_allocation"] = allocation.model_dump_json()
+    values["standard_roll_receipt"] = ""
+    values["external_roll_reference"] = ""
+    for key in ("keeper_review_confirmed", "keeper_point_buy_review_confirmed",
+                "point_buy_current_values_reason", "point_buy_replace_confirmed", "luck_replace_confirmed"):
+        values[key] = ""
+
+
+def _current(values: Mapping[str, str], name: str) -> str:
+    return escape(values.get(name if name == "starting_luck" else f"attribute_{name}") or "")
+
+
+def _record(title: str, heads: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    head = "".join(f'<th scope="col">{escape(text)}</th>' for text in heads)
+    body = "".join(f'<tr><th scope="row">{row[0]}</th>' + "".join(f"<td>{cell}</td>" for cell in row[1:]) + "</tr>" for row in rows)
+    return (f'<h3>{escape(title)}</h3><div class="character-roll-table-wrap"><table class="character-roll-table">'
+            f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def render_roll_record(values: Mapping[str, str]) -> str:
+    elsewhere = values.get("external_roll_reference") or ""
+    raw = values.get("standard_roll_receipt") or elsewhere
+    if not raw:
+        return ""
+    try:
+        receipt = StandardInvestigatorRoll.model_validate_json(raw)
+    except ValueError:
+        return "<p>掷骰记录读不出来，请重新掷，或改成自己填。</p>"
+    offset, rows, results = 0, [], receipt.results()
+    for name, label, count, bonus in STANDARD_CHARACTERISTIC_ROLLS:
+        dice = " + ".join(str(value) for value in receipt.dice[offset:offset + count])
+        rows.append((escape(label), f"({dice}{' + 6' if bonus else ''}) × 5", str(results[name]), _current(values, name)))
+        offset += count
+    return _record("别处掷的属性（只供参考）" if elsewhere else "掷出来的属性", ("属性", "骰子", "掷出", "现在"), rows)
+
+
+def render_luck_record(values: Mapping[str, str]) -> str:
+    elsewhere = values.get("external_luck_reference") or ""
+    raw = values.get("luck_roll_receipt") or elsewhere
+    if not raw:
+        return ""
+    try:
+        record = InitialInvestigatorLuckRoll.model_validate_json(raw)
+    except ValueError:
+        return "<p>幸运的掷骰记录读不出来，请重新掷，或改成自己填。</p>"
+    title = "别处掷的幸运（只供参考）" if elsewhere else "掷出来的幸运"
+    return (f"<h3>{title}</h3><p>({' + '.join(map(str, record.dice))}) × 5 = {record.starting_luck}，"
+            f"现在是 {_current(values, 'starting_luck')}。</p>")
+
+
+def render_point_buy_record(values: Mapping[str, str]) -> str:
+    raw = values.get("point_buy_allocation") or ""
+    if not raw:
+        return ""
+    try:
+        bought = InvestigatorPointBuy.model_validate_json(raw)
+    except ValueError:
+        return "<p>买点的记录读不出来，请重新买。</p>"
+    return _record(f"买点时的属性（{bought.allocated} / {bought.budget}）", ("属性", "买到", "现在"), [
+        (escape(label), str(getattr(bought.attributes, name)), _current(values, name))
+        for name, label, _, _ in STANDARD_CHARACTERISTIC_ROLLS if name != "starting_luck"])

@@ -15,11 +15,11 @@ from coc_runner.domain.models import (
 from coc_runner.domain.npc_chronology import absolute_minute, case_chronology, dialogue_time
 from coc_runner.domain.scenario_authoring import HandoutInsert
 from coc_runner.domain.secrets import is_clue_known_to_investigator
-from coc_runner.domain.world_time import format_world_time
+from coc_runner.domain.world_time import sighting_stamp
 
 
 DELIVERY = "keeper_handout_delivery"
-RECEIPT_TEXT = "守秘人已当面交付资料附页。"
+RECEIPT_TEXT = "主持人已当面交付资料附页。"
 
 
 def authored_clue_handouts(scenario: ScenarioScaffold) -> dict[str, str]:
@@ -92,7 +92,7 @@ def _history(session: SessionState) -> _History:
                 or event.actor_id != session.keeper_id or event.actor_type != ActorType.KEEPER
                 or event.event_type != EventType.MANUAL_ACTION or not event.is_authoritative or event.hallucination_flag
                 or event.visibility_scope != VisibilityScope.KP_ONLY or event.visible_to
-                or event.text != RECEIPT_TEXT or event.structured_payload != {"control_type": DELIVERY}):
+                or event.structured_payload != {"control_type": DELIVERY}):
             raise ValueError("附页交付与主持人私档不符。")
         page = pages[receipt.clue_id]
         validate_reading_receipt(receipt, page.reading, progress)
@@ -112,14 +112,14 @@ def _history(session: SessionState) -> _History:
                 or (not page.revised_from and event.recorded_world_time is not None)):
             raise ValueError("附页版本与交付时刻不符。")
         if number and (stamp := event.recorded_world_time):
-            when = format_world_time(game_day=stamp.game_day, minute_of_day=stamp.minute_of_day,
-                                     calendar_date=stamp.calendar_date)
+            when = sighting_stamp(game_day=stamp.game_day, minute_of_day=stamp.minute_of_day,
+                                  calendar_date=stamp.calendar_date)
             by_delivery[event.event_id] = Observation(when, page.edition_text(number))
         for reader in receipt.readers:
             key = (receipt.clue_id, reader)
             previous = deliveries.get(key)
             if reader not in actors or (previous and (not number or number <= (previous.observation or 0))):
-                raise ValueError("附页收件人无效或重复交付。")
+                raise ValueError("附页的收件人不对，或者已经给过了。")
             deliveries[key] = receipt
             if number:
                 observations.setdefault(key, []).append(by_delivery[event.event_id])
@@ -235,7 +235,7 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                 blockers[actor] = "已收新版" if delivered.revised else "已收原版"
                 if proof := delivered.reading:
                     label = {"self": f"自读，技能值 {proof.score}", "study": "完成查阅", "paired": "当面共读",
-                             "interpreter": f"译者编号 {proof.interpreter}", "ruling": f"另行裁定：{proof.reason}"}
+                             "interpreter": f"译者编号 {proof.interpreter}", "ruling": f"主持人决定：{proof.reason}"}
                     blockers[actor] += f"（{label[proof.method]}）"
                     if proof.check_receipt_id:
                         study = progress[key, actor]
@@ -243,19 +243,19 @@ def page_offers(session: SessionState, *, reader: str | None = None) -> dict[str
                         blockers[actor] += (f" · 骰点 {study.check.total} / 阈值 {study.check.threshold}"
                                             f" · {result} · 共 {study.spent} 分钟")
             elif key not in known:
-                blockers[actor] = "尚未完整取得正文"
+                blockers[actor] = "还没拿到全文"
             elif extra and extra not in known:
                 blockers[actor] = "缺少前置证据"
             elif (actor, key) in missing or (extra and (actor, extra) in missing):
                 blockers[actor] = "原件待找回"
             elif actor not in local:
-                blockers[actor] = "不在当前现场"
+                blockers[actor] = "不在现场"
             elif page.observation_scene and scene.scene_id != f"{session.scenario.scenario_id}.scene.{page.observation_scene}":
                 blockers[actor] = "请切换至复查地点"
             elif revised is None:
                 blockers[actor] = "请先确认游戏时钟"
             elif (page.reading or page.observation_scene) and active_action_block_reason(session, actor):
-                blockers[actor] = "当前无法参与解读" if page.reading else "当前无法观察"
+                blockers[actor] = "现在没法参与解读" if page.reading else "现在没法观察"
             else:
                 recipients.append(actor)
                 if page.reading:

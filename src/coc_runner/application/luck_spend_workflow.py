@@ -75,14 +75,6 @@ def require_luck_spend_opportunity(
     return opportunity
 
 
-def rebasable_luck_spend_action_count(
-    actions: Iterable[AuthoritativeAction],
-) -> int:
-    """Count deterministic Luck receipts that peers may safely rebase around."""
-
-    return sum(_is_luck_spend_receipt(action) for action in actions)
-
-
 def _build_luck_spend_opportunity(
     action: AuthoritativeAction,
 ) -> LuckSpendOpportunity | None:

@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 第三章 3.5（PDF p36-37 / 印刷页28-29）"
 )
-COC7_INVESTIGATOR_SHEET_REFERENCE = "COC七版规则空白卡（信用评级与财产栏）"
 
 
 class InvestigatorFinancialEra(StrEnum):
@@ -102,7 +101,7 @@ def calculate_investigator_financial_profile(
     era: InvestigatorFinancialEra,
 ) -> InvestigatorFinancialProfile:
     if not 0 <= credit_rating <= 99:
-        raise ValueError("信用评级必须在 0 到 99 之间。")
+        raise ValueError("信用评级要在 0 到 99 之间。")
 
     if era == InvestigatorFinancialEra.NINETEEN_TWENTIES:
         if credit_rating == 0:
@@ -204,8 +203,7 @@ def resolve_keeper_supervised_purchase(
             cash_delta_cents=0,
             cash_after_cents=current_cash_cents,
             message_zh=(
-                "Keeper 已确认该项目符合当前生活水平且不超过消费水平，"
-                "本次不扣除现金。"
+                "这笔花费在平时的生活水平以内，不扣现金。"
             ),
         )
 
@@ -218,7 +216,7 @@ def resolve_keeper_supervised_purchase(
             cash_before_cents=current_cash_cents,
             cash_delta_cents=-price_cents,
             cash_after_cents=current_cash_cents - price_cents,
-            message_zh=f"Keeper 已确认购买，并从现金中扣除 {format_usd_cents(price_cents)}。",
+            message_zh=f"主持人已确认购买，并从现金中扣除 {format_usd_cents(price_cents)}。",
         )
 
     return InvestigatorPurchaseDecision(
@@ -230,7 +228,7 @@ def resolve_keeper_supervised_purchase(
         cash_delta_cents=0,
         cash_after_cents=current_cash_cents,
         message_zh=(
-            "现金不足；如需变卖其他资产，必须由 Keeper 另行裁定所需时间，"
-            "本次不自动购买也不修改资产。"
+            "现金不够。要变卖别的东西，先由主持人决定花多少时间，"
+            "这次没有买，也没有扣钱。"
         ),
     )

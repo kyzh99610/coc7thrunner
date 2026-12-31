@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from coc_runner.domain.scenario_authoring_limits import MAX_MOMENT_TEXT, MAX_SCENE_MOMENTS, ROW_LIMITS
-from coc_runner.domain.world_time import RecordedWorldTime
+from coc_runner.domain.world_time import RecordedWorldTime, sighting_stamp
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import SessionState
@@ -31,9 +31,8 @@ class Sighting(BaseModel):
 
     @property
     def observed_at(self) -> str:
-        day = self.clock.calendar_date or f"第 {self.clock.game_day} 日"
-        hour, minute = divmod(self.clock.minute_of_day, 60)
-        return f"{day} {hour:02d}:{minute:02d} · 现场见闻"
+        return sighting_stamp(game_day=self.clock.game_day, minute_of_day=self.clock.minute_of_day,
+                              calendar_date=self.clock.calendar_date, brief=True) + " · 现场见闻"
 
     def evidence(self) -> dict[str, str]:
         return {"fingerprint": sha256(self.model_dump_json().encode()).hexdigest()}
@@ -90,7 +89,7 @@ def prepare_sighting(
     offer = next((o for o in moment_offers(session)
                   if o.scene_id == scene_id and o.moment.starts.case_minute == starts_at), None)
     if not offer or not witnesses or len(set(witnesses)) != len(witnesses) or not set(witnesses) <= set(offer.eligible):
-        raise ConflictError("请选择仍在现场、尚未收到这段描写的调查员。时间或位置改变后请刷新。")
+        raise ConflictError("请选择仍在现场、还没收到这段描写的调查员。时间或位置改变后请刷新。")
     entry = Sighting(scene_id=scene_id, starts_at=starts_at, witnesses=witnesses,
                      description=description.replace("\r\n", "\n").replace("\r", "\n"), clock=offer.clock)
     if offer.confirmed_text and entry.description != offer.confirmed_text:

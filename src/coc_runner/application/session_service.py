@@ -81,7 +81,9 @@ from coc_runner.application.timed_plot import load_module_timed_plot
 from coc_runner.domain.scenario_investigator_tracks import NarrationTrackSettlement
 from coc_runner.domain.track_settlement import TrackUpdate, plan_narration_tracks, plan_track_update
 from coc_runner.domain.models import KeeperNpcScheduleRequest, KeeperNpcScheduleCancelRequest, KeeperNpcScheduleResponse
-from coc_runner.domain.npc_attitude import plan_npc_attitude, plan_personal_attitude, plan_prior_attitude
+from coc_runner.domain.npc_attitude import (
+    npc_attitude_text, plan_npc_attitude, plan_personal_attitude, plan_prior_attitude, same_attitude,
+)
 from coc_runner.application.npc_health import record_keeper_npc_health
 from coc_runner.application.npc_profile_revision import revise_keeper_npc_profile
 from coc_runner.domain.npc_profile_revision import KeeperNpcProfileRequest
@@ -105,19 +107,9 @@ from coc_runner.domain.npc_pledge import answered_invitation, decide_pledge
 from coc_runner.domain.npc_recognition import check_encounter, recognition_audit, recognition_gaps, recognition_reply
 from coc_runner.domain.npc_encounters import encounter_receipt, observe_encounter, reunion_candidate
 from coc_runner.domain.npc_conversation import (
-    KIND_LABELS,
-    NpcEncounter,
-    NpcConversationFollowUp,
-    NpcConversationKind,
-    NpcConversationRecord,
-    NpcConversationShare,
-    conversation_text,
-    decide_npc_conversation_share,
-    follow_up_npc_conversation,
-    npc_conversation_action_reference,
-    npc_conversation_context_lines,
-    npc_conversation_witnesses,
-    prepare_npc_conversation_share,
+    KIND_LABELS, NpcEncounter, NpcConversationFollowUp, NpcConversationKind, NpcConversationRecord,
+    NpcConversationShare, conversation_text, decide_npc_conversation_share, follow_up_npc_conversation,
+    npc_conversation_action_reference, npc_conversation_witnesses, prepare_npc_conversation_share,
 )
 from coc_runner.domain.models import (
     InvestigatorNpcConversationShareRequest, KeeperNpcConversationShareDecisionRequest,
@@ -131,7 +123,6 @@ from coc_runner.domain.investigator_notebook import (
     InvestigatorNotebookEntry, InvestigatorNotebookRequest, revise_notebook,
 )
 from coc_runner.domain.draft_review_context import draft_context_version_drift
-from coc_runner.domain.keeper_review_workcopy import KeeperReviewCopyExpectation
 from coc_runner.domain.notebook_evidence import available_notebook_evidence
 from coc_runner.domain.notebook_communication import (
     MAX_COMMUNICATIONS, MAX_SHARE_REQUESTS, NotebookShareDecision, NotebookShareRecord,
@@ -302,24 +293,10 @@ from coc_runner.domain.character_state_adjustment import (
 )
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.dice import (
-    D100Roll,
-    AttackDefenseMode,
-    AttackResolution,
-    HitLocation,
-    InvestigationRule,
-    OpposedCheckResolution,
-    RollOutcome,
-    compute_damage_bonus_expression,
-    evaluate_luck_adjustment,
-    evaluate_heavy_wound,
-    evaluate_melee_attack_resolution,
-    evaluate_opposed_rolls,
-    opposed_success_rank,
-    evaluate_wound_aftermath,
-    evaluate_ranged_attack_resolution,
-    maximum_damage_expression,
-    roll_hit_location,
-    roll_d100,
+    D100Roll, AttackDefenseMode, AttackResolution, HitLocation, InvestigationRule, OpposedCheckResolution,
+    RollOutcome, compute_damage_bonus_expression, evaluate_luck_adjustment,
+    evaluate_melee_attack_resolution, evaluate_opposed_rolls, opposed_success_rank,
+    evaluate_wound_aftermath, maximum_damage_expression, roll_hit_location, roll_d100,
     roll_damage_expression,
 )
 from coc_runner.domain.development import (
@@ -351,10 +328,7 @@ from coc_runner.domain.inventory_adjustment import (
     plan_inventory_adjustment,
 )
 from coc_runner.domain.location_state import (
-    LocationStateEffect,
-    LocationStateSource,
-    SessionLocationState,
-    build_session_location_state,
+    LocationStateEffect, LocationStateSource, build_session_location_state,
 )
 from coc_runner.domain.magic_point_recovery import (
     MAGIC_POINT_RECOVERY_RULE_REFERENCE,
@@ -381,375 +355,130 @@ from coc_runner.application.campaign_thread_continuation import (
     find_latest_campaign_thread_memory,
 )
 from coc_runner.domain.models import (
-    ActiveSceneObjective,
-    ActionEffects,
-    ActorType,
-    CharacterImportFieldSource,
-    CharacterImportSyncPolicy,
-    CharacterImportSyncReport,
-    ClearSanAftermathRequest,
-    ApplyCharacterImportRequest,
-    ApplyCharacterImportResponse,
-    AppliedEffectRecord,
-    AuthoritativeAction,
-    AuthoritativeActionSource,
-    AuditActionType,
-    AuditLogEntry,
-    BeatCondition,
-    BehaviorPrecedent,
-    CampaignNpcMemory,
-    CampaignLocationMemory,
-    CampaignUnresolvedThreadMemory,
-    CharacterAttributes,
-    CharacterMeleeWeaponProfile,
-    CharacterWeaponProfile,
-    CharacterStatEffect,
-    ChaseActionRecord,
-    ChaseContext,
-    ChaseDexTieBreakRecord,
-    ChaseFirearmConflictRecord,
-    ChaseFirearmShotRecord,
-    ChaseMeleeConflictRecord,
-    ChaseMovementRecord,
-    ChaseObstacleState,
-    ChasePursuerState,
-    ChaseQuarryMovementRecord,
-    ChaseSpeedCheckRecord,
-    ChaseStageRecord,
-    CombatContext,
-    CombatSweepTransitionFact,
-    CombatTurnEntry,
-    CombinedSkillCheckSkillResult,
-    CombinedSkillDevelopmentMarkResult,
-    DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+    ActiveSceneObjective, ActionEffects, ActorType, CharacterImportFieldSource,
+    CharacterImportSyncPolicy, CharacterImportSyncReport, ClearSanAftermathRequest,
+    ApplyCharacterImportRequest, ApplyCharacterImportResponse, AppliedEffectRecord, AuthoritativeAction,
+    AuthoritativeActionSource, AuditActionType, AuditLogEntry, BeatCondition, BehaviorPrecedent,
+    CampaignNpcMemory, CampaignLocationMemory, CampaignUnresolvedThreadMemory, CharacterAttributes,
+    CharacterMeleeWeaponProfile, CharacterWeaponProfile, CharacterStatEffect, ChaseActionRecord,
+    ChaseContext, ChaseDexTieBreakRecord, ChaseFirearmConflictRecord, ChaseFirearmShotRecord,
+    ChaseMeleeConflictRecord, ChaseMovementRecord, ChaseObstacleState, ChasePursuerState,
+    ChaseQuarryMovementRecord, ChaseSpeedCheckRecord, ChaseStageRecord, CombatContext,
+    CombatSweepTransitionFact, CombatTurnEntry, CombinedSkillCheckSkillResult,
+    CombinedSkillDevelopmentMarkResult, DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
-    DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
-    DevelopmentPhaseResponse,
-    DevelopmentPhaseStatus,
-    ImportCharacterHookSeedRequest,
-    ImportSceneHookSeedRequest,
-    ImportTemplateCharacterHookRequest,
-    ClueStateEffect,
-    ClueProgressState,
-    CreateCheckpointRequest,
-    CreateCheckpointResponse,
-    DeleteCheckpointResponse,
-    DraftAction,
-    EndCombatContextRequest,
-    EndCombatContextResponse,
-    EffectContractOrigin,
-    EventType,
-    FinancialEffect,
-    GroupSkillCheckParticipantResult,
-    InventoryEffect,
-    InvestigatorDamageResolutionRequest,
-    InvestigatorDamageResolutionResponse,
-    InvestigatorChaseActionRequest,
-    InvestigatorChaseActionResponse,
-    InvestigatorChaseNpcFirearmAttackDeclarationResponse,
-    InvestigatorChaseNpcFirearmAttackRequest,
-    InvestigatorChaseNpcMeleeAttackDeclarationResponse,
-    InvestigatorChaseNpcMeleeAttackRequest,
-    AdvanceCombatTurnRequest,
-    AdvanceCombatTurnResponse,
-    InvestigatorAttributeCheckRequest,
-    InvestigatorAttributeCheckResponse,
-    InvestigatorCombinedSkillCheckRequest,
-    InvestigatorCombinedSkillCheckResponse,
-    InvestigatorFirstAidRequest,
-    InvestigatorFirstAidResponse,
-    HitLocationStatus,
-    InvestigatorMeleeAttackRequest,
-    InvestigatorMeleeAttackResponse,
-    InvestigatorNpcDefenseRequest,
-    InvestigatorNpcDefenseResponse,
-    InvestigatorNpcFightingManeuverDefenseRequest,
-    InvestigatorNpcFightingManeuverDefenseResponse,
-    InvestigatorNpcFightingManeuverDeclarationResponse,
-    InvestigatorNpcFightingManeuverRequest,
-    InvestigatorNpcFirearmResponse,
-    InvestigatorNpcFirearmResponseRequest,
-    InvestigatorNpcAutomaticFireResponse,
-    InvestigatorNpcAutomaticFireResponseRequest,
-    InvestigatorNpcAutomaticFireSweepDefenseResponse,
-    InvestigatorNpcAutomaticFireSweepResponseRequest,
-    InvestigatorNpcMeleeAttackDeclarationResponse,
-    InvestigatorNpcMeleeAttackRequest,
-    InvestigatorNpcAutomaticFireAttackRequest,
-    InvestigatorNpcAutomaticFireAttackResponse,
-    InvestigatorNpcAutomaticFireSweepRequest,
-    InvestigatorNpcAutomaticFireSweepResponse,
-    InvestigatorNpcFirearmAttackRequest,
-    InvestigatorNpcFirearmAttackResponse,
-    AutomaticFireSweepTargetResolution,
-    AutomaticFireVolleyResolution,
-    FirearmShotResolution,
-    InvestigatorFirearmAimRequest,
-    InvestigatorFirearmAimResponse,
-    InvestigatorFirearmReloadRequest,
-    InvestigatorFirearmReloadResponse,
-    InvestigatorLuckSpendRequest,
-    InvestigatorLuckSpendResponse,
-    InvestigatorLuckRecoveryRequest,
-    InvestigatorLuckRecoveryResponse,
-    InvestigatorOpposedCheckRequest,
-    InvestigatorOpposedCheckResponse,
-    InvestigatorPromptedOpposedCheckRequest,
-    InvestigatorPromptedOpposedCheckResponse,
-    InvestigatorPushCheckRequest,
-    InvestigatorPushCheckRequestResponse,
-    InvestigatorClueShareRequest,
-    InvestigatorClueShareRequestResponse,
-    InvestigatorPushedCheckExecutionRequest,
-    InvestigatorPushedCheckExecutionResponse,
-    InvestigatorRangedAttackRequest,
-    InvestigatorRangedAttackResponse,
-    InvestigatorSanCheckRequest,
-    InvestigatorSanCheckResponse,
-    InvestigatorSkillCheckRequest,
-    InvestigatorSkillCheckResponse,
-    InvestigatorSkillDevelopmentRequest,
-    InvestigatorSkillDevelopmentResponse,
-    InvestigatorDevelopmentPhase,
-    InvestigatorPurchaseRecord,
-    InvestigatorView,
-    ImportCheckpointResponse,
-    KPDraftRequest,
-    KeeperClueDiscoveryResolutionRequest,
-    KeeperClueDiscoveryResolutionResponse,
-    KeeperCampaignThreadContinuationRequest,
-    KeeperCampaignThreadContinuationResponse,
-    KeeperFollowUpSessionRequest,
-    KeeperFollowUpSessionResponse,
-    KeeperCharacterStateAdjustmentRequest,
-    KeeperInvestigatorTrackRequest,
-    KeeperSharedTrackRequest,
-    KeeperCharacterStateAdjustmentResponse,
-    KeeperCharacterStateSnapshot,
-    KeeperInventoryAdjustmentRequest,
-    KeeperInventoryAdjustmentResponse,
-    KeeperInventorySnapshot,
-    KeeperScenarioResolutionRequest,
-    KeeperScenarioResolutionResponse,
-    KeeperCombinedSkillCheckPromptCancelRequest,
-    KeeperCombinedSkillCheckPromptCancelResponse,
-    KeeperCombinedSkillCheckPromptRequest,
-    KeeperCombinedSkillCheckPromptResponse,
-    KeeperCampaignWorldTimeAdoptRequest,
-    KeeperOpposedCheckPromptCancelRequest,
-    KeeperOpposedCheckPromptCancelResponse,
-    KeeperOpposedCheckPromptRequest,
-    KeeperOpposedCheckPromptResponse,
-    KeeperClueRevealRequest,
-    KeeperGroupSkillCheckResolutionRequest,
-    KeeperGroupSkillCheckResolutionResponse,
-    KeeperLiveControlRequest,
-    KeeperObjectiveControlRequest,
-    KeeperMagicPointRecoveryRequest,
-    KeeperMagicPointRecoveryResponse,
-    KeeperNarrationRequest,
-    KeeperLocationStateRequest,
-    KeeperLocationStateResponse,
-    KeeperNpcCreateRequest,
-    KeeperCampaignNpcRecallRequest,
-    KeeperNpcConversationRequest,
-    KeeperNpcConversationFollowUpRequest,
-    KeeperNpcCreateResponse,
-    KeeperNpcRelocationRequest,
-    KeeperNpcRelocationResponse,
-    KeeperNpcAttitudeRequest,
-    KeeperNpcAttitudeResponse,
-    KeeperCarryNpcAttitudeRequest,
-    KeeperPersonalNpcAttitudeRequest,
-    KeeperNpcStateRequest,
-    KeeperNpcStateResponse,
-    KeeperNpcAttackDeclarationRequest,
-    KeeperNpcAttackDeclarationResponse,
-    KeeperNpcAutomaticFireSweepDeclarationRequest,
-    KeeperNpcAutomaticFireSweepDeclarationResponse,
-    KeeperNpcAutomaticFireSweepProxyResponseRequest,
-    KeeperNpcFightingManeuverDeclarationRequest,
-    KeeperNpcFightingManeuverDeclarationResponse,
-    KeeperNpcMeleeDefenseRequest,
-    KeeperNpcMeleeDefenseResponse,
-    KeeperNpcFightingManeuverDefenseRequest,
-    KeeperNpcFightingManeuverDefenseResponse,
-    KeeperNpcFightingManeuverEffectClearRequest,
-    KeeperNpcFightingManeuverEffectClearResponse,
-    KeeperInvestigatorFightingManeuverEffectClearRequest,
-    KeeperInvestigatorFightingManeuverEffectClearResponse,
-    KeeperNpcFirearmAimRequest,
-    KeeperNpcFirearmAimResponse,
-    KeeperNpcFirearmReloadRequest,
-    KeeperNpcFirearmReloadResponse,
-    KeeperNpcFirearmRepairRequest,
-    KeeperNpcFirearmRepairResponse,
-    KeeperCombatNpcDistanceRequest,
-    KeeperCombatNpcDistanceResponse,
-    KeeperCombatSweepTransitionRequest,
-    KeeperCombatSweepTransitionResponse,
-    KeeperNpcSocialResolutionRequest,
-    KeeperNpcSocialResolutionResponse,
-    KeeperSceneCreateRequest,
-    KeeperSceneCreateResponse,
-    KeeperClueCreateRequest,
-    KeeperClueCreateResponse,
-    KeeperSceneTransitionRequest,
-    KeeperInvestigatorSceneRequest,
-    KeeperSceneFocusRequest,
-    KeeperSceneTransitionResponse,
-    KeeperClockPlanRequest,
-    KeeperWorldTimeAdvanceRequest,
-    KeeperWorldTimeInitializeRequest,
-    KeeperWorldCalendarAnchorRequest,
-    KeeperScenarioClockStartRequest,
-    ScenarioPressureClockState,
-    KeeperWorldTimeResponse,
-    KeeperPurchaseRequest,
-    KeeperPurchaseResponse,
-    KeeperParticipantAttendanceRequest,
-    KeeperParticipantAttendanceResponse,
-    KeeperChaseDecision,
-    KeeperChaseDecisionRequest,
-    KeeperChaseDecisionResponse,
-    KeeperChaseNpcFirearmResolutionRequest,
-    KeeperChaseNpcFirearmResolutionResponse,
-    KeeperChaseNpcMeleeDefenseRequest,
-    KeeperChaseNpcMeleeDefenseResponse,
-    KeeperPushCheckDecision,
-    KeeperPushCheckDecisionRequest,
-    KeeperPushCheckDecisionResponse,
-    KeeperClueShareDecision,
-    KeeperClueShareDecisionRequest,
-    KeeperClueShareDecisionResponse,
-    KeeperPushCheckAuthorizationCancelRequest,
-    KeeperPushCheckAuthorizationCancelResponse,
-    KeeperSanCheckPromptCancelRequest,
-    KeeperSanCheckPromptCancelResponse,
-    KeeperSanCheckPromptRequest,
-    KeeperSanCheckPromptResponse,
-    KeeperWoundResolution,
-    KeeperWoundRecoveryRequest,
-    KeeperWoundRecoveryResponse,
-    KeeperWoundResolutionRequest,
-    KeeperWoundResolutionResponse,
-    KeeperLiveControlResponse,
-    CloseDevelopmentPhaseRequest,
-    ListCheckpointsResponse,
-    KeeperPromptPriority,
-    KeeperWorkflowState,
-    KeeperContextPack,
-    KeeperCompressedContext,
-    KeeperContextPackCombatSummary,
-    KeeperContextPackIdentity,
-    KeeperPromptStatus,
-    KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
-    KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
-    KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
-    KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE,
-    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
-    KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
-    KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
-    KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
-    KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
-    KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
-    KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
-    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
-    INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
-    KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
-    KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
-    LanguagePreference,
-    MagicPointRecoveryRecord,
-    ManualActionRequest,
-    NpcStateEffect,
-    CompletedObjectiveRecord,
-    ObjectiveOrigin,
-    ParticipantKind,
-    ParticipantAttendanceState,
-    ParticipantAttendanceStatus,
-    PendingInvestigatorChaseNpcFirearmAttack,
-    PlayerActionRequest,
-    PlayerActionResponse,
-    ReviewDecision,
-    ReviewDecisionType,
-    ReviewDraftRequest,
-    ReviewDraftResponse,
-    ReviewStatus,
-    ReviewedAction,
-    RiskLevel,
-    SanAftermathSuggestion,
-    QueuedKPPrompt,
-    RuleGroundingSummary,
-    RollbackRequest,
-    RollbackResponse,
-    RestoreCheckpointRequest,
-    RestoreCheckpointResponse,
-    ScenarioBeat,
-    ScenarioBeatStatus,
-    ScenarioBeatTransitionRecord,
-    ScenarioBeatTransitionType,
-    ScenarioClue,
-    ScenarioNPC,
-    ScenarioNpcCombatProfile,
-    ScenarioNpcFirearmProfile,
-    ScenarioScene,
-    ScenarioScaffold,
-    ScenarioProgressState,
-    ScenarioResolutionRecord,
-    SceneState,
-    SceneTransitionEffect,
-    SessionEvent,
-    SessionCharacterState,
-    SessionWeaponState,
-    SessionInvestigatorFinancialState,
-    SessionCheckpoint,
-    SessionCheckpointExportPayload,
-    SessionCheckpointSummary,
-    SessionImportResponse,
-    SessionImportWarning,
-    SessionParticipant,
-    SessionStatus,
-    SessionStartRequest,
-    SessionStartResponse,
-    SessionState,
-    PendingDamageContext,
-    PendingInvestigatorNpcMeleeAttack,
-    PendingInvestigatorNpcFightingManeuver,
-    PendingNpcAttack,
-    PendingNpcAutomaticFireSweepTarget,
-    PendingNpcFightingManeuver,
-    NpcAutomaticFireSweepTargetResolution,
-    OpenDevelopmentPhaseRequest,
-    SeedSuggestionHookRequest,
-    SuggestionHookMaterial,
-    StartCombatContextRequest,
-    StartCombatContextResponse,
-    StartChaseRequest,
-    StartChaseResponse,
-    UpdateChaseStageRequest,
-    UpdateChaseStageResponse,
-    StatusEffect,
-    UpsertSuggestionHookRequest,
-    UpdateKeeperPromptRequest,
-    UpdateSessionLifecycleRequest,
-    UpdateKeeperPromptResponse,
-    UpdateCheckpointRequest,
-    UpdateCheckpointResponse,
-    VisibilityEffect,
-    VisibilityEffectTarget,
-    ViewerRole,
-    VisibilityScope,
-    WoundRecoveryRecord,
-    SkillDevelopmentMark,
-    SkillDevelopmentRecord,
-    LuckRecoveryRecord,
+    DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE, DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE, DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE, DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
+    DevelopmentPhaseResponse, DevelopmentPhaseStatus, ClueStateEffect, ClueProgressState,
+    CreateCheckpointRequest, CreateCheckpointResponse, DeleteCheckpointResponse, DraftAction,
+    EndCombatContextRequest, EndCombatContextResponse, EffectContractOrigin, EventType, FinancialEffect,
+    GroupSkillCheckParticipantResult, InventoryEffect, InvestigatorChaseActionRequest,
+    InvestigatorChaseActionResponse, InvestigatorChaseNpcFirearmAttackDeclarationResponse,
+    InvestigatorChaseNpcFirearmAttackRequest, InvestigatorChaseNpcMeleeAttackDeclarationResponse,
+    InvestigatorChaseNpcMeleeAttackRequest, AdvanceCombatTurnRequest, AdvanceCombatTurnResponse,
+    InvestigatorAttributeCheckRequest, InvestigatorAttributeCheckResponse,
+    InvestigatorCombinedSkillCheckRequest, InvestigatorCombinedSkillCheckResponse,
+    InvestigatorFirstAidRequest, InvestigatorFirstAidResponse, HitLocationStatus,
+    InvestigatorNpcDefenseRequest, InvestigatorNpcDefenseResponse,
+    InvestigatorNpcFightingManeuverDefenseRequest, InvestigatorNpcFightingManeuverDefenseResponse,
+    InvestigatorNpcFightingManeuverDeclarationResponse, InvestigatorNpcFightingManeuverRequest,
+    InvestigatorNpcFirearmResponse, InvestigatorNpcFirearmResponseRequest,
+    InvestigatorNpcAutomaticFireResponse, InvestigatorNpcAutomaticFireResponseRequest,
+    InvestigatorNpcAutomaticFireSweepDefenseResponse, InvestigatorNpcAutomaticFireSweepResponseRequest,
+    InvestigatorNpcMeleeAttackDeclarationResponse, InvestigatorNpcMeleeAttackRequest,
+    InvestigatorNpcAutomaticFireAttackRequest, InvestigatorNpcAutomaticFireAttackResponse,
+    InvestigatorNpcAutomaticFireSweepRequest, InvestigatorNpcAutomaticFireSweepResponse,
+    InvestigatorNpcFirearmAttackRequest, InvestigatorNpcFirearmAttackResponse,
+    AutomaticFireSweepTargetResolution, AutomaticFireVolleyResolution, FirearmShotResolution,
+    InvestigatorFirearmAimRequest, InvestigatorFirearmAimResponse, InvestigatorFirearmReloadRequest,
+    InvestigatorFirearmReloadResponse, InvestigatorLuckSpendRequest, InvestigatorLuckSpendResponse,
+    InvestigatorLuckRecoveryRequest, InvestigatorLuckRecoveryResponse,
+    InvestigatorPromptedOpposedCheckRequest, InvestigatorPromptedOpposedCheckResponse,
+    InvestigatorPushCheckRequest, InvestigatorPushCheckRequestResponse, InvestigatorClueShareRequest,
+    InvestigatorClueShareRequestResponse, InvestigatorPushedCheckExecutionRequest,
+    InvestigatorPushedCheckExecutionResponse, InvestigatorSanCheckRequest, InvestigatorSanCheckResponse,
+    InvestigatorSkillCheckRequest, InvestigatorSkillCheckResponse, InvestigatorSkillDevelopmentRequest,
+    InvestigatorSkillDevelopmentResponse, InvestigatorDevelopmentPhase, InvestigatorPurchaseRecord,
+    InvestigatorView, ImportCheckpointResponse, KPDraftRequest, KeeperClueDiscoveryResolutionRequest,
+    KeeperClueDiscoveryResolutionResponse, KeeperCampaignThreadContinuationRequest,
+    KeeperCampaignThreadContinuationResponse, KeeperFollowUpSessionRequest,
+    KeeperFollowUpSessionResponse, KeeperCharacterStateAdjustmentRequest,
+    KeeperInvestigatorTrackRequest, KeeperSharedTrackRequest, KeeperCharacterStateAdjustmentResponse,
+    KeeperCharacterStateSnapshot, KeeperInventoryAdjustmentRequest, KeeperInventoryAdjustmentResponse,
+    KeeperInventorySnapshot, KeeperScenarioResolutionRequest, KeeperScenarioResolutionResponse,
+    KeeperCombinedSkillCheckPromptCancelRequest, KeeperCombinedSkillCheckPromptCancelResponse,
+    KeeperCombinedSkillCheckPromptRequest, KeeperCombinedSkillCheckPromptResponse,
+    KeeperCampaignWorldTimeAdoptRequest, KeeperOpposedCheckPromptCancelRequest,
+    KeeperOpposedCheckPromptCancelResponse, KeeperOpposedCheckPromptRequest,
+    KeeperOpposedCheckPromptResponse, KeeperClueRevealRequest, KeeperGroupSkillCheckResolutionRequest,
+    KeeperGroupSkillCheckResolutionResponse, KeeperLiveControlRequest, KeeperObjectiveControlRequest,
+    KeeperMagicPointRecoveryRequest, KeeperMagicPointRecoveryResponse, KeeperNarrationRequest,
+    KeeperLocationStateRequest, KeeperLocationStateResponse, KeeperNpcCreateRequest,
+    KeeperCampaignNpcRecallRequest, KeeperNpcConversationRequest, KeeperNpcConversationFollowUpRequest,
+    KeeperNpcCreateResponse, KeeperNpcRelocationRequest, KeeperNpcRelocationResponse,
+    KeeperNpcAttitudeRequest, KeeperNpcAttitudeResponse, KeeperCarryNpcAttitudeRequest,
+    KeeperPersonalNpcAttitudeRequest, KeeperNpcStateRequest, KeeperNpcStateResponse,
+    KeeperNpcAttackDeclarationRequest, KeeperNpcAttackDeclarationResponse,
+    KeeperNpcAutomaticFireSweepDeclarationRequest, KeeperNpcAutomaticFireSweepDeclarationResponse,
+    KeeperNpcAutomaticFireSweepProxyResponseRequest, KeeperNpcFightingManeuverDeclarationRequest,
+    KeeperNpcFightingManeuverDeclarationResponse, KeeperNpcMeleeDefenseRequest,
+    KeeperNpcMeleeDefenseResponse, KeeperNpcFightingManeuverDefenseRequest,
+    KeeperNpcFightingManeuverDefenseResponse, KeeperNpcFightingManeuverEffectClearRequest,
+    KeeperNpcFightingManeuverEffectClearResponse, KeeperInvestigatorFightingManeuverEffectClearRequest,
+    KeeperInvestigatorFightingManeuverEffectClearResponse, KeeperNpcFirearmAimRequest,
+    KeeperNpcFirearmAimResponse, KeeperNpcFirearmReloadRequest, KeeperNpcFirearmReloadResponse,
+    KeeperNpcFirearmRepairRequest, KeeperNpcFirearmRepairResponse, KeeperCombatNpcDistanceRequest,
+    KeeperCombatNpcDistanceResponse, KeeperCombatSweepTransitionRequest,
+    KeeperCombatSweepTransitionResponse, KeeperNpcSocialResolutionRequest,
+    KeeperNpcSocialResolutionResponse, KeeperSceneCreateRequest, KeeperSceneCreateResponse,
+    KeeperClueCreateRequest, KeeperClueCreateResponse, KeeperSceneTransitionRequest,
+    KeeperInvestigatorSceneRequest, KeeperSceneFocusRequest, KeeperSceneTransitionResponse,
+    KeeperClockPlanRequest, KeeperWorldTimeAdvanceRequest, KeeperWorldTimeInitializeRequest,
+    KeeperWorldCalendarAnchorRequest, KeeperScenarioClockStartRequest, ScenarioPressureClockState,
+    KeeperWorldTimeResponse, KeeperPurchaseRequest, KeeperPurchaseResponse,
+    KeeperParticipantAttendanceRequest, KeeperParticipantAttendanceResponse, KeeperChaseDecision,
+    KeeperChaseDecisionRequest, KeeperChaseDecisionResponse, KeeperChaseNpcFirearmResolutionRequest,
+    KeeperChaseNpcFirearmResolutionResponse, KeeperChaseNpcMeleeDefenseRequest,
+    KeeperChaseNpcMeleeDefenseResponse, KeeperPushCheckDecision, KeeperPushCheckDecisionRequest,
+    KeeperPushCheckDecisionResponse, KeeperClueShareDecision, KeeperClueShareDecisionRequest,
+    KeeperClueShareDecisionResponse, KeeperPushCheckAuthorizationCancelRequest,
+    KeeperPushCheckAuthorizationCancelResponse, KeeperSanCheckPromptCancelRequest,
+    KeeperSanCheckPromptCancelResponse, KeeperSanCheckPromptRequest, KeeperSanCheckPromptResponse,
+    KeeperWoundResolution, KeeperWoundRecoveryRequest, KeeperWoundRecoveryResponse,
+    KeeperWoundResolutionRequest, KeeperWoundResolutionResponse, KeeperLiveControlResponse,
+    CloseDevelopmentPhaseRequest, ListCheckpointsResponse, KeeperPromptPriority, KeeperWorkflowState,
+    KeeperPromptStatus, KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE, KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
+    KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE, KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE, KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE, INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE, KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE, LanguagePreference,
+    MagicPointRecoveryRecord, ManualActionRequest, NpcStateEffect, CompletedObjectiveRecord,
+    ObjectiveOrigin, ParticipantKind, ParticipantAttendanceState, ParticipantAttendanceStatus,
+    PendingInvestigatorChaseNpcFirearmAttack, PlayerActionRequest, PlayerActionResponse, ReviewDecision,
+    ReviewDecisionType, ReviewDraftRequest, ReviewDraftResponse, ReviewStatus, ReviewedAction,
+    RiskLevel, SanAftermathSuggestion, QueuedKPPrompt, RuleGroundingSummary, RollbackRequest,
+    RollbackResponse, RestoreCheckpointRequest, RestoreCheckpointResponse, ScenarioBeat,
+    ScenarioBeatStatus, ScenarioBeatTransitionRecord, ScenarioBeatTransitionType, ScenarioClue,
+    ScenarioNPC, ScenarioNpcCombatProfile, ScenarioScene, ScenarioScaffold, ScenarioProgressState,
+    ScenarioResolutionRecord, SceneState, SceneTransitionEffect, SessionEvent, SessionCharacterState,
+    SessionWeaponState, SessionInvestigatorFinancialState, SessionCheckpoint,
+    SessionCheckpointExportPayload, SessionCheckpointSummary, SessionImportResponse,
+    SessionImportWarning, SessionParticipant, SessionStatus, SessionStartRequest, SessionStartResponse,
+    SessionState, PendingDamageContext, PendingInvestigatorNpcMeleeAttack,
+    PendingInvestigatorNpcFightingManeuver, PendingNpcAttack, PendingNpcAutomaticFireSweepTarget,
+    PendingNpcFightingManeuver, NpcAutomaticFireSweepTargetResolution, OpenDevelopmentPhaseRequest,
+    StartCombatContextRequest, StartCombatContextResponse, StartChaseRequest, StartChaseResponse,
+    UpdateChaseStageRequest, UpdateChaseStageResponse, StatusEffect, UpdateKeeperPromptRequest,
+    UpdateSessionLifecycleRequest, UpdateKeeperPromptResponse, UpdateCheckpointRequest,
+    UpdateCheckpointResponse, VisibilityEffect, VisibilityEffectTarget, ViewerRole, VisibilityScope,
+    WoundRecoveryRecord, SkillDevelopmentMark, SkillDevelopmentRecord, LuckRecoveryRecord,
 )
+from coc_runner.domain.npc_combat_profile import ScenarioNpcFirearmProfile
 from coc_runner.domain.recovery import (
     RecoveryRestQuality,
     WOUND_RECOVERY_RULE_REFERENCE,
@@ -757,10 +486,6 @@ from coc_runner.domain.recovery import (
     recovery_dice_expression_for_outcome,
     resolve_recovery_check_modifier,
     resolve_wound_recovery,
-)
-from coc_runner.application.template_card_import import (
-    build_character_hook_seed_request_from_template_card,
-    parse_coc7th_template_card_source,
 )
 from coc_runner.application.canonical_state_service import CanonicalStateService
 from coc_runner.application.dice_execution import (
@@ -815,17 +540,15 @@ from coc_runner.application.push_check_workflow import (
     rule_check_receipt_by_id,
 )
 from coc_runner.application.player_turn_resolution import (
-    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
-    KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
-    KEEPER_NARRATION_ACTION_TYPE,
-    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
-    KEEPER_SCENE_TRANSITION_ACTION_TYPE,
-    action_resolved_player_action_ids,
-    expands_source_action_audience,
-    extract_source_player_action_ids,
-    inspect_player_turn,
+    KEEPER_NARRATION_ACTION_TYPE, extract_source_player_action_ids, inspect_player_turn,
     require_rule_check_adjustment_open,
 )
+from coc_runner.domain.turn_evidence import (
+    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
+    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE, KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+    action_resolved_player_action_ids,
+)
+from coc_runner.domain.action_audience import expands_source_action_audience
 from coc_runner.application.private_narration_turn import capture_private_narration_baseline, record_private_narration_rebase
 from coc_runner.application.combined_skill_check_workflow import (
     pending_combined_skill_check_prompts,
@@ -882,9 +605,11 @@ from coc_runner.application.clue_share_workflow import (
     require_pending_clue_share_request,
 )
 from coc_runner.application.scenario_resolution import (
+    blocked_message,
     collect_scenario_resolution_runtime_blockers,
     scenario_resolution_blocking_prompts,
 )
+from coc_runner.application.session_messages import EN_MESSAGES, ZH_MESSAGES
 from coc_runner.application.session_continuity import (
     build_campaign_world_memory,
     build_continuity_record,
@@ -954,7 +679,7 @@ from knowledge.schemas import (
     KnowledgeSourceState,
     RuleQueryResult,
 )
-from knowledge.terminology import extract_term_matches, normalize_chinese_text
+from knowledge.terminology import extract_term_matches
 
 
 _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
@@ -1476,7 +1201,7 @@ class SessionService:
             )
             archived_source = self.repository.get(source_session_id)
             if archived_source is None or archived_source.state_version != source.state_version:
-                raise ConflictError("前案存档已变化，请刷新并重新核对交接。")
+                raise ConflictError("上一场的记录变了，请刷新再看一遍。")
             # Loading repairs missing runtime for display, not evidence of who knew an NPC.
             npc_runtime_evidence = (
                 archived_source.canonical_state.npc_runtime
@@ -1489,11 +1214,11 @@ class SessionService:
                 while ancestor.continuity is not None:
                     previous_id = ancestor.continuity.previous_session_id
                     if previous_id in visited or len(visited) >= 1000:
-                        raise ConflictError("连续团来源链存在循环或超出核对上限；没有创建替补。")
+                        raise ConflictError("上一场的记录有问题，请检查存档。")
                     visited.add(previous_id)
                     ancestor = self.repository.get(previous_id)
                     if ancestor is None:
-                        raise ConflictError("历史场次缺失，无法核对旧身份；请先恢复连续团来源存档。")
+                        raise ConflictError("上一场的存档不见了，请先恢复它。")
                     historical_actor_ids.update(p.actor_id for p in ancestor.participants)
             retained_ids = validate_follow_up_roster(source, request, historical_actor_ids=historical_actor_ids)
             if request.previous_browser_join_allowed and not (
@@ -1501,14 +1226,12 @@ class SessionService:
                 and self._session_role_protected(source.session_id)
                 and self._session_role_protected(deterministic_follow_up_session_id(source))
             ):
-                raise ValueError("沿用原浏览器只适用于已启用角色隔离、且至少一位调查员留队的连续团。")
+                raise ValueError("下一场要沿用原来的浏览器，得有加入码，而且至少一位调查员留下来。")
             retired_ids = {item.actor_id for item in request.retirements}
             blockers = collect_follow_up_session_blockers(source, retired_actor_ids=retired_ids)
             if blockers:
-                raise ConflictError(
-                    "follow-up session is blocked by unresolved source state: "
-                    + ", ".join(blockers)
-                )
+                raise ConflictError(blocked_message(
+                    blockers, {participant.actor_id: participant.display_name for participant in source.participants}))
 
             scenario = request.scenario.model_copy(
                 deep=True,
@@ -1565,7 +1288,7 @@ class SessionService:
                 self.can_deliver_personal_epilogues(source.session_id)
                 and self.can_deliver_personal_epilogues(follow_up_session_id)
             ):
-                raise ValueError("交接个人结局需要前案和下一场都启用角色隔离。")
+                raise ValueError("要带上个人结局，两场都得有加入码。")
             character_states.update(self._build_initial_character_states(request.new_participants, current_time=current_time))
             continuity = build_continuity_record(
                 source,
@@ -1590,9 +1313,7 @@ class SessionService:
             if resolution is None:
                 raise ValueError("scenario_resolution_missing")
             event_text = (
-                f"连续团第 {continuity.sequence_number} 场已由 Keeper 确认："
-                f"调查员从《{source.scenario.title}》的“{resolution.conclusion_title}”"
-                f"进入《{scenario.title}》。长期人物状态已携带，旧场景临时状态已清空。"
+                f"第 {continuity.sequence_number} 场《{scenario.title}》，接着《{source.scenario.title}》的结局“{resolution.conclusion_title}”。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"Keeper confirmed campaign session {continuity.sequence_number}: "
@@ -1742,7 +1463,7 @@ class SessionService:
                     previous=source.canonical_state.world_time_state,
                     initial=session.canonical_state.world_time_state,
                     recorded_at=current_time,
-                    reason=("沿用 Keeper 已确认的连续团时刻；未自动经过时间。"
+                    reason=("沿用主持人已确认的连续团时刻；未自动经过时间。"
                             if effective_language == LanguagePreference.ZH_CN else
                             "Continued Keeper-confirmed campaign time; no time elapsed automatically."),
                 )
@@ -1783,7 +1504,7 @@ class SessionService:
             raise ValueError(
                 build_structured_error_detail(
                     code="follow_up_session_invalid",
-                    message="连续团子场次未通过结构化校验。",
+                    message="下一场的内容对不上，没有开成。",
                     scope="follow_up_session_payload",
                     errors=shape_validation_error_items(
                         exc.errors(include_input=False)
@@ -1819,7 +1540,7 @@ class SessionService:
         )
         return KeeperFollowUpSessionResponse(
             message=(
-                f"连续团第 {continuity.sequence_number} 场已创建；请由 Keeper 明确开始新场次。"
+                f"第 {continuity.sequence_number} 场开好了。准备好了就点“开始”。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"Campaign session {continuity.sequence_number} was created; "
@@ -1877,7 +1598,7 @@ class SessionService:
         )
         return KeeperFollowUpSessionResponse(
             message=(
-                "该连续团子场次已存在；本次请求按幂等语义返回现有场次。"
+                "下一场已经开过了。"
                 if language == LanguagePreference.ZH_CN
                 else "The follow-up session already exists; the existing session was returned."
             ),
@@ -1948,7 +1669,7 @@ class SessionService:
     ) -> SessionStartResponse:
         return SessionStartResponse(
             message=(
-                "该建局请求已经处理，继续使用现有会话。"
+                "这个团已经开好了。"
                 if language == LanguagePreference.ZH_CN
                 else "This setup request was already processed; continuing the existing session."
             ),
@@ -2053,7 +1774,7 @@ class SessionService:
     def get_investigator_directory_entry(self, session_id: str, *, viewer_id: str) -> dict[str, str]:
         session = self._load_investigator_session(session_id, viewer_id=viewer_id)
         if session.session_id != session_id:
-            raise ValueError("会话存档标识不匹配。")
+            raise ValueError("存档标识不匹配。")
         participant = self._get_participant(session, viewer_id, language=session.language_preference)
         if participant.kind != ParticipantKind.HUMAN:
             raise PermissionError("此角色不是可加入的人类调查员。")
@@ -2122,17 +1843,22 @@ class SessionService:
             ) from exc
         return session.model_dump(mode="json")
 
-    def list_sessions(self) -> list[SessionState]:
-        return self.repository.list_sessions()
-
     def list_session_ids(self) -> list[str]:
         return self.repository.list_session_ids()
+
+    def delete_session(self, session_id: str) -> None:
+        """Remove a campaign for good. Only the Keeper's own page offers this."""
+        self.repository.delete(session_id)
 
     def list_follow_up_sessions(self, source_session_id: str) -> list[SessionState]:
         return self.repository.list_follow_up_sessions(source_session_id)
 
     def has_follow_up_session(self, source_session_id: str) -> bool:
         return self.repository.has_follow_up_session(source_session_id)
+
+    def state_version_of(self, session_id: str) -> int | None:
+        """How far the table has moved, without loading it. None when there is no such table."""
+        return self.repository.current_version(session_id)
 
     def get_keeper_workspace(
         self,
@@ -2171,16 +1897,6 @@ class SessionService:
         checkpoints = self.repository.list_checkpoints(session.session_id)
         warnings = self._collect_import_warnings(session, language=error_language)
         return session, keeper_view, checkpoints, warnings
-
-    def get_keeper_runtime_assistance(
-        self,
-        *,
-        keeper_view: InvestigatorView,
-    ) -> dict[str, list[dict[str, Any]]]:
-        return {
-            "rule_hints": self._collect_keeper_runtime_rule_hints(keeper_view),
-            "knowledge_hints": self._collect_keeper_runtime_knowledge_hints(keeper_view),
-        }
 
     def _build_session_view(
         self,
@@ -2238,851 +1954,6 @@ class SessionService:
                 ]
         return suggestions_by_prompt_id
 
-    def build_keeper_context_pack(
-        self,
-        session_id: str,
-        *,
-        narrative_work_note: str | None = None,
-        language_preference: LanguagePreference | None = None,
-        include_campaign_world_memory: bool = True,
-    ) -> KeeperContextPack:
-        session, keeper_view, _, _ = self.get_keeper_workspace(
-            session_id,
-            language_preference=language_preference,
-        )
-        return self.build_keeper_context_pack_from_workspace(
-            session=session,
-            keeper_view=keeper_view,
-            narrative_work_note=narrative_work_note,
-            include_campaign_world_memory=include_campaign_world_memory,
-        )
-
-    def build_keeper_context_pack_from_workspace(
-        self,
-        *,
-        session: SessionState,
-        keeper_view: InvestigatorView,
-        narrative_work_note: str | None = None,
-        runtime_assistance: dict[str, list[dict[str, Any]]] | None = None,
-        include_campaign_world_memory: bool = True,
-    ) -> KeeperContextPack:
-        workflow = keeper_view.keeper_workflow or KeeperWorkflowState()
-        runtime_assistance = runtime_assistance or self.get_keeper_runtime_assistance(
-            keeper_view=keeper_view
-        )
-        canonical_projection = keeper_view.canonical_projection
-        world_time = (
-            canonical_projection.world_time_state
-            if canonical_projection is not None
-            else None
-        )
-        in_game_time = (
-            format_world_time(
-                game_day=world_time.game_day,
-                minute_of_day=world_time.minute_of_day,
-                zh_cn=session.language_preference == LanguagePreference.ZH_CN,
-            )
-            if world_time is not None and world_time.clock_configured
-            else None
-        )
-        participant_by_id = {
-            participant.actor_id: participant.display_name
-            for participant in session.participants
-        }
-        off_script_scene = keeper_view.current_scene.scene_id.startswith("scene.keeper-")
-        current_scene_id = keeper_view.current_scene.scene_id
-        current_beat = (
-            keeper_view.progress_state.current_beat
-            if keeper_view.progress_state is not None and not off_script_scene
-            else None
-        )
-        current_beat_title = next(
-            (
-                beat.title
-                for beat in keeper_view.scenario.beats
-                if beat.beat_id == current_beat
-            ),
-            None,
-        )
-        if off_script_scene:
-            summary_lines = [
-                line
-                for line in (
-                    self._context_pack_excerpt(keeper_view.current_scene.summary, limit=120),
-                    (
-                        "当前是 Keeper 临时地点；原模组节点与目标保留，按此地的玩家行动裁定。"
-                        if session.language_preference == LanguagePreference.ZH_CN
-                        else "Keeper-created scene; authored beats remain intact while play follows this location."
-                    ),
-                )
-                if line
-            ]
-        else:
-            summary_lines = [
-                line
-                for line in (
-                    self._context_pack_excerpt(line, limit=120)
-                    for line in workflow.summary.summary_lines[:5]
-                )
-                if line
-            ]
-        if not summary_lines:
-            fallback_line = self._context_pack_excerpt(keeper_view.current_scene.summary, limit=120)
-            if fallback_line:
-                summary_lines.append(fallback_line)
-        recent_event_lines = [
-            line
-            for line in (
-                self._format_context_event_line(event.text, event.event_type.value)
-                for event in reversed(keeper_view.visible_events[-4:])
-            )
-            if line
-        ]
-        current_objectives = (
-            [
-                objective
-                for objective in workflow.unresolved_objectives
-                if objective.scene_id in {None, current_scene_id}
-            ]
-            if off_script_scene
-            else workflow.unresolved_objectives
-        )
-        objective_lines = [
-            line
-            for line in (
-                self._context_pack_excerpt(
-                    objective.text or objective.scene_id,
-                    limit=96,
-                )
-                for objective in current_objectives[:4]
-            )
-            if line
-        ]
-        current_prompts = (
-            [
-                prompt
-                for prompt in workflow.active_prompts
-                if prompt.scene_id in {None, current_scene_id}
-            ]
-            if off_script_scene
-            else workflow.active_prompts
-        )
-        prompt_lines = [
-            line
-            for line in (
-                self._format_context_prompt_line(prompt)
-                for prompt in current_prompts[:4]
-            )
-            if line
-        ]
-        recent_keeper_notes = self._collect_recent_keeper_notes(keeper_view)
-        knowledge_highlights = self._collect_context_pack_knowledge_highlights(
-            runtime_assistance.get("knowledge_hints") or []
-        )
-        combat_summary = self._build_keeper_context_pack_combat_summary(
-            session=session,
-            participant_by_id=participant_by_id,
-        )
-        campaign_memory_lines = (
-            self._collect_campaign_world_memory_lines(session)
-            if include_campaign_world_memory
-            else []
-        )
-        open_threads = self._collect_context_pack_open_threads(
-            objective_lines=objective_lines,
-            prompt_lines=prompt_lines,
-            combat_summary=combat_summary,
-            knowledge_highlights=knowledge_highlights,
-            campaign_memory_lines=campaign_memory_lines,
-        )
-        normalized_narrative_note = self._context_pack_excerpt(
-            narrative_work_note,
-            limit=220,
-        )
-        return KeeperContextPack(
-            identity=KeeperContextPackIdentity(
-                session_id=session.session_id,
-                scenario_title=session.scenario.title,
-                playtest_group=session.playtest_group,
-                status=session.status,
-                current_scene=(
-                    canonical_projection.active_scene_title
-                    if canonical_projection is not None and canonical_projection.active_scene_title
-                    else keeper_view.current_scene.title
-                ),
-                current_beat=current_beat,
-                current_beat_title=current_beat_title,
-                in_game_time=in_game_time,
-            ),
-            summary_lines=summary_lines,
-            recent_event_lines=recent_event_lines,
-            objective_lines=objective_lines,
-            prompt_lines=prompt_lines,
-            combat=combat_summary,
-            recent_keeper_notes=recent_keeper_notes,
-            knowledge_highlights=knowledge_highlights,
-            open_threads=open_threads,
-            npc_conversation_lines=npc_conversation_context_lines([
-                record for record in keeper_view.visible_npc_conversations
-                if include_campaign_world_memory or record.source_session_id == session.session_id
-            ]),
-            narrative_work_note=normalized_narrative_note,
-        )
-
-    def build_keeper_compressed_context(
-        self,
-        session_id: str,
-        *,
-        narrative_work_note: str | None = None,
-        language_preference: LanguagePreference | None = None,
-    ) -> KeeperCompressedContext:
-        context_pack = self.build_keeper_context_pack(
-            session_id,
-            narrative_work_note=narrative_work_note,
-            language_preference=language_preference,
-        )
-        return self.build_keeper_compressed_context_from_context_pack(context_pack)
-
-    def build_keeper_compressed_context_from_context_pack(
-        self,
-        context_pack: KeeperContextPack,
-    ) -> KeeperCompressedContext:
-        identity = context_pack.identity
-        scene_bits = [
-            bit
-            for bit in [
-                self._context_pack_excerpt(identity.current_scene, limit=48),
-                self._context_pack_excerpt(identity.current_beat_title, limit=48),
-            ]
-            if bit
-        ]
-        summary_seed = next(
-            (
-                item
-                for item in [
-                    *context_pack.summary_lines,
-                    *context_pack.recent_event_lines,
-                    context_pack.combat.summary_line,
-                    *context_pack.open_threads,
-                ]
-                if item
-            ),
-            None,
-        )
-        if summary_seed and scene_bits:
-            situation_summary = self._context_pack_excerpt(
-                f"{' / '.join(scene_bits)}：{summary_seed}",
-                limit=180,
-            )
-        else:
-            situation_summary = self._context_pack_excerpt(
-                summary_seed or "当前局势暂无额外压缩摘要。",
-                limit=180,
-            )
-        immediate_pressures = self._compact_context_lines(
-            context_pack.open_threads,
-            item_limit=3,
-            char_limit=96,
-        )
-        next_focus = self._compact_context_lines(
-            [
-                *context_pack.objective_lines[:2],
-                *context_pack.prompt_lines[:1],
-            ],
-            item_limit=3,
-            char_limit=96,
-        )
-        if not next_focus:
-            next_focus = self._compact_context_lines(
-                context_pack.knowledge_highlights,
-                item_limit=2,
-                char_limit=96,
-            )
-        active_prompt_briefs = self._compact_context_lines(
-            context_pack.prompt_lines,
-            item_limit=2,
-            char_limit=88,
-        )
-        knowledge_direction = self._compact_context_lines(
-            context_pack.knowledge_highlights,
-            item_limit=2,
-            char_limit=88,
-        )
-        combat_summary = None
-        if (
-            context_pack.combat.in_combat
-            or context_pack.combat.wound_follow_up_count
-            or context_pack.combat.pending_damage_actor_count
-        ):
-            combat_summary = self._context_pack_excerpt(
-                context_pack.combat.summary_line,
-                limit=120,
-            )
-        narrative_work_summary = self._context_pack_excerpt(
-            context_pack.narrative_work_note,
-            limit=120,
-        )
-        return KeeperCompressedContext(
-            session_id=identity.session_id,
-            scenario_title=identity.scenario_title,
-            status=identity.status,
-            current_scene=identity.current_scene,
-            current_beat_title=identity.current_beat_title,
-            in_game_time=identity.in_game_time,
-            situation_summary=situation_summary or "当前局势暂无额外压缩摘要。",
-            immediate_pressures=immediate_pressures,
-            next_focus=next_focus,
-            active_prompt_briefs=active_prompt_briefs,
-            combat_summary=combat_summary,
-            narrative_work_summary=narrative_work_summary,
-            knowledge_direction=knowledge_direction,
-        )
-
-    def upsert_character_suggestion_hook(
-        self,
-        session_id: str,
-        actor_id: str,
-        request: UpsertSuggestionHookRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="character_hook_session_not_found",
-                    message=message,
-                    scope="character_hook_session",
-                    session_id=session_id,
-                    actor_id=actor_id,
-                )
-            ) from exc
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        participant = self._get_participant(session, actor_id, language=effective_language)
-        current_time = datetime.now(timezone.utc)
-        expected_version = session.state_version
-        self._authorize_operator(
-            session,
-            operator_id=request.operator_id,
-            language=effective_language,
-            error_detail=build_session_action_error_detail(
-                code="hook_material_operator_not_authorized",
-                message=self._message("keeper_prompt_operator_not_authorized", effective_language),
-                scope="hook_material_operator",
-                session_id=session_id,
-                operator_id=request.operator_id,
-            ),
-        )
-        hook = self._upsert_suggestion_hook_material(
-            participant.suggestion_hooks,
-            hook_label=request.hook_label,
-            hook_text=request.hook_text,
-            current_time=current_time,
-        )
-        session.audit_log.append(
-            AuditLogEntry(
-                action=AuditActionType.HOOK_MATERIAL_UPDATED,
-                actor_id=request.operator_id,
-                subject_id=participant.actor_id,
-                session_version=expected_version + 1,
-                details={
-                    "hook_scope": "character",
-                    "hook_id": hook.hook_id,
-                    "hook_label": hook.hook_label,
-                },
-                created_at=current_time,
-            )
-        )
-        session.state_version += 1
-        session.updated_at = current_time
-        self._save_session(
-            session,
-            expected_version=expected_version,
-            reason="character_hook_material_upserted",
-            language=effective_language,
-        )
-        return self._message("character_hook_material_saved", effective_language)
-
-    def upsert_scene_suggestion_hook(
-        self,
-        session_id: str,
-        scene_id: str,
-        request: UpsertSuggestionHookRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="scene_hook_session_not_found",
-                    message=message,
-                    scope="scene_hook_session",
-                    session_id=session_id,
-                    scene_id=scene_id,
-                )
-            ) from exc
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        current_time = datetime.now(timezone.utc)
-        expected_version = session.state_version
-        self._authorize_operator(
-            session,
-            operator_id=request.operator_id,
-            language=effective_language,
-            error_detail=build_session_action_error_detail(
-                code="hook_material_operator_not_authorized",
-                message=self._message("keeper_prompt_operator_not_authorized", effective_language),
-                scope="hook_material_operator",
-                session_id=session_id,
-                operator_id=request.operator_id,
-            ),
-        )
-        scene = self._find_scenario_scene(
-            session.scenario.scenes,
-            scene_id=scene_id,
-            scene_title=None,
-        )
-        if scene is None:
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="scene_hook_not_found",
-                    message=self._message("scene_not_found", effective_language, scene_id=scene_id),
-                    scope="scene_hook_scene",
-                    session_id=session_id,
-                    scene_id=scene_id,
-                )
-            )
-        hook = self._upsert_suggestion_hook_material(
-            scene.suggestion_hooks,
-            hook_label=request.hook_label,
-            hook_text=request.hook_text,
-            current_time=current_time,
-        )
-        session.audit_log.append(
-            AuditLogEntry(
-                action=AuditActionType.HOOK_MATERIAL_UPDATED,
-                actor_id=request.operator_id,
-                subject_id=scene.scene_id,
-                session_version=expected_version + 1,
-                details={
-                    "hook_scope": "scene",
-                    "hook_id": hook.hook_id,
-                    "hook_label": hook.hook_label,
-                },
-                created_at=current_time,
-            )
-        )
-        session.state_version += 1
-        session.updated_at = current_time
-        self._save_session(
-            session,
-            expected_version=expected_version,
-            reason="scene_hook_material_upserted",
-            language=effective_language,
-        )
-        return self._message("scene_hook_material_saved", effective_language)
-
-    def seed_character_suggestion_hook(
-        self,
-        session_id: str,
-        actor_id: str,
-        request: SeedSuggestionHookRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="character_hook_seed_session_not_found",
-                    message=message,
-                    scope="character_hook_seed_session",
-                    session_id=session_id,
-                    actor_id=actor_id,
-                )
-            ) from exc
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        participant = self._get_participant(session, actor_id, language=effective_language)
-        current_time = datetime.now(timezone.utc)
-        expected_version = session.state_version
-        self._authorize_operator(
-            session,
-            operator_id=request.operator_id,
-            language=effective_language,
-            error_detail=build_session_action_error_detail(
-                code="hook_material_operator_not_authorized",
-                message=self._message("keeper_prompt_operator_not_authorized", effective_language),
-                scope="hook_material_operator",
-                session_id=session_id,
-                operator_id=request.operator_id,
-            ),
-        )
-        seeded_hook = self._build_seeded_character_hook_material(
-            participant=participant,
-            current_time=current_time,
-        )
-        hook = self._upsert_suggestion_hook_material(
-            participant.suggestion_hooks,
-            hook_label=seeded_hook.hook_label,
-            hook_text=seeded_hook.hook_text,
-            current_time=current_time,
-        )
-        session.audit_log.append(
-            AuditLogEntry(
-                action=AuditActionType.HOOK_MATERIAL_UPDATED,
-                actor_id=request.operator_id,
-                subject_id=participant.actor_id,
-                session_version=expected_version + 1,
-                details={
-                    "hook_scope": "character_seed",
-                    "hook_id": hook.hook_id,
-                    "hook_label": hook.hook_label,
-                },
-                created_at=current_time,
-            )
-        )
-        session.state_version += 1
-        session.updated_at = current_time
-        self._save_session(
-            session,
-            expected_version=expected_version,
-            reason="character_hook_material_seeded",
-            language=effective_language,
-        )
-        return self._message("character_hook_material_seeded", effective_language)
-
-    def seed_scene_suggestion_hook(
-        self,
-        session_id: str,
-        scene_id: str,
-        request: SeedSuggestionHookRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="scene_hook_seed_session_not_found",
-                    message=message,
-                    scope="scene_hook_seed_session",
-                    session_id=session_id,
-                    scene_id=scene_id,
-                )
-            ) from exc
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        current_time = datetime.now(timezone.utc)
-        expected_version = session.state_version
-        self._authorize_operator(
-            session,
-            operator_id=request.operator_id,
-            language=effective_language,
-            error_detail=build_session_action_error_detail(
-                code="hook_material_operator_not_authorized",
-                message=self._message("keeper_prompt_operator_not_authorized", effective_language),
-                scope="hook_material_operator",
-                session_id=session_id,
-                operator_id=request.operator_id,
-            ),
-        )
-        scene = self._find_scenario_scene(
-            session.scenario.scenes,
-            scene_id=scene_id,
-            scene_title=None,
-        )
-        if scene is None:
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="scene_hook_not_found",
-                    message=self._message("scene_not_found", effective_language, scene_id=scene_id),
-                    scope="scene_hook_scene",
-                    session_id=session_id,
-                    scene_id=scene_id,
-                )
-            )
-        seeded_hook = self._build_seeded_scene_hook_material(scene=scene, current_time=current_time)
-        hook = self._upsert_suggestion_hook_material(
-            scene.suggestion_hooks,
-            hook_label=seeded_hook.hook_label,
-            hook_text=seeded_hook.hook_text,
-            current_time=current_time,
-        )
-        session.audit_log.append(
-            AuditLogEntry(
-                action=AuditActionType.HOOK_MATERIAL_UPDATED,
-                actor_id=request.operator_id,
-                subject_id=scene.scene_id,
-                session_version=expected_version + 1,
-                details={
-                    "hook_scope": "scene_seed",
-                    "hook_id": hook.hook_id,
-                    "hook_label": hook.hook_label,
-                },
-                created_at=current_time,
-            )
-        )
-        session.state_version += 1
-        session.updated_at = current_time
-        self._save_session(
-            session,
-            expected_version=expected_version,
-            reason="scene_hook_material_seeded",
-            language=effective_language,
-        )
-        return self._message("scene_hook_material_seeded", effective_language)
-
-    def import_character_suggestion_hook_seed(
-        self,
-        session_id: str,
-        actor_id: str,
-        request: ImportCharacterHookSeedRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="character_hook_import_session_not_found",
-                    message=message,
-                    scope="character_hook_import_session",
-                    session_id=session_id,
-                    actor_id=actor_id,
-                )
-            ) from exc
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        participant = self._get_participant(session, actor_id, language=effective_language)
-        current_time = datetime.now(timezone.utc)
-        expected_version = session.state_version
-        self._authorize_operator(
-            session,
-            operator_id=request.operator_id,
-            language=effective_language,
-            error_detail=build_session_action_error_detail(
-                code="hook_material_operator_not_authorized",
-                message=self._message("keeper_prompt_operator_not_authorized", effective_language),
-                scope="hook_material_operator",
-                session_id=session_id,
-                operator_id=request.operator_id,
-            ),
-        )
-        seeded_hook = self._build_imported_character_hook_material(
-            occupation=request.occupation,
-            notes=request.notes,
-            seed_hint=request.seed_hint,
-            current_time=current_time,
-        )
-        hook = self._upsert_suggestion_hook_material(
-            participant.suggestion_hooks,
-            hook_label=seeded_hook.hook_label,
-            hook_text=seeded_hook.hook_text,
-            current_time=current_time,
-        )
-        session.audit_log.append(
-            AuditLogEntry(
-                action=AuditActionType.HOOK_MATERIAL_UPDATED,
-                actor_id=request.operator_id,
-                subject_id=participant.actor_id,
-                session_version=expected_version + 1,
-                details={
-                    "hook_scope": "character_import",
-                    "hook_id": hook.hook_id,
-                    "hook_label": hook.hook_label,
-                },
-                created_at=current_time,
-            )
-        )
-        session.state_version += 1
-        session.updated_at = current_time
-        self._save_session(
-            session,
-            expected_version=expected_version,
-            reason="character_hook_material_imported",
-            language=effective_language,
-        )
-        return self._message("character_hook_material_imported", effective_language)
-
-    def import_scene_suggestion_hook_seed(
-        self,
-        session_id: str,
-        scene_id: str,
-        request: ImportSceneHookSeedRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="scene_hook_import_session_not_found",
-                    message=message,
-                    scope="scene_hook_import_session",
-                    session_id=session_id,
-                    scene_id=scene_id,
-                )
-            ) from exc
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        current_time = datetime.now(timezone.utc)
-        expected_version = session.state_version
-        self._authorize_operator(
-            session,
-            operator_id=request.operator_id,
-            language=effective_language,
-            error_detail=build_session_action_error_detail(
-                code="hook_material_operator_not_authorized",
-                message=self._message("keeper_prompt_operator_not_authorized", effective_language),
-                scope="hook_material_operator",
-                session_id=session_id,
-                operator_id=request.operator_id,
-            ),
-        )
-        scene = self._find_scenario_scene(
-            session.scenario.scenes,
-            scene_id=scene_id,
-            scene_title=None,
-        )
-        if scene is None:
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="scene_hook_not_found",
-                    message=self._message("scene_not_found", effective_language, scene_id=scene_id),
-                    scope="scene_hook_scene",
-                    session_id=session_id,
-                    scene_id=scene_id,
-                )
-            )
-        seeded_hook = self._build_imported_scene_hook_material(
-            scene=scene,
-            title=request.title,
-            short_context=request.short_context,
-            seed_hint=request.seed_hint,
-            current_time=current_time,
-        )
-        hook = self._upsert_suggestion_hook_material(
-            scene.suggestion_hooks,
-            hook_label=seeded_hook.hook_label,
-            hook_text=seeded_hook.hook_text,
-            current_time=current_time,
-        )
-        session.audit_log.append(
-            AuditLogEntry(
-                action=AuditActionType.HOOK_MATERIAL_UPDATED,
-                actor_id=request.operator_id,
-                subject_id=scene.scene_id,
-                session_version=expected_version + 1,
-                details={
-                    "hook_scope": "scene_import",
-                    "hook_id": hook.hook_id,
-                    "hook_label": hook.hook_label,
-                },
-                created_at=current_time,
-            )
-        )
-        session.state_version += 1
-        session.updated_at = current_time
-        self._save_session(
-            session,
-            expected_version=expected_version,
-            reason="scene_hook_material_imported",
-            language=effective_language,
-        )
-        return self._message("scene_hook_material_imported", effective_language)
-
-    def import_character_suggestion_hook_from_template_card(
-        self,
-        session_id: str,
-        actor_id: str,
-        request: ImportTemplateCharacterHookRequest,
-    ) -> str:
-        error_language = self._resolve_language(request.language_preference)
-        source = self._load_character_import_source(request.source_id, language=error_language)
-        extraction = parse_coc7th_template_card_source(source)
-        adapted_request = build_character_hook_seed_request_from_template_card(
-            extraction,
-            operator_id=request.operator_id,
-            seed_hint=request.seed_hint,
-            language_preference=request.language_preference,
-        )
-        self.import_character_suggestion_hook_seed(
-            session_id,
-            actor_id,
-            adapted_request,
-        )
-        return self._message(
-            "character_hook_material_imported_from_template_card",
-            error_language,
-        )
-
-    @staticmethod
-    def _upsert_suggestion_hook_material(
-        hooks: list[SuggestionHookMaterial],
-        *,
-        hook_label: str,
-        hook_text: str,
-        current_time: datetime,
-    ) -> SuggestionHookMaterial:
-        for hook in hooks:
-            if hook.hook_label == hook_label:
-                hook.hook_text = hook_text
-                hook.updated_at = current_time
-                return hook
-        hook = SuggestionHookMaterial(
-            hook_label=hook_label,
-            hook_text=hook_text,
-            created_at=current_time,
-            updated_at=current_time,
-        )
-        hooks.append(hook)
-        return hook
-
     @staticmethod
     def _trim_seed_hook_text(*parts: str, max_length: int = 200) -> str:
         normalized_parts = [part.strip() for part in parts if part and part.strip()]
@@ -3092,85 +1963,6 @@ class SessionService:
         if len(text) <= max_length:
             return text
         return text[: max_length - 1].rstrip() + "…"
-
-    def _build_seeded_character_hook_material(
-        self,
-        *,
-        participant: SessionParticipant,
-        current_time: datetime,
-    ) -> SuggestionHookMaterial:
-        occupation = participant.character.occupation.strip()
-        hook_label = f"职业钩子：{occupation}" if occupation else f"角色钩子：{participant.display_name}"
-        note_text = (
-            participant.character.notes.strip()
-            if isinstance(participant.character.notes, str) and participant.character.notes.strip()
-            else ""
-        )
-        hook_text = self._trim_seed_hook_text(
-            f"{occupation}的职业视角会放大对异常线索与失序叙述的敏感度。" if occupation else "",
-            note_text,
-        )
-        return SuggestionHookMaterial(
-            hook_label=hook_label,
-            hook_text=hook_text or f"{participant.display_name}会对异常刺激表现出更鲜明的个人反应。",
-            created_at=current_time,
-            updated_at=current_time,
-        )
-
-    def _build_seeded_scene_hook_material(
-        self,
-        *,
-        scene: ScenarioScene,
-        current_time: datetime,
-    ) -> SuggestionHookMaterial:
-        hook_label = f"场景钩子：{scene.title.strip()}"
-        hook_text = self._trim_seed_hook_text(
-            f"{scene.title.strip()}的压抑氛围会放大异常显现带来的不安。",
-        )
-        return SuggestionHookMaterial(
-            hook_label=hook_label,
-            hook_text=hook_text,
-            created_at=current_time,
-            updated_at=current_time,
-        )
-
-    def _build_imported_character_hook_material(
-        self,
-        *,
-        occupation: str,
-        notes: str | None,
-        seed_hint: str | None,
-        current_time: datetime,
-    ) -> SuggestionHookMaterial:
-        hook_label = seed_hint or f"职业钩子：{occupation}"
-        hook_text = self._trim_seed_hook_text(
-            f"{occupation}：{notes}" if notes else f"{occupation}的职业视角会放大对异常线索与失序叙述的敏感度。",
-        )
-        return SuggestionHookMaterial(
-            hook_label=hook_label,
-            hook_text=hook_text,
-            created_at=current_time,
-            updated_at=current_time,
-        )
-
-    def _build_imported_scene_hook_material(
-        self,
-        *,
-        scene: ScenarioScene,
-        title: str | None,
-        short_context: str,
-        seed_hint: str | None,
-        current_time: datetime,
-    ) -> SuggestionHookMaterial:
-        resolved_title = title or scene.title.strip()
-        hook_label = seed_hint or f"场景钩子：{resolved_title}"
-        hook_text = self._trim_seed_hook_text(short_context)
-        return SuggestionHookMaterial(
-            hook_label=hook_label,
-            hook_text=hook_text,
-            created_at=current_time,
-            updated_at=current_time,
-        )
 
     def _build_san_aftermath_suggestions(
         self,
@@ -3265,7 +2057,7 @@ class SessionService:
                     label="强迫性回避",
                     duration_rounds=max(1, min(loss_applied, 3)),
                     reason=(
-                        f"当前场景“{current_scene_title}”与节点“{current_beat_title}”仍在持续施压。"
+                        f"现在的场景“{current_scene_title}”与节点“{current_beat_title}”仍在持续施压。"
                     ),
                 )
             )
@@ -3274,7 +2066,7 @@ class SessionService:
                 SanAftermathSuggestion(
                     label="强迫性回避",
                     duration_rounds=max(1, min(loss_applied, 3)),
-                    reason=f"当前场景“{current_scene_title}”仍在持续施压。",
+                    reason=f"现在的场景“{current_scene_title}”仍在持续施压。",
                 )
             )
         elif current_beat_title:
@@ -3282,383 +2074,10 @@ class SessionService:
                 SanAftermathSuggestion(
                     label="强迫性回避",
                     duration_rounds=max(1, min(loss_applied, 3)),
-                    reason=f"当前节点“{current_beat_title}”仍在持续施压。",
+                    reason=f"剧情节点“{current_beat_title}”仍在持续施压。",
                 )
             )
         return suggestions[:3]
-
-    @staticmethod
-    def _collect_keeper_runtime_rule_hints(
-        keeper_view: InvestigatorView,
-    ) -> list[dict[str, Any]]:
-        hints: list[dict[str, Any]] = []
-        seen_keys: set[tuple[str, str]] = set()
-        grounding_sources: list[tuple[str, RuleGroundingSummary]] = []
-
-        for event in reversed(keeper_view.visible_events[-8:]):
-            if event.rules_grounding is not None:
-                grounding_sources.append(("最近行动", event.rules_grounding))
-        for reviewed in reversed(keeper_view.visible_reviewed_actions[-4:]):
-            if reviewed.rules_grounding is not None:
-                grounding_sources.append(("已审草稿", reviewed.rules_grounding))
-        for action in reversed(keeper_view.visible_authoritative_actions[-4:]):
-            if action.rules_grounding is not None:
-                grounding_sources.append(("权威结果", action.rules_grounding))
-
-        for context_label, grounding in grounding_sources:
-            summary = (
-                grounding.review_summary
-                or grounding.chinese_answer_draft
-                or "未命中可用规则依据。"
-            )
-            key = (grounding.query_text, summary)
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            hints.append(
-                {
-                    "title": grounding.query_text,
-                    "summary": summary,
-                    "citations": list(grounding.citations[:2]),
-                    "context_label": context_label,
-                }
-            )
-            if len(hints) >= 3:
-                break
-        return hints
-
-    def _collect_keeper_runtime_knowledge_hints(
-        self,
-        keeper_view: InvestigatorView,
-    ) -> list[dict[str, Any]]:
-        if self.knowledge_repository is None:
-            return []
-        persisted_chunks = self.knowledge_repository.list_chunks()
-        if not persisted_chunks:
-            return []
-
-        retriever = KnowledgeRetriever(persisted_chunks)
-        hints: list[dict[str, Any]] = []
-        seen_chunk_ids: set[str] = set()
-
-        for query_text in self._build_keeper_runtime_query_texts(keeper_view):
-            normalized_query = normalize_chinese_text(query_text)
-            term_matches = extract_term_matches(query_text)
-            matching_chunks = [
-                chunk
-                for chunk in persisted_chunks
-                if not chunk.is_authoritative
-                and retriever._matches_query(
-                    chunk,
-                    query_text,
-                    normalized_query,
-                    term_matches,
-                )
-            ]
-            matching_chunks.sort(
-                key=lambda chunk: (
-                    chunk.priority,
-                    retriever._chunk_relevance_score(
-                        chunk,
-                        normalized_query=normalized_query,
-                        term_matches=term_matches,
-                    ),
-                ),
-                reverse=True,
-            )
-            for raw_chunk in matching_chunks:
-                if raw_chunk.chunk_id in seen_chunk_ids:
-                    continue
-                seen_chunk_ids.add(raw_chunk.chunk_id)
-                hints.append(
-                    {
-                        "title": raw_chunk.title_zh,
-                        "summary": raw_chunk.content,
-                        "source_title": raw_chunk.source_title_zh
-                        or raw_chunk.document_identity,
-                        "query_text": query_text,
-                        "citation": retriever._format_citation(raw_chunk),
-                    }
-                )
-                if len(hints) >= 3:
-                    return hints
-        return hints
-
-    @staticmethod
-    def _build_keeper_runtime_query_texts(
-        keeper_view: InvestigatorView,
-    ) -> list[str]:
-        query_texts: list[str] = []
-
-        def append_query(candidate: str | None) -> None:
-            if candidate is None:
-                return
-            normalized = candidate.strip()
-            if len(normalized) < 2 or normalized in query_texts:
-                return
-            query_texts.append(normalized)
-
-        append_query(keeper_view.current_scene.title)
-        append_query(keeper_view.current_scene.summary)
-
-        if keeper_view.progress_state is not None and keeper_view.progress_state.current_beat:
-            current_beat = next(
-                (
-                    beat
-                    for beat in keeper_view.scenario.beats
-                    if beat.beat_id == keeper_view.progress_state.current_beat
-                ),
-                None,
-            )
-            if current_beat is not None:
-                append_query(current_beat.title)
-                append_query(current_beat.scene_objective)
-
-        if keeper_view.keeper_workflow is not None:
-            for objective in keeper_view.keeper_workflow.unresolved_objectives[:2]:
-                append_query(objective.text)
-
-        for event in reversed(keeper_view.visible_events[-2:]):
-            append_query(event.text)
-
-        return query_texts[:6]
-
-    @staticmethod
-    def _context_pack_excerpt(
-        text: str | None,
-        *,
-        limit: int = 96,
-    ) -> str | None:
-        if text is None:
-            return None
-        normalized = " ".join(str(text).split())
-        if not normalized:
-            return None
-        if len(normalized) <= limit:
-            return normalized
-        return normalized[: limit - 1].rstrip() + "…"
-
-    @classmethod
-    def _compact_context_lines(
-        cls,
-        items: list[str] | tuple[str, ...],
-        *,
-        item_limit: int = 3,
-        char_limit: int = 96,
-    ) -> list[str]:
-        compressed: list[str] = []
-        for item in items[:item_limit]:
-            excerpt = cls._context_pack_excerpt(item, limit=char_limit)
-            if excerpt and excerpt not in compressed:
-                compressed.append(excerpt)
-        return compressed
-
-    @classmethod
-    def _format_context_event_line(
-        cls,
-        text: str | None,
-        event_type: str | None,
-    ) -> str | None:
-        excerpt = cls._context_pack_excerpt(text, limit=108)
-        if excerpt is None:
-            return None
-        event_label = event_type or "event"
-        return f"{event_label}：{excerpt}"
-
-    @classmethod
-    def _format_context_prompt_line(
-        cls,
-        prompt: QueuedKPPrompt,
-    ) -> str | None:
-        prompt_excerpt = cls._context_pack_excerpt(
-            prompt.prompt_text or prompt.trigger_reason or prompt.category,
-            limit=84,
-        )
-        if prompt_excerpt is None:
-            return None
-        return f"{prompt.category or 'kp_prompt'} / {prompt.status.value}：{prompt_excerpt}"
-
-    @classmethod
-    def _collect_recent_keeper_notes(
-        cls,
-        keeper_view: InvestigatorView,
-    ) -> list[str]:
-        notes: list[str] = []
-        for prompt in reversed(keeper_view.keeper_workflow.active_prompts[-4:] if keeper_view.keeper_workflow else []):
-            latest_note = prompt.notes[-1] if prompt.notes else None
-            excerpt = cls._context_pack_excerpt(latest_note, limit=88)
-            if excerpt:
-                notes.append(f"Prompt：{excerpt}")
-            if len(notes) >= 2:
-                break
-        for reviewed in reversed(keeper_view.visible_reviewed_actions[-4:]):
-            excerpt = cls._context_pack_excerpt(reviewed.decision.editor_notes, limit=88)
-            if excerpt:
-                notes.append(f"审阅：{excerpt}")
-            if len(notes) >= 4:
-                break
-        deduped: list[str] = []
-        for item in notes:
-            if item not in deduped:
-                deduped.append(item)
-        return deduped[:4]
-
-    @classmethod
-    def _collect_context_pack_knowledge_highlights(
-        cls,
-        knowledge_hints: list[dict[str, Any]],
-    ) -> list[str]:
-        highlights: list[str] = []
-        for item in knowledge_hints[:3]:
-            title = cls._context_pack_excerpt(
-                str(item.get("title") or item.get("source_title") or "资料提示"),
-                limit=40,
-            )
-            summary = cls._context_pack_excerpt(
-                item.get("summary") or item.get("content"),
-                limit=96,
-            )
-            if title and summary:
-                highlights.append(f"{title}：{summary}")
-            elif title:
-                highlights.append(title)
-        return highlights[:3]
-
-    @classmethod
-    def _build_keeper_context_pack_combat_summary(
-        cls,
-        *,
-        session: SessionState,
-        participant_by_id: dict[str, str],
-    ) -> KeeperContextPackCombatSummary:
-        combat_context = session.combat_context
-        combat_active = bool(
-            combat_context is not None and combat_context.status == CombatStatus.ACTIVE
-        )
-        current_actor_id = (
-            combat_context.current_actor_id if combat_active and combat_context is not None else None
-        )
-        turn_order_count = len(combat_context.turn_order) if combat_context is not None else 0
-        wound_follow_up_count = sum(
-            1
-            for state in session.character_states.values()
-            if any(
-                [
-                    state.heavy_wound_active,
-                    state.is_unconscious,
-                    state.is_dying,
-                    state.rescue_window_open,
-                    state.death_confirmed,
-                ]
-            )
-        )
-        pending_damage_actor_count = sum(
-            1
-            for state in session.character_states.values()
-            if state.pending_damage_context is not None
-        )
-        in_combat = bool(
-            combat_active
-            and combat_context is not None
-            and (current_actor_id or turn_order_count or combat_context.round_number)
-        )
-        if in_combat:
-            summary_line = (
-                f"战斗进行中：round {combat_context.round_number or '—'}，当前行动者 "
-                f"{participant_by_id.get(current_actor_id or '', current_actor_id or '未建立')}。"
-            )
-        elif combat_context is not None and combat_context.status == CombatStatus.RESOLVED:
-            end_reason = (
-                cls._combat_end_reason_label(
-                    combat_context.end_reason,
-                    session.language_preference,
-                )
-                if combat_context.end_reason is not None
-                else "Keeper 已结束战斗"
-            )
-            summary_line = f"上一场战斗已结束：{end_reason}。"
-            if wound_follow_up_count:
-                summary_line += f"仍有 {wound_follow_up_count} 条伤势 / 抢救 follow-up。"
-        elif wound_follow_up_count:
-            summary_line = f"当前没有战斗顺序，但仍有 {wound_follow_up_count} 条伤势 / 抢救 follow-up。"
-        else:
-            summary_line = "当前没有战斗顺序或紧急伤势 follow-up。"
-        return KeeperContextPackCombatSummary(
-            in_combat=in_combat,
-            current_actor_id=current_actor_id,
-            current_actor_name=participant_by_id.get(current_actor_id or "", current_actor_id or None),
-            round_number=combat_context.round_number if combat_context is not None else None,
-            turn_order_count=turn_order_count,
-            wound_follow_up_count=wound_follow_up_count,
-            pending_damage_actor_count=pending_damage_actor_count,
-            summary_line=summary_line,
-        )
-
-    @classmethod
-    def _collect_context_pack_open_threads(
-        cls,
-        *,
-        objective_lines: list[str],
-        prompt_lines: list[str],
-        combat_summary: KeeperContextPackCombatSummary,
-        knowledge_highlights: list[str],
-        campaign_memory_lines: list[str] | None = None,
-    ) -> list[str]:
-        candidates: list[str] = []
-        candidates.extend(f"目标：{item}" for item in objective_lines[:2])
-        candidates.extend((campaign_memory_lines or [])[:2])
-        candidates.extend(f"提示：{item}" for item in prompt_lines[:2])
-        if combat_summary.summary_line and (combat_summary.in_combat or combat_summary.wound_follow_up_count):
-            candidates.append(combat_summary.summary_line)
-        if knowledge_highlights:
-            candidates.append(f"资料方向：{knowledge_highlights[0]}")
-        open_threads: list[str] = []
-        for item in candidates:
-            excerpt = cls._context_pack_excerpt(item, limit=112)
-            if excerpt and excerpt not in open_threads:
-                open_threads.append(excerpt)
-            if len(open_threads) >= 4:
-                break
-        return open_threads
-
-    @classmethod
-    def _collect_campaign_world_memory_lines(
-        cls,
-        session: SessionState,
-    ) -> list[str]:
-        lines: list[str] = []
-        current_locations = sorted(
-            session.location_states.values(),
-            key=lambda state: (state.updated_at, state.scene_id),
-            reverse=True,
-        )
-        for location in current_locations[:2]:
-            lines.append(
-                "当前地点状况："
-                f"{location.scene_title} · {location.access_state.value} · "
-                f"{location.keeper_condition}"
-            )
-        if session.campaign_world_memory_history:
-            latest = session.campaign_world_memory_history[-1]
-            for npc in latest.npc_memories[:2]:
-                location = f" · {npc.final_scene_title}" if npc.final_scene_title else ""
-                lines.append(f"前案 NPC：{npc.name} · {npc.final_stance}{location}")
-            prioritized_threads = sorted(
-                latest.unresolved_threads,
-                key=lambda thread: thread.public_to_investigators,
-            )
-            for thread in prioritized_threads[:2]:
-                lines.append(f"前案未解：{thread.text}")
-            if not lines and latest.location_memories:
-                location = latest.location_memories[-1]
-                lines.append(
-                    f"前案地点：{location.title} · {location.final_status.value}"
-                )
-        return [
-            excerpt
-            for line in lines[:3]
-            if (excerpt := cls._context_pack_excerpt(line, limit=112))
-        ]
 
     def _resolve_checkpoint_namespace_session_id(
         self,
@@ -4041,7 +2460,7 @@ class SessionService:
             if (new_session_id != restore_copy_receipt.destination_session_id
                     or original_version != restore_copy_receipt.source_version
                     or restoration_source_digest(payload) != restore_copy_receipt.source_sha256):
-                raise ValueError('恢复副本与来源确认不一致，没有导入。')
+                raise ValueError("备份对不上，没有恢复。")
         current_time = datetime.now(timezone.utc)
         diagnostics_language = self._resolve_language(
             language_preference,
@@ -4055,29 +2474,29 @@ class SessionService:
             # A recovery copy keeps historical evidence but is not another live child of the old case.
             restored_session.continuity = None
         if restored_session.sightings and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份含私人现场见闻，只能在启用角色隔离的存档中恢复。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if any(t.letter for t in restored_session.npc_investigations) and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份含同伴留信，只能恢复到启用角色隔离的存档中。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if any(t.seek for t in restored_session.npc_investigations) and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份含私人邀谈，只能恢复到启用角色隔离的存档中。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if restored_session.field_visits and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份含私人现场复核，只能在启用角色隔离的存档中恢复。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if restored_session.handout_changes and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份包含私人资料重查记录，只能恢复到已启用角色隔离的副本。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if restored_session.personal_memories and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份包含私人回忆，只能恢复到已启用角色隔离的副本。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if any(r.recognition or r.encounter for r in restored_session.npc_conversations) and not self.has_role_isolation(restored_session.session_id):
-            raise ValueError("备份包含私下相认经过，只能恢复到已启用角色隔离的副本。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if (any(t.midway_receipt and t.midway_receipt.replies for t in restored_session.npc_investigations)
                 and not self.has_role_isolation(restored_session.session_id)):
-            raise ValueError("备份包含同伴回信，只能恢复到已启用角色隔离的副本。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if (restored_session.scenario_resolution is not None and restored_session.scenario_resolution.personal_epilogues
                 and not self.can_deliver_personal_epilogues(restored_session.session_id)):
-            raise ValueError("备份包含个人尾声，只能恢复到已启用角色隔离的副本。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         if (
             has_personal_ending_history(restored_session) or has_archived_personal_endings(restored_session.character_states)
         ) and not self.can_deliver_personal_epilogues(restored_session.session_id):
-            raise ValueError("备份包含个人结局，只能恢复到已启用角色隔离的副本。")
+            raise ValueError("备份里有只给个人看的内容，要恢复到有加入码的团里。")
         restored_session.state_version = 1
         restored_session.created_at = current_time
         restored_session.updated_at = current_time
@@ -4090,7 +2509,7 @@ class SessionService:
                 event_type=EventType.IMPORT,
                 actor_type=ActorType.SYSTEM,
                 visibility_scope=VisibilityScope.PUBLIC,
-                text=f"从存档 {original_session_id} (version {original_version}) 恢复",
+                text="从备份文件恢复了这个团",
                 structured_payload={
                     "original_session_id": original_session_id,
                     "original_version": original_version,
@@ -4251,7 +2670,7 @@ class SessionService:
 
     @staticmethod
     def _grounding_degraded_review_summary() -> str:
-        return "规则依据降级：当前环境缺少外部知识源，未命中可用规则依据。"
+        return "规则资料不全，没有找到能用的依据。"
 
     def _annotate_grounding_review_summary(
         self,
@@ -4335,34 +2754,34 @@ class SessionService:
                 if blocked:
                     raise ValueError(blocked)
             if "npc_conversation_reference" in request.structured_action:
-                raise ValueError("NPC 原话引用由存档生成，不能由请求改写。")
+                raise ValueError("人物原话引用由存档生成，不能由请求改写。")
             if {"recognition", "recognition_change", "restore_recognition", "encounter",
                     "npc_encounter", "reunite_npcs"} & request.structured_action.keys():
-                raise ValueError("相认经过必须由守秘人确认。")
+                raise ValueError("相认经过要由主持人确认。")
             if {"pledge_to", "pledged_words", "pledge_decision", "pledge_outcome"} & request.structured_action.keys():
-                raise ValueError("私约只能由本人提出、由主持人裁定。")
+                raise ValueError("要由玩家自己提出约定。")
             if {"favor_to", "favor_to_npc_id", "favor_plan_id", "favor_response", "favor_record_id"} & request.structured_action.keys():
-                raise ValueError("委托只能由本人提出、由主持人裁定。")
+                raise ValueError("要由玩家自己提出委托。")
             if {"clue_reference", "comparison_clues", "comparison_clue_ids",
                 "show_to_npc_id", "show_comparisons", "briefed_clue_id", "additional_briefed_clue_ids",
                 "clue_seen"} & request.structured_action.keys():
                 raise ValueError("线索引用由存档生成，不能由请求改写。")
             if "archived_clue_reference" in request.structured_action:
-                raise ValueError("往期线索引用由本人档案生成，不能由请求改写。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if {"observation_thread", "observation_citations", "observation_reference"} & request.structured_action.keys():
-                raise ValueError("对照只能从本人已交付的问答中引用。")
+                raise ValueError("只能选你自己收到过的回答。")
             if TRAVEL_REQUEST_KEY in request.structured_action:
-                raise ValueError("目的地引用由存档生成，不能由请求改写。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if ANSWER_TO in request.structured_action:
                 raise ValueError("私下回应只能从本人收到的叙事发起。")
             if PLAYER_DECLARATION_ROLE_PROOF in request.structured_action:
-                raise ValueError("调查员本人声明的凭据由工作区生成，不能由请求指定。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if REMOTE_NARRATION_REBASE_KEY in request.structured_action:
-                raise ValueError("分队裁定的版本凭据由系统生成，不能由请求指定。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if OUTCOME_DEADLINE_RECEIPT_KEY in request.structured_action:
-                raise ValueError("重大结果的时钟凭据只能在 Keeper 确认时由系统生成。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if OUTCOME_EVIDENCE_RECEIPT_KEY in request.structured_action:
-                raise ValueError("重大结果的证据凭据只能在 Keeper 确认时由系统生成。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
                 raise ValueError(
                     self._message(
@@ -4399,7 +2818,7 @@ class SessionService:
                     raise ValueError("请在调查时单独处理委托、私约或相认。")
                 require_active_investigator_action(session, request.actor_id)
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
-                    raise ConflictError("已有待裁定声明；请先处理或撤回。")
+                    raise ConflictError("上一条行动还没处理完，先处理或撤回。")
                 if request.pledge_to_npc_id:
                     target = clue_recipient(session, request.actor_id, request.pledge_to_npc_id)
                     request = request.model_copy(update={
@@ -4413,11 +2832,11 @@ class SessionService:
                 if not entry:
                     raise ValueError("请从本人收到的私下叙事选择回应。")
                 if (request.actor_id, entry.decision_group) in investigator_personal_ending_choices(session):
-                    raise ConflictError("你的选择已经由守秘人裁定。")
+                    raise ConflictError("主持人已经处理过了。")
                 if reason := response_blocker(session, request.actor_id, entry):
                     raise ConflictError(reason)
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
-                    raise ConflictError("已有待裁定声明；请先处理或撤回。")
+                    raise ConflictError("上一条行动还没处理完，先处理或撤回。")
             if request.observation_thread:
                 if (participant.kind != ParticipantKind.HUMAN or authenticated_investigator_id != request.actor_id
                         or not self.has_role_isolation(session_id)):
@@ -4426,20 +2845,20 @@ class SessionService:
                 if not pairing_allowed(session) or not can_cite(
                     consultation_history(session).get(request.observation_thread), request.actor_id,
                 ):
-                    raise ValueError("请在调查时引用本人已收到双方摘句的对照记录。")
+                    raise ValueError("请选一份你收到过的对照。")
                 if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
-                    raise ConflictError("已有待裁定声明；请先处理或撤回。")
+                    raise ConflictError("上一条行动还没处理完，先处理或撤回。")
             if request.travel_destination_scene_id is not None:
                 if (participant.kind != ParticipantKind.HUMAN or session.status != SessionStatus.ACTIVE
                         or request.expected_state_version is None or not request.action_text.strip()):
-                    raise ValueError("请在进行中的会话里用调查员身份选择目的地并说明行动。")
+                    raise ValueError("请在进行中的团里用调查员身份选择目的地并说明行动。")
                 require_active_investigator_action(session, request.actor_id)
                 if (request.structured_action != {"type": "free_text_action"} or request.effects is not None
                         or request.npc_conversation_record_id is not None or request.clue_id is not None
                         or request.archived_clue_key is not None):
                     raise ValueError("请求前往地点不能同时附带线索引用或状态修改。")
                 if any(action.actor_id == request.actor_id for action in inspect_player_turn(session).source_actions):
-                    raise ConflictError("这名调查员已有待裁定声明；请先处理或撤回。")
+                    raise ConflictError("上一条行动还没处理完，先处理或撤回。")
                 reference = travel_request_reference(session, request.actor_id, request.travel_destination_scene_id)
                 visible_to = [request.actor_id]
                 request = request.model_copy(update={
@@ -4449,14 +2868,14 @@ class SessionService:
             if (request.npc_conversation_record_id is not None or request.clue_id is not None
                     or request.archived_clue_key is not None):
                 if session.status != SessionStatus.ACTIVE or not request.action_text.strip():
-                    raise ValueError("请在进行中的会话里描述实际调查或追问行动。")
+                    raise ValueError("请在进行中的团里描述实际调查或追问行动。")
                 if request.structured_action != {"type": "free_text_action"} or request.effects is not None:
-                    raise ValueError("材料引用只支持自由行动声明，不能附带状态修改。")
+                    raise ValueError("材料引用只支持行动，不能附带状态修改。")
                 if request.visibility_scope not in {
                     VisibilityScope.PUBLIC, VisibilityScope.SHARED_SUBSET,
                     VisibilityScope.INVESTIGATOR_PRIVATE,
                 }:
-                    raise ValueError("材料引用必须使用调查员声明的可见范围。")
+                    raise ValueError("谁能看到材料，要和行动一致。")
                 local_witnesses = list(investigators_at_scene(
                     session, investigator_scene(session, request.actor_id).scene_id
                 ))
@@ -4484,10 +2903,10 @@ class SessionService:
                         if participant.kind != ParticipantKind.HUMAN or any(
                             item.text_is_excerpt for item in clue_reference.materials
                         ):
-                            raise ValueError("请由真人调查员选择完整的本案材料出示。")
+                            raise ValueError("请由真人调查员选择完整的本局材料出示。")
                         require_active_investigator_action(session, request.actor_id)
                         if any(a.actor_id == request.actor_id for a in inspect_player_turn(session).source_actions):
-                            raise ConflictError("这名调查员已有待裁定声明；请先处理或撤回。")
+                            raise ConflictError("上一条行动还没处理完，先处理或撤回。")
                         clue_reference.show_to = clue_recipient(session, request.actor_id, request.show_to_npc_id)
                         candidates = [request.actor_id]
                     references["clue_reference"] = clue_reference.model_dump(mode="json")
@@ -4676,7 +3095,7 @@ class SessionService:
         language = session.language_preference
         participant = self._get_participant(session, request.actor_id, language=language)
         if participant.kind != ParticipantKind.HUMAN:
-            raise PermissionError("只有人类调查员本人可以撤回自己的自由行动声明。")
+            raise PermissionError("只有人类调查员本人可以撤回自己的行动。")
         expected = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
@@ -4684,12 +3103,12 @@ class SessionService:
                        if action.action_id == request.source_player_action_id
                        and action.actor_id == request.actor_id), None)
         if source is None:
-            raise PermissionError("没有可由你撤回的这条声明。")
+            raise PermissionError("没有可由你撤回的这条行动。")
         now = datetime.now(timezone.utc)
         blocked = withdrawal_block_reason(session, source, current_time=now)
         if blocked:
             raise ConflictError(blocked)
-        text = (f"{participant.display_name} 撤回了未裁定的行动声明：「{request.reason}」；原文保留，尚未产生行动结果。"
+        text = (f"{participant.display_name}撤回了行动：{request.reason}"
                 if language == LanguagePreference.ZH_CN else
                 f'{participant.display_name} withdrew an unresolved declaration: "{request.reason}". '
                 "The original remains in history; no action outcome was applied.")
@@ -4768,8 +3187,7 @@ class SessionService:
             offer = lock_companion(session, source, request.companion)
         relief = lock_relief(session, source, request.relief, offer) if request.relief else None
         now = datetime.now(timezone.utc)
-        text = (f"Keeper 请求 {participant.display_name} 进行{difficulty_label(request.difficulty)}{label}检定，"
-                f"能力值 {value}，通过阈值 {threshold}；参数已锁定，由调查员执行一次。"
+        text = (f"请{participant.display_name}掷{label}（{difficulty_label(request.difficulty)}），{threshold} 或更低就成功。"
                 if language == LanguagePreference.ZH_CN else
                 f"Keeper requests {participant.display_name}: {request.difficulty.value} {label}, "
                 f"score {value}, threshold {threshold}. Parameters locked; investigator rolls once.")
@@ -4787,7 +3205,7 @@ class SessionService:
                 text += (f" Companion {offer.npc_name}: {label} {offer.skill_value}, threshold {partner_target}, "
                          f"dice {offer.dice_modifier:+d}. Choose {modes}.")
         if relief:
-            text += (f" 第 {relief.game_day} 天若未达标且无人掷出大失败，可另请{relief.npc_name}补位一次。"
+            text += (f" 第 {relief.game_day} 天要是没成，也没人掷出大失败，可以另请{relief.npc_name}补位一次。"
                      if language == LanguagePreference.ZH_CN else
                      f" Day {relief.game_day}: {relief.npc_name} may assist once after a non-fumble failure.")
         if session.investigation_rule == InvestigationRule.WIDE:
@@ -4864,7 +3282,7 @@ class SessionService:
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=prompt.visibility_scope, visible_to=list(prompt.visible_to),
-            text="Keeper 已取消检定请求；行动仍待裁定。" if language == LanguagePreference.ZH_CN else "Keeper cancelled the check request; the action awaits adjudication.",
+            text="主持人决定这次不用掷骰。" if language == LanguagePreference.ZH_CN else "Keeper cancelled the check request; the action awaits adjudication.",
             structured_action={"type": CHECK_CANCEL, "check_prompt_action_id": prompt_id,
                                **({"combat_action_released": True} if combat_slot is not None else {}),
                                **({"chase_action_released": True} if chase_slot is not None else {})},
@@ -4904,16 +3322,16 @@ class SessionService:
         if payload.get("combat_action_context") is not None:
             slot = ordinary_combat_action_slot(session, request.actor_id, reserved=True)
             if slot is None or slot != payload["combat_action_context"]:
-                raise ConflictError("旧检定不属于当前战斗行动位，不能重复执行。")
+                raise ConflictError("这次检定不是在战斗里掷的，不能再用。")
             combat_metadata = {"combat_action_context": slot, "combat_action_consumed": True}
         elif is_active_combat_participant(session, request.actor_id):
-            raise ConflictError("此检定未预留当前战斗行动，请由 Keeper 取消旧请求后重新指定。")
+            raise ConflictError("这次检定过期了，请主持人取消后重新要求。")
         if payload.get('chase_action_context') is not None:
             validate_chase_investigator(session, request.actor_id)
             validate_chase_action_reservation(session, request.actor_id, payload['chase_action_context'])
             combat_metadata.update(chase_action_context=payload['chase_action_context'], chase_action_consumed=True)
         elif is_positioned_chase_participant(session, request.actor_id) or is_positioned_chase_quarry(session, request.actor_id):
-            raise ConflictError("此检定未预留当前追逐 AP，请由 Keeper 取消旧请求后重新指定。")
+            raise ConflictError("这次检定过期了，请主持人取消后重新要求。")
         return {"check_prompt_action_id": prompt.action_id, "difficulty": payload["difficulty"],
                 "required_target": payload["required_target"], **combat_metadata,
                 **({"companion_choice": choice} if choice else {})}, companion
@@ -5045,7 +3463,7 @@ class SessionService:
                 p.action_id == request.check_prompt_action_id and p.structured_action.get("study_clue_id")
                 for p in pending_check_prompts(session)
             ):
-                raise PermissionError("查阅检定只能由读者本人在调查员工作区执行。")
+                raise PermissionError("只有读这份资料的人能掷。")
             normalized_skill_name = request.skill_name.strip()
             character_state = session.character_states.get(request.actor_id)
             skill_scores = self._current_skill_scores(participant, character_state)
@@ -5254,7 +3672,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             mode_label = (
-                "任一技能成功即可"
+                "有一项成功就行"
                 if request.resolution_mode
                 == CombinedSkillCheckResolutionMode.ANY_SUCCESS
                 else "全部技能都须成功"
@@ -5270,9 +3688,7 @@ class SessionService:
             )
             if effective_language == LanguagePreference.ZH_CN:
                 prompt_text = (
-                    f"Keeper 请求 {participant.display_name} 对当前行动进行组合技能检定："
-                    f"{skill_summary}；{mode_label}；{modifier_label}。"
-                    "参数已锁定，调查员只执行一次 d100。"
+                    f"请{participant.display_name}掷一次组合检定：{skill_summary}；{mode_label}；{modifier_label}。"
                 )
             else:
                 english_mode = (
@@ -5445,7 +3861,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             cancellation_text = (
-                f"Keeper 已取消 {participant.display_name} 的组合技能检定请求。"
+                f"主持人已取消 {participant.display_name} 的组合技能检定请求。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper cancelled {participant.display_name}'s "
@@ -5780,7 +4196,7 @@ class SessionService:
                 for result in combined_result.skill_results
             ]
             mode_label = (
-                "任一技能成功即可"
+                "有一项成功就行"
                 if resolution_mode
                 == CombinedSkillCheckResolutionMode.ANY_SUCCESS
                 else "全部技能都须成功"
@@ -5792,10 +4208,9 @@ class SessionService:
                     for result in skill_results
                 )
                 receipt_text = (
-                    f"组合技能检定（Keeper 指定{mode_label}）：一次掷骰 "
+                    f"组合检定（{mode_label}）：掷出 "
                     f"{normalized_roll.total}；{skill_summary}；"
-                    f"聚合结果：{'成功' if combined_result.aggregate_success else '失败'}。"
-                    "规则结果已记录；叙事与线索后果仍待 Keeper 审查。"
+                    f"{'成功' if combined_result.aggregate_success else '失败'}。"
                 )
             else:
                 english_mode = (
@@ -6261,12 +4676,9 @@ class SessionService:
             current_luck = previous_luck - opportunity.luck_cost
             if effective_language == LanguagePreference.ZH_CN:
                 receipt_text = (
-                    f"{participant.display_name} 为“{receipt_payload.get('check_label') or '检定'}”"
-                    f"消耗 {opportunity.luck_cost} 点幸运："
-                    f"{opportunity.original_roll_total}/{base_value} 调整为 "
-                    f"{opportunity.target_value}/{base_value}，{adjusted_label}。"
-                    f"幸运 {previous_luck} → {current_luck}；规则结果已记录，"
-                    "叙事后果仍待 Keeper 审查。"
+                    f"{participant.display_name}花了 {opportunity.luck_cost} 点幸运，"
+                    f"{receipt_payload.get('check_label') or '检定'}从 {opportunity.original_roll_total} 改成 "
+                    f"{opportunity.target_value}：{adjusted_label}。幸运 {previous_luck} → {current_luck}。"
                 )
             else:
                 receipt_text = (
@@ -6463,8 +4875,7 @@ class SessionService:
             payload = receipt.structured_action
             current_time = datetime.now(timezone.utc)
             request_text = (
-                f"{participant.display_name} 希望以“{justification}”孤注一掷，"
-                f"重试失败的{payload['check_label']}检定；等待 Keeper 锁定失败后果。"
+                f"{participant.display_name}想孤注一掷，重掷{payload['check_label']}：{justification}"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"{participant.display_name} requested a pushed retry of the failed "
@@ -6637,11 +5048,11 @@ class SessionService:
             current_time = datetime.now(timezone.utc)
             if effective_language == LanguagePreference.ZH_CN:
                 decision_text = (
-                    f"Keeper 已批准 {target.display_name} 孤注一掷重试"
-                    f"{request_payload['check_label']}；若再次失败，后果为："
+                    f"主持人已批准 {target.display_name} 孤注一掷重试"
+                    f"{request_payload['check_label']}；再失败的后果："
                     f"{failure_consequence}。"
                     if approved
-                    else f"Keeper 已拒绝 {target.display_name} 的孤注一掷请求。"
+                    else f"主持人已拒绝 {target.display_name} 的孤注一掷请求。"
                 )
             else:
                 decision_text = (
@@ -6807,7 +5218,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             cancellation_text = (
-                f"Keeper 已撤销 {target.display_name} 的孤注一掷授权；没有进行重掷或应用失败后果。"
+                f"主持人已撤销 {target.display_name} 的孤注一掷授权；没有进行重掷或应用失败后果。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"Keeper withdrew {target.display_name}'s pushed-check authorization; "
@@ -6996,7 +5407,7 @@ class SessionService:
             if effective_language == LanguagePreference.ZH_CN:
                 request_text = (
                     f"{participant.display_name} 请求把线索“{clue.title}”定向分享给"
-                    f"{'、'.join(target_names)}；等待 Keeper 确认后才会改变可见范围。"
+                    f"{'、'.join(target_names)}；等待主持人确认后才会改变可见范围。"
                 )
             else:
                 request_text = (
@@ -7231,11 +5642,11 @@ class SessionService:
             current_time = datetime.now(timezone.utc)
             if effective_language == LanguagePreference.ZH_CN:
                 decision_text = (
-                    f"Keeper 已批准 {source.display_name} 把线索“{clue.title}”"
+                    f"主持人已批准 {source.display_name} 把线索“{clue.title}”"
                     f"定向分享给{'、'.join(target_names)}。"
                     if approved
                     else (
-                        f"Keeper 已拒绝 {source.display_name} 分享线索"
+                        f"主持人已拒绝 {source.display_name} 分享线索"
                         f"“{clue.title}”的请求；可见范围未改变。"
                     )
                 )
@@ -7501,7 +5912,7 @@ class SessionService:
                     QueuedKPPrompt(
                         prompt_text=(
                             f"{participant.display_name} 的孤注一掷{check_label}检定再次失败；"
-                            f"请 Keeper 人工裁定已锁定后果：{failure_consequence}。"
+                            f"按说好的后果处理：{failure_consequence}。"
                             if effective_language == LanguagePreference.ZH_CN
                             else (
                                 f"{participant.display_name}'s pushed {check_label} check "
@@ -7719,11 +6130,10 @@ class SessionService:
             )
             if effective_language == LanguagePreference.ZH_CN:
                 prompt_text = (
-                    f"Keeper 请求 {participant.display_name} 进行对抗检定："
+                    f"请{participant.display_name}掷对抗检定："
                     f"{actor_check_label} {actor_target_value}（{actor_modifier}）"
                     f"对抗 {request.opponent_label} {request.opponent_target_value}"
-                    f"（{opponent_modifier}）。调查员目标：{source_action.text}；"
-                    f"对手目标：{request.opponent_goal}。双方参数已锁定，各掷一次 d100。"
+                    f"（{opponent_modifier}）。对手想要：{request.opponent_goal}。"
                 )
             else:
                 prompt_text = (
@@ -7900,7 +6310,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             cancellation_text = (
-                f"Keeper 已取消 {participant.display_name} 的对抗检定请求。"
+                f"主持人已取消 {participant.display_name} 的对抗检定请求。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper cancelled {participant.display_name}'s "
@@ -8183,9 +6593,7 @@ class SessionService:
                     f"{actor_target_value}（{actor_outcome}）对抗 "
                     f"{opponent_label} {opponent_roll.total}/"
                     f"{opponent_target_value}（{opponent_outcome}）；"
-                    f"结果：{resolution_label}。同成功等级先比较技能/属性值；"
-                    "仍相同则为僵局，是否重新发起由 Keeper 决定。"
-                    "对抗检定不能孤注一掷；叙事与状态后果仍待 Keeper 审查。"
+                    f"结果：{resolution_label}。"
                 )
             else:
                 receipt_text = (
@@ -8385,97 +6793,6 @@ class SessionService:
                 )
             ) from exc
 
-    def perform_investigator_opposed_check(
-        self,
-        session_id: str,
-        request: InvestigatorOpposedCheckRequest,
-    ) -> InvestigatorOpposedCheckResponse:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="opposed_check_session_not_found",
-                    message=message,
-                    scope="opposed_check_session",
-                    session_id=session_id,
-                    actor_id=request.actor_id,
-                )
-            ) from exc
-
-        error_context = {
-            "session_id": session.session_id,
-            "actor_id": request.actor_id,
-            "actor_label": request.actor_label,
-            "opponent_label": request.opponent_label,
-        }
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        try:
-            self._get_participant(session, request.actor_id, language=error_language)
-            if session.status == SessionStatus.COMPLETED:
-                raise ValueError(self._message("opposed_check_session_completed", effective_language))
-            require_active_investigator_check(session, request.actor_id)
-            reject_unbound_combat_check(session, request.actor_id)
-            actor_label = request.actor_label.strip()
-            opponent_label = request.opponent_label.strip()
-            dice_result = self._execute_dice_check(
-                session_id=session.session_id,
-                actor_id=request.actor_id,
-                check_kind=DiceCheckKind.OPPOSED,
-                label=actor_label,
-                target_value=request.actor_target_value,
-                language=effective_language,
-                opposed_label=opponent_label,
-                opposed_target_value=request.opponent_target_value,
-            )
-            if dice_result.opposed_roll is None or dice_result.opposed_resolution is None:
-                raise ValueError("opposed check execution did not return a secondary roll")
-            rule = session.investigation_rule
-            actor_roll = dice_result.roll
-            opponent_roll = dice_result.opposed_roll
-            resolution = dice_result.opposed_resolution
-            if rule == InvestigationRule.WIDE:
-                actor_roll = actor_roll.for_investigation(rule, request.actor_target_value)
-                opponent_roll = opponent_roll.for_investigation(rule, request.opponent_target_value)
-                resolution = evaluate_opposed_rolls(actor_roll, opponent_roll, rule=rule)
-            return InvestigatorOpposedCheckResponse(
-                message=self._message("opposed_check_recorded", effective_language),
-                session_id=session.session_id,
-                viewer_id=request.actor_id,
-                state_version=session.state_version,
-                language_preference=effective_language,
-                actor_label=actor_label,
-                actor_target_value=request.actor_target_value,
-                opponent_label=opponent_label,
-                opponent_target_value=request.opponent_target_value,
-                roll=actor_roll,
-                opponent_roll=opponent_roll,
-                resolution=resolution,
-                success=resolution == OpposedCheckResolution.ACTOR_WIN,
-            )
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "invalid_scene_transition",
-                effective_language,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="opposed_check_invalid",
-                    message=message,
-                    scope="opposed_check_request",
-                    **error_context,
-                )
-            ) from exc
-
     def _record_chase_receipt_display_state(
         self, action: AuthoritativeAction, event: SessionEvent, chase: ChaseContext,
     ) -> None:
@@ -8484,6 +6801,26 @@ class SessionService:
         }
         action.structured_action["saved_chase_display_state"] = display_state
         event.structured_payload["saved_chase_display_state"] = dict(display_state)
+
+    def _tell_conflict_witnesses(
+        self, session: SessionState, *, operator_id: str, control_type: str, text: str,
+        context: CombatContext | ChaseContext, language: LanguagePreference, current_time: datetime,
+    ) -> None:
+        """One line for everyone who can see the fight or chase, so its start and end reach their own log."""
+        audience: dict[str, Any] = dict(scene_event_audience(session))
+        if context.observer_actor_ids is not None:
+            witnesses = list(context.observer_actor_ids)
+            everyone = len(witnesses) == len(session.participants)
+            audience = {
+                "visibility_scope": VisibilityScope.PUBLIC if everyone
+                else VisibilityScope.SHARED_SUBSET if witnesses else VisibilityScope.KP_ONLY,
+                "visible_to": [] if everyone else witnesses,
+            }
+        session.timeline.append(SessionEvent(
+            event_type=EventType.MANUAL_ACTION, actor_id=operator_id, actor_type=ActorType.KEEPER, **audience,
+            text=text, structured_payload={"control_type": control_type, "round_number": context.round_number},
+            is_authoritative=True, language_preference=language, created_at=current_time,
+        ))
 
     def _record_conflict_control_receipt(
         self, session: SessionState, *, operator_id: str, kind: str,
@@ -8678,6 +7015,11 @@ class SessionService:
                 )
             )
             message = self._message("combat_context_started", effective_language)
+            self._tell_conflict_witnesses(
+                session, operator_id=request.operator_id, control_type="combat_start",
+                text=f"战斗开始，{session.combat_context.turn_order[session.combat_context.current_turn_index].display_name}先动手。",
+                context=session.combat_context, language=effective_language, current_time=current_time,
+            )
             receipt_id = self._record_conflict_control_receipt(
                 session, operator_id=request.operator_id, kind="combat_start", message=message,
                 context=session.combat_context, language=effective_language, current_time=current_time,
@@ -8780,28 +7122,28 @@ class SessionService:
             if session.combat_context.status != CombatStatus.ACTIVE:
                 raise ConflictError(self._message("combat_context_already_resolved", effective_language))
             if unresolved_combat_check_sources(session):
-                raise ConflictError("战斗中的其他行动仍待检定或 Keeper 裁定后果；请先处理，或取消尚未掷骰的请求。")
+                raise ConflictError("战斗里还有行动没有结果，先处理它。")
             if session.combat_context.pending_npc_attack is not None:
                 raise ValueError(
-                    "当前 NPC 攻击仍在等待目标调查员选择闪避或反击。"
+                    "先等调查员应对这次攻击。"
                 )
             if session.combat_context.pending_npc_fighting_maneuver is not None:
                 raise ValueError(
-                    "当前 NPC 战技仍在等待目标调查员选择闪避或反击。"
+                    "先等调查员应对这次战技。"
                 )
             if (
                 session.combat_context.pending_investigator_npc_melee_attack
                 is not None
             ):
                 raise ValueError(
-                    "当前调查员近战攻击仍在等待 Keeper 选择 NPC 闪避或反击。"
+                    "先等主持人决定对方怎么防御。"
                 )
             if (
                 session.combat_context.pending_investigator_npc_fighting_maneuver
                 is not None
             ):
                 raise ValueError(
-                    "当前调查员战技仍在等待 Keeper 选择 NPC 闪避或反击。"
+                    "先等主持人决定对方怎么防御。"
                 )
 
             current_time = datetime.now(timezone.utc)
@@ -8858,8 +7200,8 @@ class SessionService:
                         actor_type=ActorType.KEEPER,
                         **scene_event_audience(session),
                         text=(
-                            f"因先前卧倒寻找掩护，{'、'.join(skipped_names)} "
-                            "本次攻击或行动被跳过。"
+                            f"因为刚才卧倒，{'、'.join(skipped_names)} "
+                            "的这次行动跳过。"
                         ),
                         structured_payload={
                             "control_type": "combat_forfeited_action_consumed",
@@ -8984,22 +7326,22 @@ class SessionService:
             if combat.status != CombatStatus.ACTIVE:
                 raise ConflictError(self._message("combat_context_already_resolved", effective_language))
             if unresolved_combat_check_sources(session):
-                raise ConflictError("战斗中的其他行动仍待检定或 Keeper 裁定后果，不能直接收尾。")
+                raise ConflictError("战斗里还有行动没有结果，先处理它。")
             if combat.pending_npc_attack is not None:
                 raise ValueError(
-                    "当前 NPC 攻击仍在等待目标调查员选择闪避或反击。"
+                    "先等调查员应对这次攻击。"
                 )
             if combat.pending_npc_fighting_maneuver is not None:
                 raise ValueError(
-                    "当前 NPC 战技仍在等待目标调查员选择闪避或反击。"
+                    "先等调查员应对这次战技。"
                 )
             if combat.pending_investigator_npc_melee_attack is not None:
                 raise ValueError(
-                    "当前调查员近战攻击仍在等待 Keeper 选择 NPC 闪避或反击。"
+                    "先等主持人决定对方怎么防御。"
                 )
             if combat.pending_investigator_npc_fighting_maneuver is not None:
                 raise ValueError(
-                    "当前调查员战技仍在等待 Keeper 选择 NPC 闪避或反击。"
+                    "先等主持人决定对方怎么防御。"
                 )
             pending_damage_actor_ids = sorted(
                 actor_id
@@ -9187,9 +7529,9 @@ class SessionService:
                 raise ValueError(self._message("chase_quarry_is_pursuer", effective_language))
             present_actor_ids = set(investigators_at_scene(session))
             if not set(request.pursuer_actor_ids).issubset(present_actor_ids):
-                raise ValueError("追逐参与者必须在主持人当前场景，不能把远处调查员自动拉入追逐。")
+                raise ValueError("有人不在这里，不能参加追逐。")
             if quarry_participant is not None and request.quarry_id not in present_actor_ids:
-                raise ValueError("被追逐的调查员不在主持人当前场景。")
+                raise ValueError("被追的人不在这里。")
             if quarry_npc is not None:
                 runtime = session.canonical_state.npc_runtime.get(request.quarry_id)
                 if (
@@ -9199,7 +7541,7 @@ class SessionService:
                         or runtime.active_scene_id != session.current_scene.scene_id
                     )
                 ):
-                    raise ValueError("被追逐的 NPC 不在主持人当前场景。")
+                    raise ValueError("被追的人不在这里。")
             if request.direction == ChaseDirection.ESCAPE:
                 validate_escape_chase(
                     session, actor_ids=request.pursuer_actor_ids, opponent_id=request.quarry_id,
@@ -9337,6 +7679,13 @@ class SessionService:
                 },
             )
             message = self._message("chase_started", effective_language)
+            running = session.chase_context
+            fleeing = running.direction == ChaseDirection.ESCAPE
+            self._tell_conflict_witnesses(
+                session, operator_id=request.operator_id, control_type="chase_start",
+                text=(f"{running.quarry_name}追上来了，快跑！" if fleeing else f"{running.quarry_name}在逃，追！"),
+                context=running, language=effective_language, current_time=current_time,
+            )
             receipt_id = self._record_conflict_control_receipt(
                 session, operator_id=request.operator_id, kind="chase_start", message=message,
                 context=session.chase_context, language=effective_language, current_time=current_time,
@@ -9403,15 +7752,15 @@ class SessionService:
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以更新追逐阶段。")
+            raise ValueError("本局进行中才能更新追逐阶段。")
         self._require_no_active_development_phase(session, language)
         chase = session.chase_context
         if chase is None or chase.rules_profile != ChaseRulesProfile.LEGACY_GAP:
             raise ValueError("只有房规简化追逐可以切换阶段目标与风险节点。")
         if chase.status != ChaseStatus.ACTIVE:
-            raise ConflictError("追逐正在等待 Keeper 结算或已经结束，不能切换阶段。")
+            raise ConflictError("追逐到了要决定结果的时候，不能切换。")
         if chase.acted_actor_ids:
-            raise ConflictError("本轮已有调查员行动；请在下一轮开始前切换阶段。")
+            raise ConflictError("这一轮已经有人行动了，请等下一轮再切换。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
@@ -9424,7 +7773,7 @@ class SessionService:
             and chase.obstacle_label == request.risk_node_label
             and chase.difficulty == request.difficulty
         ):
-            raise ValueError("阶段目标、风险节点与难度均未变化。")
+            raise ValueError("什么都没有改。")
         previous = {
             "public_goal": current_goal,
             "risk_node_label": chase.obstacle_label,
@@ -9454,7 +7803,7 @@ class SessionService:
             )
         else:
             if len(chase.stage_history) >= 20:
-                raise ValueError("本场追逐已达到阶段记录上限。")
+                raise ValueError("这场追逐太长了，请决定结果。")
             stage_number = len(chase.stage_history) + 1
             chase.stage_history.append(
                 ChaseStageRecord(
@@ -9897,16 +8246,16 @@ class SessionService:
                 },
                 receipt_text_override=(
                     f"{participant.display_name}完成追逐速度检定："
-                    f"MOV {pursuer.movement_rate} → {adjusted_movement_rate}。"
+                    f"移动力 {pursuer.movement_rate} → {adjusted_movement_rate}。"
                     + (
-                        "全部速度检定已完成；位置、行动点与 DEX 顺序已经确定"
+                        "全部速度检定已完成；位置、行动点与敏捷顺序已经确定"
                         + (
-                            "（同 DEX 已按对抗检定处理）。"
+                            "（同敏捷已按对抗检定处理）。"
                             if chase.dexterity_tie_break_history
                             else "。"
                         )
                         if setup_completed
-                        else "位置与行动点仅在全部追逐者完成后确定。"
+                        else "等所有人都掷完才定位置和行动点。"
                     )
                     if language == LanguagePreference.ZH_CN
                     else (
@@ -10095,7 +8444,7 @@ class SessionService:
                     actor_id=actor_id,
                     check_kind=DiceCheckKind.ATTRIBUTE,
                     label=(
-                        "追逐 DEX 平手对抗"
+                        "追逐敏捷平手对抗"
                         if language == LanguagePreference.ZH_CN
                         else "Chase equal-DEX opposed check"
                     ),
@@ -10437,7 +8786,7 @@ class SessionService:
             blocked = "，仍被障碍阻挡" if barrier_blocked else ""
             return (
                 f"{participant.display_name}尝试处理“{obstacle.label}”：{result}{blocked}；"
-                f"本次前进 {moved_positions} 处。确定性结果已记录，伤害叙事仍由 Keeper 裁定。"
+                f"前进 {moved_positions} 处。"
             )
         result = "cleared" if effective_success else "failed"
         blocked = " and remains blocked" if barrier_blocked else ""
@@ -10461,7 +8810,7 @@ class SessionService:
         if ending_turn:
             forfeited = int(structured_action.get("movement_actions_forfeited") or 0)
             text = (
-                f"{participant.display_name}结束本轮追逐行动，放弃剩余 {forfeited} 个行动点。"
+                f"{participant.display_name}结束了这一轮，剩下的 {forfeited} 个行动点没用。"
                 if language == LanguagePreference.ZH_CN
                 else (
                     f"{participant.display_name} ended the chase turn and forfeited "
@@ -10470,7 +8819,7 @@ class SessionService:
             )
         else:
             text = (
-                f"{participant.display_name}在追逐中前进 {moved_positions} 处；位置与行动点已记录。"
+                f"{participant.display_name}在追逐中前进了 {moved_positions} 格。"
                 if language == LanguagePreference.ZH_CN
                 else (
                     f"{participant.display_name} moved {moved_positions} location(s) in the chase; "
@@ -10623,7 +8972,7 @@ class SessionService:
             now = datetime.now(timezone.utc)
             event = SessionEvent(event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
                 actor_type=ActorType.KEEPER, **scene_event_audience(session),
-                text=f'Keeper 在追逐前方位置 {obstacle.position} 布置“{obstacle.label}”。',
+                text=f'前面多了障碍“{obstacle.label}”，在位置 {obstacle.position}。',
                 structured_payload={'control_type': 'chase_obstacle_placed', 'chase_id': request.chase_id,
                                     'obstacle': obstacle.model_dump(mode='json')},
                 is_authoritative=True, language_preference=language, created_at=now)
@@ -10645,7 +8994,7 @@ class SessionService:
             language = self._resolve_language(request.language_preference, session.language_preference)
             expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
             if session.status != SessionStatus.ACTIVE or session.chase_context is None:
-                raise ConflictError('请先恢复当前追逐会话。')
+                raise ConflictError("请先继续本局。")
             self._require_no_active_development_phase(session, language)
             require_no_unresolved_chase_task(session)
             chase = session.chase_context
@@ -10653,24 +9002,24 @@ class SessionService:
             if is_keeper:
                 self._authorize_operator(session, operator_id=request.operator_id, language=language)
                 if chase.quarry_kind != ChaseQuarryKind.NPC:
-                    raise PermissionError('被追逐者是真人调查员，必须由本人决定行动。')
+                    raise PermissionError("被追逐者是真人调查员，要由本人决定行动。")
                 runtime = session.canonical_state.npc_runtime.get(chase.quarry_id)
                 if runtime is not None and runtime.combat_status == NpcCombatStatus.DEFEATED:
-                    raise ValueError('目标已失去行动能力，请先由 Keeper 裁定追逐结果。')
+                    raise ValueError("目标已经倒下了，请先决定追逐的结果。")
             else:
                 if chase.quarry_kind != ChaseQuarryKind.INVESTIGATOR or request.actor_id != chase.quarry_id:
-                    raise PermissionError('只有被追逐的调查员本人可以执行此行动。')
+                    raise PermissionError('只有被追的那位调查员能这样做。')
                 validate_chase_investigator(session, request.actor_id)
             if (chase.pending_investigator_npc_melee_attack or chase.pending_investigator_npc_firearm_attack
                     or any(s.pending_damage_context for s in session.character_states.values())):
-                raise ConflictError('请先完成待结算的攻击或伤害。')
+                raise ConflictError("还有攻击或伤害没处理，先处理它。")
             obstacle = validate_quarry_action(chase, request)
             target = None
             dice = None
             if obstacle is not None:
                 if is_keeper:
                     if not request.value_verified or request.verified_target_value is None:
-                        raise ValueError('请按模组资料核对 NPC 检定值并明确确认。')
+                        raise ValueError("没有保存，请再确认一次。")
                     target = request.verified_target_value
                 else:
                     participant = self._get_participant(session, request.actor_id, language=language)
@@ -10682,7 +9031,7 @@ class SessionService:
                             raise ValueError('请选择人物卡中实际存在的属性。')
                         target = getattr(participant.character.attributes, request.check_name)
                     if not isinstance(target, int) or target < 1:
-                        raise ValueError('这项技能或属性当前不可用。')
+                        raise ValueError("这项技能或属性现在不能用。")
                 dice = self._execute_dice_check(session_id=session_id, actor_id=chase.quarry_id,
                     check_kind=DiceCheckKind.SKILL if request.check_kind == 'skill' else DiceCheckKind.ATTRIBUTE,
                     label=request.check_name, target_value=target, language=language,
@@ -10707,14 +9056,14 @@ class SessionService:
                 chase.quarry_turn = None
                 self._advance_positioned_chase_turn(chase)
             now = datetime.now(timezone.utc)
-            summary = (f'{chase.quarry_name}结束本轮追逐行动，放弃剩余 {record.movement_actions_forfeited} AP。'
+            summary = (f'{chase.quarry_name}结束了这一轮，剩下 {record.movement_actions_forfeited} 行动点没用。'
                 if request.action_type == 'end_turn' else
-                f'{chase.quarry_name}在追逐中前进 {record.moved_positions} 处，消耗 {record.movement_actions_spent} AP。')
+                f'{chase.quarry_name}前进 {record.moved_positions} 处，用了 {record.movement_actions_spent} 行动点。')
             public_summary = summary
             if record.roll is not None:
                 summary += f' {request.check_name}检定 {record.roll.total}/{target}：'
-                summary += '达到要求。' if record.effective_success else f'未达到要求，延迟 {delay} AP；伤害仍由 Keeper 另行裁定。'
-                public_summary += ' 越障达到要求。' if record.effective_success else f' 越障未达到要求，延迟 {delay} AP；后果由 Keeper 裁定。'
+                summary += '过了。' if record.effective_success else f'没过，耽误 {delay} 行动点。'
+                public_summary += ' 越过了障碍。' if record.effective_success else f' 没能越过障碍，耽误 {delay} 行动点。'
             audience = ({'visibility_scope': VisibilityScope.KP_ONLY, 'visible_to': []}
                         if is_keeper else scene_event_audience(session))
             action = self._build_authoritative_action(
@@ -10767,7 +9116,7 @@ class SessionService:
             session.timeline.append(SessionEvent(
                 event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
                 **scene_event_audience(session),
-                text=f'Keeper 确认“{removed.label}”已移除；后续通过不再检定这个场地要素。',
+                text=f'“{removed.label}”不再挡路了。',
                 structured_payload={'control_type': 'chase_obstacle_removed', 'chase_id': chase.chase_id,
                                     'obstacle_id': removed.obstacle_id, 'position': removed.position},
                 is_authoritative=True, language_preference=language, created_at=now,
@@ -10836,7 +9185,7 @@ class SessionService:
                     chase.acted_actor_ids = []
             session.timeline.append(SessionEvent(
                 event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
-                **scene_event_audience(session), text=f"Keeper 确认{actor.display_name}退出本场追逐；退出不代表追上、成功脱身或移动到其他地点。",
+                **scene_event_audience(session), text=f"{actor.display_name}退出了这场追逐。",
                 structured_payload={"control_type": "chase_participant_exit", "chase_id": chase.chase_id,
                                     "actor_id": request.actor_id, "chase_round": chase.round_number},
                 is_authoritative=True, language_preference=language, created_at=current_time,
@@ -10844,7 +9193,7 @@ class SessionService:
             event = SessionEvent(
                 event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
                 visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
-                text=f"你已退出本场追逐。{request.reason} 具体处境、伤势、去向与后果仍由 Keeper 分别裁定，不会自动脱身或恢复资源。",
+                text=f"你退出了这场追逐。{request.reason}",
                 structured_payload={"control_type": "chase_participant_exit_receipt", "chase_id": chase.chase_id,
                                     "actor_id": request.actor_id, "chase_stopped": plan.stop_chase},
                 is_authoritative=True, language_preference=language, created_at=current_time,
@@ -10920,12 +9269,12 @@ class SessionService:
             )
             if chase.pending_investigator_npc_melee_attack is not None:
                 raise ConflictError(
-                    "当前仍有追逐近战攻击等待 Keeper 选择 NPC 防御，不能先结束或继续追逐。"
+                    "还有追逐近战攻击等待主持人选择人物防御，不能先结束或继续追逐。"
                 )
             require_no_unresolved_chase_task(session)
             if chase.pending_investigator_npc_firearm_attack is not None:
                 raise ConflictError(
-                    "当前仍有追逐火器攻击等待 Keeper 确认射程，不能先结束或继续追逐。"
+                    "还有追逐火器攻击等待主持人确认射程，不能先结束或继续追逐。"
                 )
             current_time = datetime.now(timezone.utc)
             if request.decision == KeeperChaseDecision.ABORT:
@@ -11025,6 +9374,17 @@ class SessionService:
                 },
             )
             message = self._message("chase_decision_recorded", effective_language)
+            if chase.status in {ChaseStatus.CAUGHT, ChaseStatus.ESCAPED, ChaseStatus.ABORTED}:
+                fleeing = chase.direction == ChaseDirection.ESCAPE
+                self._tell_conflict_witnesses(
+                    session, operator_id=request.operator_id, control_type="chase_end",
+                    text="追逐结束：" + {
+                        ChaseStatus.CAUGHT: "被追上了。" if fleeing else "追上了。",
+                        ChaseStatus.ESCAPED: "跑掉了。" if fleeing else f"{chase.quarry_name}跑掉了。",
+                        ChaseStatus.ABORTED: "主持人叫停了。",
+                    }[chase.status],
+                    context=chase, language=effective_language, current_time=current_time,
+                )
             receipt_id = self._record_conflict_control_receipt(
                 session, operator_id=request.operator_id, kind="chase_decision", message=message,
                 context=chase, language=effective_language, current_time=current_time,
@@ -11096,7 +9456,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以声明追逐火器攻击。")
+            raise ValueError("本局进行中才能射击。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -11105,17 +9465,17 @@ class SessionService:
         )
         chase = session.chase_context
         if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
-            raise ValueError("只有定位式 COC7 追逐可以结算追逐中的远程攻击。")
+            raise ValueError("这种追逐不能射击。")
         if chase.status != ChaseStatus.ACTIVE:
-            raise ValueError("只有仍在进行的追逐可以声明远程攻击。")
+            raise ValueError("追逐中才能射击。")
         if chase.quarry_kind != ChaseQuarryKind.NPC:
-            raise ValueError("调查员目标不能通过这条 NPC 追逐火器路径结算。")
+            raise ValueError("不能这样射击调查员。")
         if chase.current_turn_actor_id != request.actor_id:
-            raise ConflictError("只有当前 DEX 行动位的追逐者可以声明火器攻击。")
+            raise ConflictError("还没轮到你。")
         if chase.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前已有追逐近战攻击等待 Keeper 回应。")
+            raise ConflictError("先等主持人处理上一次攻击。")
         if chase.pending_investigator_npc_firearm_attack is not None:
-            raise ConflictError("当前已有追逐火器攻击等待 Keeper 确认射程。")
+            raise ConflictError("先等主持人处理上一次攻击。")
         if any(
             entry.actor_id == request.actor_id
             and entry.round_number == chase.round_number
@@ -11128,19 +9488,19 @@ class SessionService:
             None,
         )
         if pursuer is None or not pursuer.qualified:
-            raise PermissionError("只有进入追逐的合格追逐者可以声明火器攻击。")
+            raise PermissionError("只有进入追逐的合格追逐者可以射击。")
         if request.actor_id in chase.withdrawn_actor_ids:
-            raise PermissionError("你已退出本场追逐，不能声明攻击。")
+            raise PermissionError("你已退出本场追逐，不能攻击。")
         validate_chase_investigator(session, request.actor_id)
         if pursuer.movement_actions_remaining < 1:
-            raise ConflictError("本轮没有剩余行动点，不能声明追逐火器攻击。")
+            raise ConflictError("本轮没有剩余行动点，不能射击。")
         attacker = self._get_participant(
             session,
             request.actor_id,
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("追逐火器攻击只接受人类调查员本人的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = session.character_states.get(attacker.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             attacker,
@@ -11148,20 +9508,20 @@ class SessionService:
             request.weapon_id,
         )
         if weapon_state.malfunctioned:
-            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if weapon_state.loaded_ammo <= 0:
-            raise ConflictError("该武器当前没有已装填弹药。")
+            raise ConflictError("枪里没有子弹了，先装弹。")
         max_shots = resolve_firearm_max_shots_per_round(weapon.attacks_per_round)
         if request.shot_count > max_shots:
             raise ValueError(f"人物卡每轮栏只允许这件武器最多射击 {max_shots} 发。")
         if request.shot_count > weapon_state.loaded_ammo:
-            raise ConflictError("弹仓内没有足够弹药完成所选射击次数。")
+            raise ConflictError("弹仓里的子弹不够。")
         npc, _profile, npc_runtime = self._require_combat_npc(
             session,
             chase.quarry_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
 
         skill_value = resolve_investigator_firearm_skill_value(
             skill_name=weapon.skill_name,
@@ -11193,14 +9553,12 @@ class SessionService:
         )
         chase.pending_investigator_npc_firearm_attack = pending
         mode_label = (
-            "停下射击（消耗 1 AP，本次不移动）"
+            "停下来射击"
             if request.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT
-            else "边追边射（不消耗 AP，每枪额外 1 个惩罚骰）"
+            else "边跑边射击"
         )
         event_text = (
-            f"{attacker.display_name} 在追逐中使用 {weapon.name} 向 {npc.name} "
-            f"声明{mode_label}，计划射击 {request.shot_count} 发；"
-            "等待 Keeper 判断并确认英尺距离后再掷骰与耗弹。"
+            f"{attacker.display_name}在追逐中用{weapon.name}瞄向{npc.name}，{mode_label} {request.shot_count} 发。等主持人判断距离。"
         )
         public_payload = {
             "control_type": "investigator_chase_npc_firearm_attack_declaration",
@@ -11302,16 +9660,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="chase_npc_firearm_range_operator_not_authorized",
-                message="只有本局 Keeper 可以判断追逐射击距离。",
+                message="只有本局主持人可以判断追逐射击距离。",
                 scope="chase_npc_firearm_range_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以结算追逐火器攻击。")
+            raise ValueError("开局之后才能处理追逐里的射击。")
         if not request.range_confirmed:
-            raise ValueError("Keeper 必须明确确认本次追逐射击的英尺距离。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -11319,29 +9677,29 @@ class SessionService:
         )
         chase = session.chase_context
         if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
-            raise ValueError("当前没有可结算的定位式追逐射击。")
+            raise ValueError("现在没有要处理的射击。")
         pending = chase.pending_investigator_npc_firearm_attack
         if pending is None:
-            raise ValueError("当前没有等待 Keeper 确认射程的追逐火器攻击。")
+            raise ValueError("现在没有等待主持人确认射程的追逐火器攻击。")
         if pending.target_npc_id != request.npc_id or request.npc_id != chase.quarry_id:
-            raise ValueError("所选 NPC 不是当前追逐火器攻击的目标。")
+            raise ValueError("情况变了，请刷新再选。")
         if chase.status != ChaseStatus.ACTIVE or chase.current_turn_actor_id != pending.actor_id:
-            raise ConflictError("追逐射击声明已不再对应当前行动位。")
+            raise ConflictError("情况变了，这次射击作废，请重新来。")
         pursuer = next(
             (entry for entry in chase.pursuers if entry.actor_id == pending.actor_id),
             None,
         )
         if pursuer is None or not pursuer.qualified:
-            raise ConflictError("追逐射击声明者已不在合格追逐者中。")
+            raise ConflictError("情况变了，这次射击作废，请重新来。")
         if pursuer.movement_actions_remaining != pending.movement_actions_remaining:
-            raise ConflictError("追逐行动点已变化，不能结算旧的射击声明。")
+            raise ConflictError("情况变了，这次射击作废，请重新来。")
         attacker = self._get_participant(
             session,
             pending.actor_id,
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("待结算射击必须来自明确行动的人类调查员。")
+            raise PermissionError("这要由玩家自己来做。")
         require_active_investigator_action(session, attacker.actor_id)
         attacker_state = session.character_states.get(attacker.actor_id)
         weapon, weapon_state = self._require_character_weapon(
@@ -11350,27 +9708,27 @@ class SessionService:
             pending.weapon_id,
         )
         if weapon.name != pending.weapon_name or weapon.skill_name != pending.skill_name:
-            raise ConflictError("人物卡武器资料已变化，不能结算旧的射击声明。")
+            raise ConflictError("情况变了，这次射击作废，请重新来。")
         if weapon_state.malfunctioned:
-            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if weapon_state.loaded_ammo < pending.shot_count:
-            raise ConflictError("弹仓内没有足够弹药完成已声明的射击次数。")
+            raise ConflictError("弹仓里的子弹不够。")
         max_shots = resolve_firearm_max_shots_per_round(weapon.attacks_per_round)
         if pending.shot_count > max_shots:
-            raise ValueError("待结算射击发数超过人物卡每轮上限。")
+            raise ValueError("发数超过这件武器一轮的上限了。")
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             pending.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         skill_value = resolve_investigator_firearm_skill_value(
             skill_name=weapon.skill_name,
             skills=self._current_skill_scores(attacker, attacker_state),
             card_skill_value=weapon.card_skill_value,
         )
         if skill_value != pending.skill_value:
-            raise ConflictError("调查员火器技能已变化，不能结算旧的射击声明。")
+            raise ConflictError("情况变了，这次射击作废，请重新来。")
         attack_parameters = resolve_firearm_attack_parameters(
             distance_feet=request.distance_feet,
             base_range_yards=weapon.base_range_yards,
@@ -11504,28 +9862,27 @@ class SessionService:
             self._advance_positioned_chase_turn(chase)
 
         mode_label = (
-            "停下射击"
+            "停下来射击"
             if pending.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT
-            else "边追边射"
+            else "边跑边射击"
         )
         result_label = (
             f"{hit_count} 发命中"
             if pending.shot_count > 1
-            else "命中" if success else "未命中"
+            else "打中了" if success else "没打中"
         )
         if malfunctioned:
-            result_label += "，武器故障"
+            result_label += "，枪卡壳了"
         event_text = (
-            f"Keeper 确认 {attacker.display_name} 与 {npc.name} 相距 "
-            f"{request.distance_feet} 英尺；{mode_label}结算为{result_label}"
+            f"{attacker.display_name}在 {request.distance_feet} 英尺外朝{npc.name}{mode_label}：{result_label}"
         )
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
         if moving_penalty_applied:
-            event_text += "；每枪已应用追逐移动惩罚骰"
-        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+            event_text += "；边跑边射击，每枪有 1 个惩罚骰"
+        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         if record.target_defeated:
-            event_text += "目标失去战斗能力，追逐结果等待 Keeper 确认。"
+            event_text += "对方倒下了，等主持人决定追逐怎么收场。"
         public_payload = {
             "control_type": "keeper_chase_npc_firearm_resolution",
             "chase_id": chase.chase_id,
@@ -11668,7 +10025,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以声明追逐近战攻击。")
+            raise ValueError("本局进行中才能攻击。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -11677,21 +10034,21 @@ class SessionService:
         )
         chase = session.chase_context
         if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
-            raise ValueError("只有定位式 COC7 追逐可以结算同地点近战冲突。")
+            raise ValueError("这种追逐不能近战。")
         if (
             chase.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION
             or chase.outcome_candidate != ChaseOutcomeCandidate.CAUGHT
             or chase.outcome_reason != "gap_threshold"
         ):
-            raise ValueError("只有形成追上候选后才能声明同地点近战攻击。")
+            raise ValueError("只有形成追上候选后才能攻击。")
         if chase.contact_actor_id != request.actor_id:
-            raise PermissionError("只有本轮实际追上目标的调查员可以声明这次近战攻击。")
+            raise PermissionError("只有本轮实际追上目标的调查员可以攻击。")
         if chase.quarry_kind != ChaseQuarryKind.NPC:
-            raise ValueError("调查员目标不能通过这条 NPC 追逐近战路径结算。")
+            raise ValueError("不能这样攻击调查员。")
         if chase.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前已有追逐近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人处理上一次攻击。")
         if chase.pending_investigator_npc_firearm_attack is not None:
-            raise ConflictError("当前已有追逐火器攻击等待 Keeper 确认射程。")
+            raise ConflictError("先等主持人处理上一次攻击。")
         if any(
             entry.actor_id == request.actor_id
             and entry.round_number == chase.round_number
@@ -11704,27 +10061,27 @@ class SessionService:
             None,
         )
         if pursuer is None or not pursuer.qualified:
-            raise PermissionError("只有进入追逐的合格追逐者可以声明近战攻击。")
+            raise PermissionError("只有进入追逐的合格追逐者可以攻击。")
         if request.actor_id in chase.withdrawn_actor_ids:
-            raise PermissionError("你已退出本场追逐，不能声明攻击。")
+            raise PermissionError("你已退出本场追逐，不能攻击。")
         validate_chase_investigator(session, request.actor_id)
         if pursuer.movement_actions_remaining < 1:
             raise ConflictError("追上目标后没有剩余行动点，不能再进行近战攻击。")
         if pursuer.position < chase.quarry_position:
-            raise ConflictError("调查员与目标尚未处于同一追逐位置。")
+            raise ConflictError("调查员与目标还没处于同一追逐位置。")
         attacker = self._get_participant(
             session,
             request.actor_id,
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("追逐近战攻击只接受人类调查员本人的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         npc, _profile, npc_runtime = self._require_combat_npc(
             session,
             chase.quarry_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
 
         current_time = datetime.now(timezone.utc)
         pending = self._build_investigator_npc_melee_pending(
@@ -11739,8 +10096,7 @@ class SessionService:
         pursuer.movement_actions_remaining -= 1
         chase.pending_investigator_npc_melee_attack = pending
         event_text = (
-            f"{attacker.display_name} 在追逐中追上 {npc.name}，消耗 1 点移动行动并使用 "
-            f"{pending.weapon_name} 发起近战攻击；等待 Keeper 选择该 NPC 闪避或反击。"
+            f"{attacker.display_name}追上了{npc.name}，用{pending.weapon_name}攻击。等主持人决定对方怎么防御。"
         )
         public_payload = {
             "control_type": "investigator_chase_npc_melee_attack_declaration",
@@ -11840,16 +10196,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="chase_npc_melee_defense_operator_not_authorized",
-                message="只有本局 Keeper 可以选择追逐目标的闪避或反击。",
+                message="只有本局主持人可以选择追逐目标的闪避或反击。",
                 scope="chase_npc_melee_defense_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以结算追逐近战防御。")
+            raise ValueError("开局之后才能处理追逐里的近战。")
         if not request.response_confirmed:
-            raise ValueError("Keeper 必须明确确认这次追逐 NPC 防御选择。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -11857,19 +10213,19 @@ class SessionService:
         )
         chase = session.chase_context
         if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
-            raise ValueError("当前没有可结算的定位式追逐冲突。")
+            raise ValueError("现在没有要处理的攻击。")
         pending = chase.pending_investigator_npc_melee_attack
         if pending is None:
-            raise ValueError("当前没有等待 Keeper 回应的追逐近战攻击。")
+            raise ValueError("现在没有等待主持人回应的追逐近战攻击。")
         if pending.target_npc_id != request.npc_id or request.npc_id != chase.quarry_id:
-            raise ValueError("所选 NPC 不是当前追逐近战攻击的目标。")
+            raise ValueError("情况变了，请刷新再选。")
         attacker = self._get_participant(
             session,
             pending.actor_id,
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("待结算攻击必须来自明确行动的人类调查员。")
+            raise PermissionError("这要由玩家自己来做。")
         require_active_investigator_action(session, attacker.actor_id)
         attacker_state = self._ensure_character_state(
             session,
@@ -11882,13 +10238,13 @@ class SessionService:
             pending.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         pursuer = next(
             (entry for entry in chase.pursuers if entry.actor_id == pending.actor_id),
             None,
         )
         if pursuer is None or pursuer.position < chase.quarry_position:
-            raise ConflictError("追逐接触状态已失效，不能结算这次近战攻击。")
+            raise ConflictError("情况变了，这次攻击作废，请重新来。")
 
         current_time = datetime.now(timezone.utc)
         exchange = self._resolve_investigator_npc_melee_exchange(
@@ -11904,7 +10260,7 @@ class SessionService:
             current_time=current_time,
         )
         if exchange.dice_result.opposed_roll is None:
-            raise ValueError("追逐近战结算缺少 NPC 防御掷骰。")
+            raise ValueError("追逐近战结算缺少人物防御掷骰。")
         chase.pending_investigator_npc_melee_attack = None
         movement_actions_before = pursuer.movement_actions_remaining + 1
         record = ChaseMeleeConflictRecord(
@@ -11946,16 +10302,15 @@ class SessionService:
             exchange.attack_resolution
         )
         event_text = (
-            f"Keeper 令 {npc.name} 在追逐接触中以{exchange.defense_label}回应 "
-            f"{attacker.display_name} 的 {pending.weapon_name} 攻击：{resolution_label}"
+            f"{npc.name}{exchange.defense_label}，应对{attacker.display_name}的{pending.weapon_name}攻击：{resolution_label}"
         )
         if exchange.final_damage and exchange.damage_target_name:
             event_text += (
-                f"；{exchange.damage_target_name} 承受 {exchange.final_damage} 点伤害"
+                f"；{exchange.damage_target_name}受到 {exchange.final_damage} 点伤害"
             )
             if exchange.target_condition_label:
                 event_text += f"（{exchange.target_condition_label}）"
-        event_text += "。追逐结果仍等待 Keeper 确认。"
+        event_text += "。追逐怎么收场由主持人决定。"
         public_payload = {
             "control_type": "keeper_chase_npc_melee_defense",
             "chase_id": chase.chase_id,
@@ -12085,7 +10440,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以执行战斗行动。")
+            raise ValueError("开场之后才能战斗。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -12099,15 +10454,15 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前已有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前已有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         target_entry = next(
             (
                 entry
@@ -12118,7 +10473,7 @@ class SessionService:
             None,
         )
         if target_entry is None or request.target_npc_id not in combat.selected_npc_ids:
-            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
 
         attacker = self._get_participant(
             session,
@@ -12126,13 +10481,13 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         npc, _profile, npc_runtime = self._require_combat_npc(
             session,
             request.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         current_time = datetime.now(timezone.utc)
         pending = self._build_investigator_npc_melee_pending(
             session=session,
@@ -12144,8 +10499,7 @@ class SessionService:
         )
         combat.pending_investigator_npc_melee_attack = pending
         event_text = (
-            f"{attacker.display_name} 声明使用 {pending.weapon_name} 向 {npc.name} 发起近战攻击；"
-            "等待 Keeper 选择该 NPC 闪避或反击。"
+            f"{attacker.display_name}用{pending.weapon_name}攻击{npc.name}。等主持人决定对方怎么防御。"
         )
         session.timeline.append(
             SessionEvent(
@@ -12237,7 +10591,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以声明战技。")
+            raise ValueError("本局进行中才能用战技。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -12251,15 +10605,15 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前已有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前已有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         target_entry = next(
             (
                 entry
@@ -12270,7 +10624,7 @@ class SessionService:
             None,
         )
         if target_entry is None or request.target_npc_id not in combat.selected_npc_ids:
-            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
 
         attacker = self._get_participant(
             session,
@@ -12278,14 +10632,14 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督战技路径只接受人类调查员的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = session.character_states.get(attacker.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             request.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         build_comparison = compare_fighting_maneuver_builds(
             actor_strength=attacker.character.attributes.strength,
             actor_size=attacker.character.attributes.size,
@@ -12294,7 +10648,7 @@ class SessionService:
         )
         if not build_comparison.maneuver_allowed:
             raise ValueError(
-                "目标体格比调查员高出 3 或以上；按 CoC 7e 规则不能发动该战技。"
+                "对方体格太大，不能用战技。"
             )
         attack_label = "格斗（斗殴）"
         attack_target_value = self._require_character_combat_skill(
@@ -12323,19 +10677,17 @@ class SessionService:
         )
         combat.pending_investigator_npc_fighting_maneuver = pending
         subject_copy = (
-            f"（目标物件：{request.subject_label}）"
+            f"（{request.subject_label}）"
             if request.subject_label is not None
             else ""
         )
         penalty_copy = (
-            f"，承受 {build_comparison.penalty_dice} 个体格差惩罚骰"
+            f"，对方体格更大，有 {build_comparison.penalty_dice} 个惩罚骰"
             if build_comparison.penalty_dice
-            else "，无体格差惩罚骰"
+            else ""
         )
         event_text = (
-            f"{attacker.display_name} 声明对 {npc.name} 发动战技："
-            f"{effect_label}{subject_copy}{penalty_copy}；"
-            "等待 Keeper 选择该 NPC 闪避或反击。"
+            f"{attacker.display_name}对{npc.name}用战技：{effect_label}{subject_copy}{penalty_copy}。等主持人决定对方怎么防御。"
         )
         safe_payload = {
             "control_type": "investigator_npc_fighting_maneuver_declaration",
@@ -12428,16 +10780,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_fighting_maneuver_defense_operator_not_authorized",
-                message="只有本局 Keeper 可以选择 NPC 对战技的闪避或反击。",
+                message="只有本局主持人可以选择人物对战技的闪避或反击。",
                 scope="npc_fighting_maneuver_defense_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以结算战技。")
+            raise ValueError("开局之后才能处理战技。")
         if not request.response_confirmed:
-            raise ValueError("Keeper 必须明确确认这次 NPC 战技防御选择。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -12446,9 +10798,9 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_investigator_npc_fighting_maneuver
         if pending is None:
-            raise ValueError("当前没有等待 Keeper 回应的调查员战技。")
+            raise ValueError("现在没有等待主持人回应的调查员战技。")
         if pending.target_npc_id != request.npc_id:
-            raise ValueError("所选 NPC 不是当前待结算战技的目标。")
+            raise ValueError("情况变了，请刷新再选。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.actor_id,
@@ -12460,7 +10812,7 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("待结算战技必须来自明确行动的人类调查员。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = self._ensure_character_state(
             session,
             actor_id=attacker.actor_id,
@@ -12472,7 +10824,7 @@ class SessionService:
             pending.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         build_comparison = compare_fighting_maneuver_builds(
             actor_strength=attacker.character.attributes.strength,
             actor_size=attacker.character.attributes.size,
@@ -12486,7 +10838,7 @@ class SessionService:
             or pending.penalty_dice != build_comparison.penalty_dice
         ):
             raise ConflictError(
-                "战技声明的体格比较已不再匹配当前人物卡或 NPC 资料。"
+                "人物卡变了，这次战技作废，请重新来。"
             )
         current_attack_target_value = self._require_character_combat_skill(
             attacker,
@@ -12495,7 +10847,7 @@ class SessionService:
         )
         if current_attack_target_value != pending.attack_target_value:
             raise ConflictError(
-                "战技声明的格斗值已不再匹配当前人物卡；请重新声明。"
+                "人物卡变了，这次战技作废，请重新来。"
             )
         defense_label = (
             "闪避"
@@ -12630,8 +10982,11 @@ class SessionService:
                     hit_location_status=HitLocationStatus.ROLLED,
                     hit_location=hit_location,
                     final_damage=final_damage,
+                    hp_before=hp_before,
+                    hp_after=hp_after,
+                    threshold=max(1, (attacker.character.max_hit_points + 1) // 2),
+                    dying=wound.dying,
                     current_time=current_time,
-                    language=effective_language,
                 )
 
         attacker_state.last_updated_at = current_time
@@ -12639,17 +10994,16 @@ class SessionService:
         combat.current_turn_action_recorded = True
         result_copy = {
             FightingManeuverResolution.MANEUVER_SUCCESS: (
-                f"战技成功；{npc.name} 获得“{pending.effect_label}”状态。"
+                f"成功。{npc.name}现在：{pending.effect_label}。"
             ),
-            FightingManeuverResolution.MANEUVER_FAILED: "双方均未取得有效结果。",
-            FightingManeuverResolution.DODGE_SUCCESS: f"{npc.name} 闪避成功。",
+            FightingManeuverResolution.MANEUVER_FAILED: "双方都没有得手。",
+            FightingManeuverResolution.DODGE_SUCCESS: f"{npc.name}闪开了。",
             FightingManeuverResolution.COUNTERATTACK_SUCCESS: (
-                f"{npc.name} 反击成功；{attacker.display_name} 承受 {final_damage} 点伤害。"
+                f"{npc.name}反击成功，{attacker.display_name}受到 {final_damage} 点伤害。"
             ),
         }[maneuver_resolution]
         event_text = (
-            f"Keeper 结算 {attacker.display_name} 对 {npc.name} 的战技"
-            f"“{pending.effect_label}”：{result_copy}"
+            f"{attacker.display_name}对{npc.name}的战技“{pending.effect_label}”：{result_copy}"
         )
         public_defender_roll = {
             "total": dice_result.opposed_roll.total,
@@ -12787,14 +11141,14 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_fighting_maneuver_effect_operator_not_authorized",
-                message="只有本局 Keeper 可以移除 NPC 的战技状态。",
+                message="只有本局主持人可以移除人物的战技状态。",
                 scope="npc_fighting_maneuver_effect_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if not request.removal_confirmed:
-            raise ValueError("Keeper 必须明确确认移除这项战技状态。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -12813,7 +11167,7 @@ class SessionService:
             None,
         )
         if removed_effect is None:
-            raise ValueError("所选战技状态不存在或已经移除。")
+            raise ValueError("这个状态已经没有了。")
         npc_runtime.fighting_maneuver_effects = [
             effect
             for effect in npc_runtime.fighting_maneuver_effects
@@ -12821,8 +11175,7 @@ class SessionService:
         ]
         current_time = datetime.now(timezone.utc)
         event_text = (
-            f"Keeper 明确移除 {npc.name} 的战技状态："
-            f"{removed_effect.effect_label}。"
+            f"{npc.name}不再受战技影响：{removed_effect.effect_label}。"
         )
         session.timeline.append(
             SessionEvent(
@@ -12898,14 +11251,14 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="investigator_fighting_maneuver_effect_operator_not_authorized",
-                message="只有本局 Keeper 可以移除调查员的战技状态。",
+                message="只有本局主持人可以移除调查员的战技状态。",
                 scope="investigator_fighting_maneuver_effect_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if not request.removal_confirmed:
-            raise ValueError("Keeper 必须明确确认移除这项调查员战技状态。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -12933,7 +11286,7 @@ class SessionService:
             None,
         )
         if removed_effect is None:
-            raise ValueError("所选调查员战技状态不存在或已经移除。")
+            raise ValueError("这个状态已经没有了。")
         character_state.fighting_maneuver_effects = [
             effect
             for effect in character_state.fighting_maneuver_effects
@@ -12942,8 +11295,7 @@ class SessionService:
         current_time = datetime.now(timezone.utc)
         character_state.last_updated_at = current_time
         event_text = (
-            f"Keeper 明确移除 {participant.display_name} 的战技状态："
-            f"{removed_effect.effect_label}。"
+            f"{participant.display_name}不再受战技影响：{removed_effect.effect_label}。"
         )
         public_payload = {
             "control_type": "keeper_investigator_fighting_maneuver_effect_cleared",
@@ -13029,16 +11381,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_melee_defense_operator_not_authorized",
-                message="只有本局 Keeper 可以选择 NPC 的闪避或反击。",
+                message="只有本局主持人可以选择人物的闪避或反击。",
                 scope="npc_melee_defense_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以结算 NPC 近战防御。")
+            raise ValueError("开局之后才能处理人物的近战防御。")
         if not request.response_confirmed:
-            raise ValueError("Keeper 必须明确确认这次 NPC 防御选择。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -13047,9 +11399,9 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_investigator_npc_melee_attack
         if pending is None:
-            raise ValueError("当前没有等待 Keeper 回应的调查员近战攻击。")
+            raise ValueError("现在没有等待主持人回应的调查员近战攻击。")
         if pending.target_npc_id != request.npc_id:
-            raise ValueError("所选 NPC 不是当前待结算攻击的目标。")
+            raise ValueError("情况变了，请刷新再选。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.actor_id,
@@ -13061,7 +11413,7 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("待结算攻击必须来自明确行动的人类调查员。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = self._ensure_character_state(
             session,
             actor_id=attacker.actor_id,
@@ -13073,7 +11425,7 @@ class SessionService:
             pending.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         current_time = datetime.now(timezone.utc)
         exchange = self._resolve_investigator_npc_melee_exchange(
             session=session,
@@ -13107,11 +11459,10 @@ class SessionService:
         combat.current_turn_action_recorded = True
         resolution_label = self._attack_resolution_public_label(attack_resolution)
         event_text = (
-            f"Keeper 令 {npc.name} 以{defense_label}回应 "
-            f"{attacker.display_name} 的 {pending.weapon_name} 攻击：{resolution_label}"
+            f"{npc.name}{defense_label}，应对{attacker.display_name}的{pending.weapon_name}攻击：{resolution_label}"
         )
         if final_damage and damage_target_name:
-            event_text += f"；{damage_target_name} 承受 {final_damage} 点伤害"
+            event_text += f"；{damage_target_name}受到 {final_damage} 点伤害"
             if target_condition_label:
                 event_text += f"（{target_condition_label}）"
         event_text += "。"
@@ -13241,17 +11592,17 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="combat_distance_operator_not_authorized",
-                message="只有本局 Keeper 可以确认战斗距离。",
+                message="只有本局主持人可以确认战斗距离。",
                 scope="combat_distance_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以更新战斗距离。")
+            raise ValueError("本局进行中才能更新战斗距离。")
         self._require_no_active_development_phase(session, effective_language)
         if not request.distance_confirmed:
-            raise ValueError("Keeper 必须明确确认这次战斗距离更新。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -13259,24 +11610,24 @@ class SessionService:
         )
         combat = self._require_active_combat_context(session)
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应，不能改变相对距离。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应，不能改变相对距离。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
             raise ConflictError(
-                "当前仍有调查员近战攻击等待 Keeper 回应，不能改变相对距离。"
+                "先等主持人决定对方怎么防御。"
             )
         if combat.pending_investigator_npc_fighting_maneuver is not None:
             raise ConflictError(
-                "当前仍有调查员战技等待 Keeper 回应，不能改变相对距离。"
+                "先等主持人决定对方怎么防御。"
             )
         if request.npc_id not in combat.selected_npc_ids:
-            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         if (
             request.participant_actor_id not in combat.participant_actor_ids
             or request.participant_actor_id in combat.selected_npc_ids
         ):
-            raise ValueError("目标调查员不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         participant = self._get_participant(
             session,
             request.participant_actor_id,
@@ -13287,7 +11638,7 @@ class SessionService:
             request.npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
 
         current_time = datetime.now(timezone.utc)
         participant_distances = combat.participant_npc_distance_feet.setdefault(
@@ -13310,8 +11661,7 @@ class SessionService:
                 self._clear_character_firearm_aim(participant_state)
                 aim_cleared = True
         event_text = (
-            f"Keeper 确认 {participant.display_name} 与 {npc.name} 的当前距离为 "
-            f"{request.distance_feet} 英尺。"
+            f"{participant.display_name}和{npc.name}现在相距 {request.distance_feet} 英尺。"
         )
         if aim_cleared:
             event_text += " 因相对位置改变，双方相关枪械瞄准已清除。"
@@ -13361,7 +11711,7 @@ class SessionService:
             language=effective_language,
         )
         return KeeperCombatNpcDistanceResponse(
-            message=f"已确认 {participant.display_name} 与 {npc.name} 的战斗距离。",
+            message=f"{participant.display_name}和{npc.name}的距离记下了。",
             session_id=session.session_id,
             state_version=session.state_version,
             language_preference=effective_language,
@@ -13392,19 +11742,19 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="combat_sweep_transition_operator_not_authorized",
-                message="只有本局 Keeper 可以确认扫射射界与目标间距。",
+                message="只有本局主持人可以确认扫射射界与目标间距。",
                 scope="combat_sweep_transition_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以更新扫射目标间距。")
+            raise ValueError("本局进行中才能更新扫射目标间距。")
         self._require_no_active_development_phase(session, effective_language)
         if not request.distance_confirmed:
-            raise ValueError("Keeper 必须明确确认这次目标间距更新。")
+            raise ValueError("没有保存，请再确认一次。")
         if not request.within_sweep_arc_confirmed:
-            raise ValueError("Keeper 必须确认两个目标位于该射手的同一 60° 射界。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -13427,9 +11777,9 @@ class SessionService:
         )
         shooter_actor_id = request.shooter_actor_id
         if first_target_actor_id == second_target_actor_id:
-            raise ValueError("扫射转移事实必须引用两个不同目标。")
+            raise ValueError("请选两个不同的目标。")
         if shooter_actor_id in {first_target_actor_id, second_target_actor_id}:
-            raise ValueError("扫射射手不能同时作为目标。")
+            raise ValueError("不能扫射自己。")
         participant_ids = set(combat.participant_actor_ids)
         if any(
             actor_id not in participant_ids
@@ -13439,15 +11789,15 @@ class SessionService:
                 second_target_actor_id,
             )
         ):
-            raise ValueError("扫射转移事实必须引用当前战斗顺序中的行动者。")
+            raise ValueError("请选正在战斗的人。")
         selected_npc_ids = set(combat.selected_npc_ids)
         shooter_is_npc = shooter_actor_id in selected_npc_ids
         first_target_is_npc = first_target_actor_id in selected_npc_ids
         second_target_is_npc = second_target_actor_id in selected_npc_ids
         if first_target_is_npc != second_target_is_npc:
-            raise ValueError("扫射转移的两个目标必须同为调查员或同为 NPC。")
+            raise ValueError("两个目标要在同一边。")
         if shooter_is_npc == first_target_is_npc:
-            raise ValueError("扫射射手必须与两个目标处于战斗顺序的相对阵营。")
+            raise ValueError("不能扫射自己这边的人。")
 
         if shooter_is_npc:
             shooter_npc, _profile, shooter_runtime = self._require_combat_npc(
@@ -13455,7 +11805,7 @@ class SessionService:
                 shooter_actor_id,
             )
             if shooter_runtime.combat_status == NpcCombatStatus.DEFEATED:
-                raise ConflictError(f"{shooter_npc.name} 已失去战斗能力。")
+                raise ConflictError(f"{shooter_npc.name}已经倒下了。")
             shooter_actor_name = shooter_npc.name
             first_target = self._get_participant(
                 session,
@@ -13485,9 +11835,9 @@ class SessionService:
                 second_target_actor_id,
             )
             if first_runtime.combat_status == NpcCombatStatus.DEFEATED:
-                raise ConflictError(f"{first_npc.name} 已失去战斗能力。")
+                raise ConflictError(f"{first_npc.name}已经倒下了。")
             if second_runtime.combat_status == NpcCombatStatus.DEFEATED:
-                raise ConflictError(f"{second_npc.name} 已失去战斗能力。")
+                raise ConflictError(f"{second_npc.name}已经倒下了。")
             first_target_actor_name = first_npc.name
             second_target_actor_name = second_npc.name
 
@@ -13519,17 +11869,15 @@ class SessionService:
         combat.sweep_transition_facts.sort(key=lambda item: item.fact_key)
         transition_rounds = automatic_fire_transition_rounds(request.distance_feet)
         event_text = (
-            f"Keeper 确认以 {shooter_actor_name} 为射手时，"
-            f"{first_target_actor_name} 与 {second_target_actor_name} 位于同一 60° 射界，"
-            f"目标间距 {request.distance_feet} 英尺；转移枪口浪费 "
-            f"{transition_rounds} 发弹药。"
+            f"{shooter_actor_name}可以一起扫射{first_target_actor_name}和{second_target_actor_name}：两人相距 {request.distance_feet} 英尺，转向会浪费 {transition_rounds} 发。"
         )
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
                 actor_id=request.operator_id,
                 actor_type=ActorType.KEEPER,
-                **scene_event_audience(session),
+                **({"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
+                   if shooter_is_npc else scene_event_audience(session)),
                 text=event_text,
                 structured_payload={
                     "control_type": "keeper_combat_sweep_transition",
@@ -13578,8 +11926,7 @@ class SessionService:
         )
         return KeeperCombatSweepTransitionResponse(
             message=(
-                f"已确认 {shooter_actor_name} 对 {first_target_actor_name}、"
-                f"{second_target_actor_name} 的扫射转移事实。"
+                f"{shooter_actor_name}可以一起扫射{first_target_actor_name}和{second_target_actor_name}。"
             ),
             session_id=session.session_id,
             state_version=session.state_version,
@@ -13609,7 +11956,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以执行战斗行动。")
+            raise ValueError("开场之后才能战斗。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -13623,23 +11970,23 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if request.target_npc_id not in combat.selected_npc_ids:
-            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         if self._combat_distance_feet(
             combat,
             participant_actor_id=current_entry.actor_id,
             npc_id=request.target_npc_id,
         ) is None:
-            raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
+            raise ValueError("还不知道有多远，请主持人先定下距离。")
 
         participant = self._get_participant(
             session,
@@ -13647,7 +11994,7 @@ class SessionService:
             language=effective_language,
         )
         if participant.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         character_state = session.character_states.get(participant.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             participant,
@@ -13655,17 +12002,17 @@ class SessionService:
             request.weapon_id,
         )
         if weapon_state.malfunctioned:
-            raise ConflictError("故障武器不能用于瞄准；必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if weapon_state.loaded_ammo <= 0:
-            raise ConflictError("该武器当前没有已装填弹药。")
+            raise ConflictError("枪里没有子弹了，先装弹。")
         npc, _profile, npc_runtime = self._require_combat_npc(
             session,
             request.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         if weapon_state.aimed_target_npc_id == npc.npc_id:
-            raise ConflictError("该武器已经瞄准这个目标；下一行动可射击或改做其他行动。")
+            raise ConflictError("已经瞄准了，下一次可以开枪。")
 
         current_time = datetime.now(timezone.utc)
         self._clear_character_firearm_aim(character_state)
@@ -13673,8 +12020,7 @@ class SessionService:
         weapon_state.last_updated_at = current_time
         combat.current_turn_action_recorded = True
         event_text = (
-            f"{participant.display_name} 用一个完整行动以 {weapon.name} 瞄准 {npc.name}；"
-            "若下一次以同一武器射击同一目标，第一枪获得 1 个奖励骰。"
+            f"{participant.display_name}用{weapon.name}瞄准{npc.name}。下一次用它打同一个目标，第一枪有 1 个奖励骰。"
         )
         session.timeline.append(
             SessionEvent(
@@ -13741,7 +12087,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以执行战斗行动。")
+            raise ValueError("开场之后才能战斗。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -13755,24 +12101,24 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if request.target_npc_id not in combat.selected_npc_ids:
-            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         distance_feet = self._combat_distance_feet(
             combat,
             participant_actor_id=current_entry.actor_id,
             npc_id=request.target_npc_id,
         )
         if distance_feet is None:
-            raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
+            raise ValueError("还不知道有多远，请主持人先定下距离。")
 
         attacker = self._get_participant(
             session,
@@ -13780,7 +12126,7 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = session.character_states.get(attacker.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             attacker,
@@ -13788,22 +12134,22 @@ class SessionService:
             request.weapon_id,
         )
         if weapon_state.malfunctioned:
-            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if weapon_state.loaded_ammo <= 0:
-            raise ConflictError("该武器当前没有已装填弹药。")
+            raise ConflictError("枪里没有子弹了，先装弹。")
         max_shots = resolve_firearm_max_shots_per_round(weapon.attacks_per_round)
         if request.shot_count > max_shots:
             raise ValueError(
                 f"人物卡每轮栏只允许这件武器最多射击 {max_shots} 发。"
             )
         if request.shot_count > weapon_state.loaded_ammo:
-            raise ConflictError("弹仓内没有足够弹药完成所选射击次数。")
+            raise ConflictError("弹仓里的子弹不够。")
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             request.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
 
         skill_value = resolve_investigator_firearm_skill_value(
             skill_name=weapon.skill_name,
@@ -13893,24 +12239,22 @@ class SessionService:
             else f"连续射击（请求 {request.shot_count} 发，实际 {shots_fired} 发）"
         )
         result_label = f"{hit_count} 发命中" if request.shot_count > 1 else (
-            "命中" if success else "未命中"
+            "打中了" if success else "没打中"
         )
         if malfunctioned:
-            result_label += "，武器故障"
+            result_label += "，枪卡壳了"
         event_text = (
-            f"{attacker.display_name} 使用 {weapon.name} 向 {npc.name} {action_label}："
-            f"{result_label}"
+            f"{attacker.display_name}用{weapon.name}向{npc.name}{action_label}：{result_label}"
         )
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
         if aim_bonus_used:
-            event_text += "；首枪使用瞄准奖励"
+            event_text += "；第一枪有瞄准奖励"
         if attack_parameters.damage_range_maximum_yards is not None:
             event_text += (
-                f"；按 {attack_parameters.damage_range_maximum_yards} 码档"
-                f"结算 {selected_damage_expression} 伤害"
+                f"；这个距离的伤害是 {selected_damage_expression}"
             )
-        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -14037,7 +12381,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以执行自动射击。")
+            raise ValueError("开场之后才能战斗。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -14051,24 +12395,24 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if request.target_npc_id not in combat.selected_npc_ids:
-            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         distance_feet = self._combat_distance_feet(
             combat,
             participant_actor_id=current_entry.actor_id,
             npc_id=request.target_npc_id,
         )
         if distance_feet is None:
-            raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
+            raise ValueError("还不知道有多远，请主持人先定下距离。")
 
         attacker = self._get_participant(
             session,
@@ -14076,7 +12420,7 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("自动射击只接受人类调查员本人的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = session.character_states.get(attacker.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             attacker,
@@ -14084,9 +12428,9 @@ class SessionService:
             request.weapon_id,
         )
         if weapon_state.malfunctioned:
-            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if request.rounds_to_fire > weapon_state.loaded_ammo:
-            raise ConflictError("弹仓内没有足够弹药完成所声明的自动射击。")
+            raise ConflictError("弹仓里的子弹不够。")
 
         automatic_skill_name = resolve_automatic_fire_skill_name(
             card_skill_name=weapon.skill_name,
@@ -14113,7 +12457,7 @@ class SessionService:
             request.target_npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         attack_parameters = resolve_firearm_attack_parameters(
             distance_feet=distance_feet,
             base_range_yards=weapon.base_range_yards,
@@ -14223,21 +12567,20 @@ class SessionService:
         mode_label = (
             f"{request.rounds_to_fire} 发短点射"
             if request.firing_mode == FirearmFiringMode.BURST
-            else f"声明 {request.rounds_to_fire} 发全自动射击"
+            else f"{request.rounds_to_fire} 发全自动射击"
         )
         event_text = (
-            f"{attacker.display_name} 使用 {weapon.name} 向 {npc.name} {mode_label}："
-            f"实际发射 {rounds_fired} 发，{hit_count} 发命中"
+            f"{attacker.display_name}用{weapon.name}向{npc.name}{mode_label}：打出 {rounds_fired} 发，命中 {hit_count} 发"
         )
         if impaling_hit_count:
-            event_text += f"（其中 {impaling_hit_count} 发按贯穿伤害结算）"
+            event_text += f"（{impaling_hit_count} 发贯穿）"
         if malfunctioned:
-            event_text += "，随后武器故障"
+            event_text += "，然后枪卡壳了"
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
         if aim_bonus_used:
-            event_text += "；第一阵齐射使用瞄准奖励"
-        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+            event_text += "；第一阵有瞄准奖励"
+        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         public_payload = {
             "control_type": "investigator_npc_automatic_fire",
             "target_npc_id": npc.npc_id,
@@ -14368,7 +12711,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以执行多目标全自动扫射。")
+            raise ValueError("开场之后才能战斗。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -14382,7 +12725,7 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if any(
             pending is not None
             for pending in (
@@ -14392,7 +12735,7 @@ class SessionService:
                 combat.pending_investigator_npc_fighting_maneuver,
             )
         ):
-            raise ConflictError("当前仍有战斗行动等待回应，不能执行多目标扫射。")
+            raise ConflictError("还有攻击没处理完，先处理它。")
 
         attacker = self._get_participant(
             session,
@@ -14400,7 +12743,7 @@ class SessionService:
             language=effective_language,
         )
         if attacker.kind != ParticipantKind.HUMAN:
-            raise PermissionError("多目标扫射只接受人类调查员本人的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         attacker_state = session.character_states.get(attacker.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             attacker,
@@ -14408,7 +12751,7 @@ class SessionService:
             request.weapon_id,
         )
         if weapon_state.malfunctioned:
-            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
 
         automatic_skill_name = resolve_automatic_fire_skill_name(
             card_skill_name=weapon.skill_name,
@@ -14426,7 +12769,7 @@ class SessionService:
         rate_profile = parse_firearm_rate_profile(weapon.attacks_per_round)
         target_ids = [target.target_npc_id for target in request.targets]
         if any(target_id not in combat.selected_npc_ids for target_id in target_ids):
-            raise ValueError("扫射目标必须全部位于当前战斗顺序中。")
+            raise ValueError("扫射目标要全部位于战斗顺序中。")
 
         transition_distances: list[int] = []
         for first_target_id, second_target_id in zip(
@@ -14441,7 +12784,7 @@ class SessionService:
             )
             if distance is None:
                 raise ValueError(
-                    "Keeper 尚未确认相邻扫射目标的目标间距与同一 60° 射界。"
+                    "主持人还没确认相邻扫射目标的目标间距与同一 60° 射界。"
                 )
             transition_distances.append(distance)
         sweep_plan = build_automatic_fire_sweep_plan(
@@ -14455,7 +12798,7 @@ class SessionService:
         )
         if sweep_plan.total_rounds > weapon_state.loaded_ammo:
             raise ConflictError(
-                "弹仓内没有足够弹药完成所有齐射与转移枪口耗弹。"
+                "弹仓里的子弹不够。"
             )
 
         prepared_targets: dict[str, dict[str, Any]] = {}
@@ -14466,13 +12809,13 @@ class SessionService:
                 npc_id=target_plan.target_id,
             )
             if distance_feet is None:
-                raise ValueError("Keeper 尚未确认某个扫射目标与射手的当前距离。")
+                raise ValueError("还不知道有多远，请主持人先定下距离。")
             npc, profile, npc_runtime = self._require_combat_npc(
                 session,
                 target_plan.target_id,
             )
             if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-                raise ConflictError(f"{npc.name} 已失去战斗能力。")
+                raise ConflictError(f"{npc.name}已经倒下了。")
             attack_parameters = resolve_firearm_attack_parameters(
                 distance_feet=distance_feet,
                 base_range_yards=weapon.base_range_yards,
@@ -14657,23 +13000,21 @@ class SessionService:
         combat.current_turn_action_recorded = True
         rounds_expended = rounds_fired + transition_rounds_wasted
         target_summary = "；".join(
-            f"{target.target_npc_name}：{target.hit_count} 发命中、"
+            f"{target.target_npc_name}：命中 {target.hit_count} 发，"
             f"{target.final_damage} 点伤害（{target.target_condition_label}）"
             + (f"，{target.skipped_reason}" if target.skipped_reason else "")
             for target in target_results
         )
         event_text = (
-            f"{attacker.display_name} 使用 {weapon.name} 依次扫射 "
-            f"{'、'.join(target.target_npc_name for target in target_results)}："
-            f"向目标分配 {sweep_plan.allocated_rounds} 发，转移枪口浪费 "
-            f"{transition_rounds_wasted} 发，实际总耗弹 {rounds_expended} 发；"
-            f"{target_summary}"
+            f"{attacker.display_name}用{weapon.name}扫射，打掉 {rounds_expended} 发"
+            + (f"（转向浪费 {transition_rounds_wasted} 发）" if transition_rounds_wasted else "")
+            + f"。{target_summary}"
         )
         if malfunctioned:
-            event_text += "；武器在扫射中故障"
+            event_text += "；枪卡壳了"
         if aim_bonus_used:
-            event_text += "；第一目标的第一阵齐射使用瞄准奖励"
-        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+            event_text += "；第一阵有瞄准奖励"
+        event_text += f"；弹仓还剩 {weapon_state.loaded_ammo} 发。"
         public_target_results = [
             {
                 "target_npc_id": target.target_npc_id,
@@ -14814,7 +13155,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以执行战斗行动。")
+            raise ValueError("开场之后才能战斗。")
         self._require_no_active_development_phase(session, effective_language)
         expected_version = self._resolve_mutation_expected_version(
             session,
@@ -14828,22 +13169,22 @@ class SessionService:
             actor_kind=CombatActorKind.INVESTIGATOR,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+            raise ConflictError("这一轮已经行动过了，等主持人换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         participant = self._get_participant(
             session,
             current_entry.actor_id,
             language=effective_language,
         )
         if participant.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+            raise PermissionError("这要由玩家自己来做。")
         character_state = session.character_states.get(participant.actor_id)
         weapon, weapon_state = self._require_character_weapon(
             participant,
@@ -14851,11 +13192,11 @@ class SessionService:
             request.weapon_id,
         )
         if weapon_state.malfunctioned:
-            raise ConflictError("故障武器不能通过装填恢复；必须由 Keeper 按具体武器规则处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         available_space = weapon.magazine_capacity - weapon_state.loaded_ammo
         rounds_loaded = min(available_space, weapon_state.reserve_ammo)
         if rounds_loaded <= 0:
-            raise ConflictError("该武器无需装填，或人物卡没有登记可用备用弹药。")
+            raise ConflictError("不用装弹，或没有备用子弹了。")
 
         current_time = datetime.now(timezone.utc)
         self._clear_character_firearm_aim(character_state)
@@ -14864,8 +13205,7 @@ class SessionService:
         weapon_state.last_updated_at = current_time
         combat.current_turn_action_recorded = True
         event_text = (
-            f"{participant.display_name} 用一个完整行动为 {weapon.name} 装填 "
-            f"{rounds_loaded} 发；弹仓 {weapon_state.loaded_ammo}/{weapon.magazine_capacity}，"
+            f"{participant.display_name}给{weapon.name}装了 {rounds_loaded} 发：弹仓 {weapon_state.loaded_ammo}/{weapon.magazine_capacity}，"
             f"备用 {weapon_state.reserve_ammo} 发。"
         )
         session.timeline.append(
@@ -14949,16 +13289,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_attack_operator_not_authorized",
-                message="只有本局 Keeper 可以声明 NPC 攻击。",
+                message="只有主持人能让人物攻击。",
                 scope="npc_attack_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以声明 NPC 攻击。")
+            raise ValueError("开场以后才能让人物攻击。")
         if not request.declaration_confirmed:
-            raise ValueError("Keeper 必须明确确认这次 NPC 攻击声明。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -14971,30 +13311,30 @@ class SessionService:
             actor_kind=CombatActorKind.NPC,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前 NPC 行动位已经完成。")
+            raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前已有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前已有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前已有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前已有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         target = self._get_participant(
             session,
             request.target_actor_id,
             language=effective_language,
         )
         if target.kind != ParticipantKind.HUMAN:
-            raise ValueError("NPC 攻击必须指向可亲自回应的人类调查员。")
+            raise ValueError("人物攻击要指向可亲自回应的人类调查员。")
         if (
             target.actor_id not in combat.participant_actor_ids
             or target.actor_id in combat.selected_npc_ids
         ):
-            raise ValueError("目标调查员不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         firearm_profile: ScenarioNpcFirearmProfile | None = None
         weapon_id: str | None = None
         distance_feet: int | None = None
@@ -15003,11 +13343,11 @@ class SessionService:
         if request.attack_mode == NpcAttackMode.FIREARM:
             firearm_profile = profile.firearm_profile
             if firearm_profile is None:
-                raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+                raise ValueError(f"{npc.name}没有枪械资料，请先在人物资料里填好。")
             if npc_runtime.firearm_malfunctioned:
                 raise ConflictError(f"{npc.name} 的 {firearm_profile.name} 已故障。")
             if npc_runtime.firearm_loaded_ammo is None:
-                raise ValueError("NPC 枪械弹药状态尚未初始化。")
+                raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
             if npc_runtime.firearm_loaded_ammo <= 0:
                 raise ConflictError(f"{npc.name} 的 {firearm_profile.name} 已无装填弹药。")
             rate_profile = parse_firearm_rate_profile(
@@ -15019,10 +13359,10 @@ class SessionService:
                 )
                 if request.shot_count > max_shots:
                     raise ValueError(
-                        f"剧本复核的每轮栏只允许这件武器最多射击 {max_shots} 发。"
+                        f"这件武器一轮最多打 {max_shots} 发。"
                     )
                 if request.shot_count > npc_runtime.firearm_loaded_ammo:
-                    raise ConflictError("弹仓内没有足够弹药完成所选 NPC 射击次数。")
+                    raise ConflictError("弹仓里的子弹不够。")
             else:
                 automatic_rounds = request.automatic_rounds or 0
                 automatic_skill = resolve_reviewed_automatic_fire_skill(
@@ -15043,14 +13383,14 @@ class SessionService:
                     rate_profile=rate_profile,
                 )
                 if automatic_rounds > npc_runtime.firearm_loaded_ammo:
-                    raise ConflictError("弹仓内没有足够弹药完成所声明的 NPC 自动射击。")
+                    raise ConflictError("弹仓里的子弹不够。")
             distance_feet = self._combat_distance_feet(
                 combat,
                 participant_actor_id=target.actor_id,
                 npc_id=npc.npc_id,
             )
             if distance_feet is None:
-                raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
+                raise ValueError("还不知道有多远，请主持人先定下距离。")
             resolve_firearm_attack_parameters(
                 distance_feet=distance_feet,
                 base_range_yards=firearm_profile.base_range_yards,
@@ -15060,7 +13400,7 @@ class SessionService:
             weapon_id = firearm_profile.weapon_id
             attack_label = firearm_profile.name
         elif request.shot_count != 1:
-            raise ValueError("NPC 近战攻击不能声明枪械射击发数。")
+            raise ValueError("近战攻击不用填发数。")
         target_state = self._ensure_character_state(
             session,
             actor_id=target.actor_id,
@@ -15068,7 +13408,7 @@ class SessionService:
             language=effective_language,
         )
         if target_state.death_confirmed or target_state.is_unconscious:
-            raise ValueError("目标调查员当前无法回应这次攻击。")
+            raise ValueError("目标调查员现在不能回应这次攻击。")
 
         current_time = datetime.now(timezone.utc)
         aim_bonus_applies = (
@@ -15106,16 +13446,13 @@ class SessionService:
                     else f"连续射击 {request.shot_count} 发"
                 )
             event_text = (
-                f"Keeper 声明 {npc.name} 使用 {attack_label} 向 "
-                f"{target.display_name} {firearm_action_label}；"
-                "目标调查员请选择是否卧倒寻找掩护。"
+                f"{npc.name}用{attack_label}向{target.display_name}{firearm_action_label}。{target.display_name}要决定卧不卧倒。"
             )
             if aim_bonus_applies:
                 event_text += " 首枪使用上一行动建立的瞄准奖励。"
         else:
             event_text = (
-                f"Keeper 声明 {npc.name} 向 {target.display_name} 发起"
-                f"{attack_label}；目标调查员请选择闪避或反击。"
+                f"{npc.name}用{attack_label}攻击{target.display_name}。{target.display_name}要选择闪避或反击。"
             )
         session.timeline.append(
             SessionEvent(
@@ -15229,16 +13566,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_automatic_fire_sweep_operator_not_authorized",
-                message="只有本局 Keeper 可以声明 NPC 多目标扫射。",
+                message="只有主持人能让人物扫射。",
                 scope="npc_automatic_fire_sweep_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以声明 NPC 多目标扫射。")
+            raise ValueError("开场以后才能让人物扫射。")
         if not request.declaration_confirmed:
-            raise ValueError("Keeper 必须明确确认这次 NPC 多目标扫射声明。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -15251,7 +13588,7 @@ class SessionService:
             actor_kind=CombatActorKind.NPC,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前 NPC 行动位已经完成。")
+            raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if any(
             pending is not None
             for pending in (
@@ -15261,18 +13598,18 @@ class SessionService:
                 combat.pending_investigator_npc_fighting_maneuver,
             )
         ):
-            raise ConflictError("当前仍有战斗行动等待回应，不能声明 NPC 多目标扫射。")
+            raise ConflictError("还有攻击没处理完，先处理它。")
 
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         firearm = profile.firearm_profile
         if firearm is None:
-            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+            raise ValueError(f"{npc.name}没有枪械资料，请先在人物资料里填好。")
         if npc_runtime.firearm_malfunctioned:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 已故障。")
         if npc_runtime.firearm_loaded_ammo is None:
-            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
 
         rate_profile = parse_firearm_rate_profile(firearm.attacks_per_round)
         automatic_skill = resolve_reviewed_automatic_fire_skill(
@@ -15293,7 +13630,7 @@ class SessionService:
             )
             if distance is None:
                 raise ValueError(
-                    "Keeper 尚未确认相邻调查员的目标间距与同一 60° 射界。"
+                    "主持人还没确认相邻调查员的目标间距与同一 60° 射界。"
                 )
             transition_distances.append(distance)
         sweep_plan = build_automatic_fire_sweep_plan(
@@ -15306,7 +13643,7 @@ class SessionService:
             rate_profile=rate_profile,
         )
         if sweep_plan.total_rounds > npc_runtime.firearm_loaded_ammo:
-            raise ConflictError("弹仓内没有足够弹药完成全部齐射与转移枪口耗弹。")
+            raise ConflictError("弹仓里的子弹不够。")
 
         current_time = datetime.now(timezone.utc)
         pending_targets: list[PendingNpcAutomaticFireSweepTarget] = []
@@ -15317,12 +13654,12 @@ class SessionService:
                 language=effective_language,
             )
             if target.kind != ParticipantKind.HUMAN:
-                raise ValueError("NPC 多目标扫射必须指向可亲自回应的人类调查员。")
+                raise ValueError("人物多目标扫射要指向可亲自回应的人类调查员。")
             if (
                 target.actor_id not in combat.participant_actor_ids
                 or target.actor_id in combat.selected_npc_ids
             ):
-                raise ValueError("扫射目标调查员不在当前战斗顺序中。")
+                raise ValueError("目标不在这场战斗里。")
             target_state = self._ensure_character_state(
                 session,
                 actor_id=target.actor_id,
@@ -15330,14 +13667,14 @@ class SessionService:
                 language=effective_language,
             )
             if target_state.death_confirmed or target_state.is_unconscious:
-                raise ValueError(f"{target.display_name} 当前无法回应这次扫射。")
+                raise ValueError(f"{target.display_name} 现在不能回应这次扫射。")
             distance_feet = self._combat_distance_feet(
                 combat,
                 participant_actor_id=target.actor_id,
                 npc_id=npc.npc_id,
             )
             if distance_feet is None:
-                raise ValueError("Keeper 尚未确认某个扫射目标与 NPC 的当前距离。")
+                raise ValueError("还不知道有多远，请主持人先定下距离。")
             resolve_firearm_attack_parameters(
                 distance_feet=distance_feet,
                 base_range_yards=firearm.base_range_yards,
@@ -15389,9 +13726,7 @@ class SessionService:
             for target in pending_targets
         )
         event_text = (
-            f"Keeper 声明 {npc.name} 使用 {firearm.name} 依次扫射 {target_summary}；"
-            f"目标间转移计划耗弹 {sweep_plan.transition_rounds} 发。"
-            "每名目标调查员须本人独立选择是否卧倒；全部回应前不会掷攻击骰、扣弹或结算伤害。"
+            f"{npc.name}用{firearm.name}扫射{target_summary}。每个人先决定要不要卧倒，然后才掷骰。"
         )
         if aim_bonus_applies:
             event_text += " 第一目标的第一阵齐射使用上一行动建立的瞄准奖励。"
@@ -15490,17 +13825,17 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_fighting_maneuver_operator_not_authorized",
-                message="只有本局 Keeper 可以声明 NPC 战技。",
+                message="只有主持人能让人物用战技。",
                 scope="npc_fighting_maneuver_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以声明 NPC 战技。")
+            raise ValueError("开场以后才能让人物用战技。")
         self._require_no_active_development_phase(session, effective_language)
         if not request.declaration_confirmed:
-            raise ValueError("Keeper 必须明确确认这次 NPC 战技声明。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -15513,31 +13848,31 @@ class SessionService:
             actor_kind=CombatActorKind.NPC,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前 NPC 行动位已经完成。")
+            raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前已有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前已有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前已有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前已有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
 
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         target = self._get_participant(
             session,
             request.target_actor_id,
             language=effective_language,
         )
         if target.kind != ParticipantKind.HUMAN:
-            raise ValueError("NPC 战技必须指向可亲自回应的人类调查员。")
+            raise ValueError("人物战技要指向可亲自回应的人类调查员。")
         if (
             target.actor_id not in combat.participant_actor_ids
             or target.actor_id in combat.selected_npc_ids
         ):
-            raise ValueError("目标调查员不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         target_state = self._ensure_character_state(
             session,
             actor_id=target.actor_id,
@@ -15545,7 +13880,7 @@ class SessionService:
             language=effective_language,
         )
         if target_state.death_confirmed or target_state.is_unconscious:
-            raise ValueError("目标调查员当前无法回应这次战技。")
+            raise ValueError("目标调查员现在不能回应这次战技。")
         build_comparison = compare_fighting_maneuver_builds(
             actor_strength=profile.strength,
             actor_size=profile.size,
@@ -15554,7 +13889,7 @@ class SessionService:
         )
         if not build_comparison.maneuver_allowed:
             raise ValueError(
-                "目标调查员体格比 NPC 高出 3 或以上；按 CoC 7e 规则不能发动该战技。"
+                "调查员体格太大，不能用战技。"
             )
 
         current_time = datetime.now(timezone.utc)
@@ -15576,19 +13911,17 @@ class SessionService:
         )
         combat.pending_npc_fighting_maneuver = pending
         subject_copy = (
-            f"（目标物件：{request.subject_label}）"
+            f"（{request.subject_label}）"
             if request.subject_label is not None
             else ""
         )
         penalty_copy = (
-            f"，承受 {build_comparison.penalty_dice} 个体格差惩罚骰"
+            f"，对方体格更大，有 {build_comparison.penalty_dice} 个惩罚骰"
             if build_comparison.penalty_dice
-            else "，无体格差惩罚骰"
+            else ""
         )
         event_text = (
-            f"Keeper 声明 {npc.name} 对 {target.display_name} 发动战技："
-            f"{effect_label}{subject_copy}{penalty_copy}；"
-            "目标调查员请选择闪避或反击。"
+            f"{npc.name}对{target.display_name}用战技：{effect_label}{subject_copy}{penalty_copy}。{target.display_name}要选择闪避或反击。"
         )
         safe_payload = {
             "control_type": "keeper_npc_fighting_maneuver_declaration",
@@ -15669,16 +14002,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_firearm_aim_operator_not_authorized",
-                message="只有本局 Keeper 可以确认 NPC 枪械瞄准。",
+                message="只有本局主持人可以确认人物枪械瞄准。",
                 scope="npc_firearm_aim_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以确认 NPC 枪械瞄准。")
+            raise ValueError("本局进行中才能确认人物枪械瞄准。")
         if not request.aim_confirmed:
-            raise ValueError("Keeper 必须明确确认 NPC 用本回合瞄准。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -15691,45 +14024,45 @@ class SessionService:
             actor_kind=CombatActorKind.NPC,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前 NPC 行动位已经完成。")
+            raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         firearm = profile.firearm_profile
         if firearm is None:
-            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+            raise ValueError(f"{npc.name}没有枪械资料，请先在人物资料里填好。")
         if npc_runtime.firearm_malfunctioned:
-            raise ConflictError("故障武器不能用于瞄准，需先完成排障。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if npc_runtime.firearm_loaded_ammo is None:
-            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
         if npc_runtime.firearm_loaded_ammo <= 0:
-            raise ConflictError("没有装填弹药的 NPC 枪械不能用于瞄准。")
+            raise ConflictError("没有装填弹药的人物枪械不能用于瞄准。")
         target = self._get_participant(
             session,
             request.target_actor_id,
             language=effective_language,
         )
         if target.kind != ParticipantKind.HUMAN:
-            raise ValueError("NPC 枪械瞄准必须指向可亲自回应的人类调查员。")
+            raise ValueError("人物枪械瞄准要指向可亲自回应的人类调查员。")
         if (
             target.actor_id not in combat.participant_actor_ids
             or target.actor_id in combat.selected_npc_ids
         ):
-            raise ValueError("目标调查员不在当前战斗顺序中。")
+            raise ValueError("目标不在这场战斗里。")
         if self._combat_distance_feet(
             combat,
             participant_actor_id=target.actor_id,
             npc_id=npc.npc_id,
         ) is None:
-            raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
+            raise ValueError("还不知道有多远，请主持人先定下距离。")
         target_state = self._ensure_character_state(
             session,
             actor_id=target.actor_id,
@@ -15737,16 +14070,15 @@ class SessionService:
             language=effective_language,
         )
         if target_state.death_confirmed or target_state.is_unconscious:
-            raise ValueError("目标调查员当前不能作为瞄准目标。")
+            raise ValueError("不能瞄准这个人。")
         if npc_runtime.firearm_aimed_target_actor_id == target.actor_id:
-            raise ConflictError("该 NPC 枪械已经瞄准这个目标。")
+            raise ConflictError("这个人物 枪械已经瞄准这个目标。")
 
         current_time = datetime.now(timezone.utc)
         npc_runtime.firearm_aimed_target_actor_id = target.actor_id
         combat.current_turn_action_recorded = True
         event_text = (
-            f"Keeper 确认 {npc.name} 用一个完整行动以 {firearm.name} 瞄准 "
-            f"{target.display_name}；若下一次射击同一目标，首枪获得 1 个奖励骰。"
+            f"{npc.name}用{firearm.name}瞄准{target.display_name}。下一次打同一个人，第一枪有 1 个奖励骰。"
         )
         public_payload = {
             "control_type": "keeper_npc_firearm_aim",
@@ -15822,16 +14154,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_firearm_reload_operator_not_authorized",
-                message="只有本局 Keeper 可以确认 NPC 枪械装填。",
+                message="只有本局主持人可以确认人物枪械装填。",
                 scope="npc_firearm_reload_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以确认 NPC 枪械装填。")
+            raise ValueError("本局进行中才能确认人物枪械装填。")
         if not request.reload_confirmed:
-            raise ValueError("Keeper 必须明确确认 NPC 用本回合装填枪械。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -15844,39 +14176,39 @@ class SessionService:
             actor_kind=CombatActorKind.NPC,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前 NPC 行动位已经完成。")
+            raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         firearm = profile.firearm_profile
         if firearm is None:
-            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+            raise ValueError(f"{npc.name}没有枪械资料，请先在人物资料里填好。")
         if npc_runtime.firearm_malfunctioned:
-            raise ConflictError("故障武器不能通过装填恢复，需按故障规则另行处理。")
+            raise ConflictError("这把枪卡壳了，先排除故障。")
         if (
             npc_runtime.firearm_loaded_ammo is None
             or npc_runtime.firearm_reserve_ammo is None
         ):
-            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
         available_space = firearm.magazine_capacity - npc_runtime.firearm_loaded_ammo
         rounds_loaded = min(available_space, npc_runtime.firearm_reserve_ammo)
         if rounds_loaded <= 0:
-            raise ConflictError("该 NPC 枪械无需装填，或已没有登记的备用弹药。")
+            raise ConflictError("不用装弹，或没有备用子弹了。")
 
         current_time = datetime.now(timezone.utc)
         self._clear_npc_firearm_aim(npc_runtime)
         npc_runtime.firearm_loaded_ammo += rounds_loaded
         npc_runtime.firearm_reserve_ammo -= rounds_loaded
         combat.current_turn_action_recorded = True
-        event_text = f"Keeper 确认 {npc.name} 用一个完整行动为 {firearm.name} 装填。"
+        event_text = f"{npc.name}给{firearm.name}装填了子弹。"
         public_payload = {
             "control_type": "keeper_npc_firearm_reload",
             "npc_id": npc.npc_id,
@@ -15954,16 +14286,16 @@ class SessionService:
             language=effective_language,
             error_detail=build_session_action_error_detail(
                 code="npc_firearm_repair_operator_not_authorized",
-                message="只有本局 Keeper 可以确认 NPC 排除枪械故障。",
+                message="只有本局主持人可以确认人物排除枪械故障。",
                 scope="npc_firearm_repair_operator",
                 session_id=session.session_id,
                 operator_id=request.operator_id,
             ),
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以排除 NPC 枪械故障。")
+            raise ValueError("本局进行中才能排除人物枪械故障。")
         if not request.repair_confirmed:
-            raise ValueError("Keeper 必须明确确认 NPC 用本回合排除枪械故障。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -15976,23 +14308,23 @@ class SessionService:
             actor_kind=CombatActorKind.NPC,
         )
         if combat.current_turn_action_recorded:
-            raise ConflictError("当前 NPC 行动位已经完成。")
+            raise ConflictError("他这一轮已经行动过了，请换到下一个人。")
         if combat.pending_npc_attack is not None:
-            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+            raise ConflictError("先等调查员应对这次攻击。")
         if combat.pending_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有 NPC 战技等待调查员回应。")
+            raise ConflictError("先等调查员应对这次战技。")
         if combat.pending_investigator_npc_melee_attack is not None:
-            raise ConflictError("当前仍有调查员近战攻击等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         if combat.pending_investigator_npc_fighting_maneuver is not None:
-            raise ConflictError("当前仍有调查员战技等待 Keeper 选择 NPC 防御。")
+            raise ConflictError("先等主持人决定对方怎么防御。")
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         firearm = profile.firearm_profile
         if firearm is None:
-            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+            raise ValueError(f"{npc.name}没有枪械资料，请先在人物资料里填好。")
         if not npc_runtime.firearm_malfunctioned:
-            raise ConflictError(f"{npc.name} 的 {firearm.name} 当前没有故障。")
+            raise ConflictError(f"{npc.name} 的 {firearm.name} 现在没有故障。")
 
         current_time = datetime.now(timezone.utc)
         self._clear_npc_firearm_aim(npc_runtime)
@@ -16008,13 +14340,12 @@ class SessionService:
                 npc_runtime.firearm_malfunctioned = False
                 malfunction_cleared = True
                 event_text = (
-                    f"Keeper 确认 {npc.name} 完成 {firearm.name} 排障，武器恢复可用。"
+                    f"{npc.name}修好了{firearm.name}，可以再开枪。"
                 )
             else:
                 npc_runtime.firearm_repair_actions_remaining = remaining
                 event_text = (
-                    f"Keeper 确认 {npc.name} 用一个完整行动继续排除 "
-                    f"{firearm.name} 故障。"
+                    f"{npc.name}还在修{firearm.name}。"
                 )
         else:
             skill_result = self._execute_dice_check(
@@ -16033,25 +14364,22 @@ class SessionService:
             if skill_succeeded:
                 repair_actions_required = int(roll_damage_expression("1d6"))
                 if not 1 <= repair_actions_required <= 6:
-                    raise ValueError("NPC 枪械排障时长必须在 1 到 6 个行动轮之间。")
+                    raise ValueError("人物枪械排障时长要在 1 到 6 个行动轮之间。")
                 remaining = repair_actions_required - 1
                 if remaining == 0:
                     npc_runtime.firearm_malfunctioned = False
                     malfunction_cleared = True
                     event_text = (
-                        f"Keeper 确认 {npc.name} 成功排除 {firearm.name} 故障，"
-                        "武器恢复可用。"
+                        f"{npc.name}修好了{firearm.name}，可以再开枪。"
                     )
                 else:
                     npc_runtime.firearm_repair_actions_remaining = remaining
                     event_text = (
-                        f"Keeper 确认 {npc.name} 通过技能检定并开始排除 "
-                        f"{firearm.name} 故障。"
+                        f"{npc.name}开始修{firearm.name}。"
                     )
             else:
                 event_text = (
-                    f"Keeper 确认 {npc.name} 尝试排除 {firearm.name} 故障，"
-                    "但本回合未能开始有效排障。"
+                    f"{npc.name}想修{firearm.name}，这一轮没有进展。"
                 )
 
         combat.current_turn_action_recorded = True
@@ -16149,7 +14477,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以回应 NPC 攻击。")
+            raise ValueError("本局进行中才能回应人物攻击。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -16158,9 +14486,9 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_npc_attack
         if pending is None:
-            raise ValueError("当前没有等待回应的 NPC 攻击。")
+            raise ValueError("现在没有等待回应的人物攻击。")
         if pending.attack_mode != NpcAttackMode.MELEE:
-            raise ValueError("当前是 NPC 枪械攻击，请选择是否卧倒寻找掩护。")
+            raise ValueError("对方在开枪，请选要不要卧倒。")
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有被攻击的调查员可以选择闪避或反击。")
         self._require_current_combat_entry(
@@ -16174,7 +14502,7 @@ class SessionService:
             language=effective_language,
         )
         if defender.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督防御路径只接受目标人类调查员本人回应。")
+            raise PermissionError("这要由玩家自己来做。")
         defender_state = self._ensure_character_state(
             session,
             actor_id=defender.actor_id,
@@ -16182,7 +14510,7 @@ class SessionService:
             language=effective_language,
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
-            raise ConflictError("目标调查员当前无法进行闪避或反击。")
+            raise ConflictError("目标调查员现在不能进行闪避或反击。")
         require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
@@ -16213,7 +14541,7 @@ class SessionService:
                 )
                 if selected_counterattack_weapon is None:
                     raise ValueError(
-                        "所选反击武器不属于当前调查员的人物卡。"
+                        "人物卡上没有这件武器。"
                     )
             if selected_counterattack_weapon is None:
                 counterattack_weapon_name = "徒手"
@@ -16374,16 +14702,15 @@ class SessionService:
         combat.current_turn_action_recorded = True
         resolution_label = self._attack_resolution_public_label(attack_resolution)
         response_choice_label = (
-            "选择闪避"
+            "闪避"
             if request.defense_mode == AttackDefenseMode.DODGE
-            else f"以{counterattack_weapon_name}反击"
+            else f"用{counterattack_weapon_name}反击"
         )
         event_text = (
-            f"{defender.display_name} {response_choice_label}，回应 {npc.name} 的攻击："
-            f"{resolution_label}"
+            f"{npc.name}攻击{defender.display_name}，{defender.display_name}{response_choice_label}：{resolution_label}"
         )
         if final_damage and damage_target_name:
-            event_text += f"；{damage_target_name} 承受 {final_damage} 点伤害"
+            event_text += f"；{damage_target_name}受到 {final_damage} 点伤害"
             if target_condition_label:
                 event_text += f"（{target_condition_label}）"
         event_text += "。"
@@ -16563,7 +14890,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以回应 NPC 战技。")
+            raise ValueError("本局进行中才能回应人物战技。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -16572,7 +14899,7 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_npc_fighting_maneuver
         if pending is None:
-            raise ValueError("当前没有等待回应的 NPC 战技。")
+            raise ValueError("现在没有等待回应的人物战技。")
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有战技目标调查员可以选择闪避或反击。")
         self._require_current_combat_entry(
@@ -16586,7 +14913,7 @@ class SessionService:
             language=effective_language,
         )
         if defender.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督防御路径只接受目标人类调查员本人回应。")
+            raise PermissionError("这要由玩家自己来做。")
         defender_state = self._ensure_character_state(
             session,
             actor_id=defender.actor_id,
@@ -16594,14 +14921,14 @@ class SessionService:
             language=effective_language,
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
-            raise ConflictError("目标调查员当前无法进行闪避或反击。")
+            raise ConflictError("目标调查员现在不能进行闪避或反击。")
         require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             pending.npc_id,
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
-            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            raise ConflictError(f"{npc.name}已经倒下了。")
         build_comparison = compare_fighting_maneuver_builds(
             actor_strength=profile.strength,
             actor_size=profile.size,
@@ -16613,7 +14940,7 @@ class SessionService:
             or pending.penalty_dice != build_comparison.penalty_dice
         ):
             raise ConflictError(
-                "NPC 战技声明的体格比较已不再匹配当前人物卡或 NPC 资料。"
+                "人物的数值变了，这次战技作废，请重新来。"
             )
 
         selected_counterattack_weapon: CharacterMeleeWeaponProfile | None = None
@@ -16639,7 +14966,7 @@ class SessionService:
                     None,
                 )
                 if selected_counterattack_weapon is None:
-                    raise ValueError("所选反击武器不属于当前调查员的人物卡。")
+                    raise ValueError("人物卡上没有这件武器。")
             if selected_counterattack_weapon is None:
                 counterattack_weapon_name = "徒手"
                 defense_label = "格斗（斗殴）"
@@ -16689,7 +15016,7 @@ class SessionService:
             opposed_penalty_dice=defender_existing_disadvantage,
         )
         if dice_result.opposed_roll is None:
-            raise ValueError("NPC 战技执行未返回调查员防御骰。")
+            raise ValueError("人物战技执行未返回调查员防御骰。")
         if npc_existing_disadvantage:
             self._consume_npc_next_melee_penalty(npc_runtime)
         if defender_existing_disadvantage:
@@ -16758,19 +15085,18 @@ class SessionService:
         combat.current_turn_action_recorded = True
         result_copy = {
             FightingManeuverResolution.MANEUVER_SUCCESS: (
-                f"战技成功；{defender.display_name} 获得“{pending.effect_label}”状态。"
+                f"成功。{defender.display_name}现在：{pending.effect_label}。"
             ),
-            FightingManeuverResolution.MANEUVER_FAILED: "双方均未取得有效结果。",
+            FightingManeuverResolution.MANEUVER_FAILED: "双方都没有得手。",
             FightingManeuverResolution.DODGE_SUCCESS: (
-                f"{defender.display_name} 闪避成功。"
+                f"{defender.display_name}闪开了。"
             ),
             FightingManeuverResolution.COUNTERATTACK_SUCCESS: (
-                f"{defender.display_name} 反击成功；{npc.name} 承受 {final_damage} 点伤害。"
+                f"{defender.display_name}反击成功，{npc.name}受到 {final_damage} 点伤害。"
             ),
         }[maneuver_resolution]
         event_text = (
-            f"{defender.display_name} 回应 {npc.name} 的战技"
-            f"“{pending.effect_label}”：{result_copy}"
+            f"{npc.name}对{defender.display_name}的战技“{pending.effect_label}”：{result_copy}"
         )
         public_roll = {
             "total": dice_result.roll.total,
@@ -16929,7 +15255,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以回应 NPC 枪械攻击。")
+            raise ValueError("本局进行中才能回应人物枪械攻击。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -16938,13 +15264,13 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_npc_attack
         if pending is None:
-            raise ValueError("当前没有等待回应的 NPC 攻击。")
+            raise ValueError("现在没有等待回应的人物攻击。")
         if pending.attack_mode != NpcAttackMode.FIREARM:
-            raise ValueError("当前是 NPC 近战攻击，请选择闪避或反击。")
+            raise ValueError("对方在近战攻击，请选闪避或反击。")
         if pending.firing_mode != FirearmFiringMode.DISCRETE:
-            raise ValueError("当前是 NPC 自动射击，请使用自动射击回应。")
+            raise ValueError("对方在连射，请选要不要卧倒。")
         if pending.target_actor_id != request.actor_id:
-            raise PermissionError("只有被射击的调查员可以决定是否卧倒寻找掩护。")
+            raise PermissionError("只有被打的调查员能决定要不要卧倒。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.npc_id,
@@ -16956,7 +15282,7 @@ class SessionService:
             language=effective_language,
         )
         if defender.kind != ParticipantKind.HUMAN:
-            raise PermissionError("这条受监督枪击回应只接受目标人类调查员本人。")
+            raise PermissionError("这要由玩家自己来做。")
         defender_state = self._ensure_character_state(
             session,
             actor_id=defender.actor_id,
@@ -16964,31 +15290,31 @@ class SessionService:
             language=effective_language,
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
-            raise ConflictError("目标调查员当前无法回应这次枪击。")
+            raise ConflictError("目标调查员现在不能回应这次枪击。")
         require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
         firearm = profile.firearm_profile
         if firearm is None or pending.weapon_id != firearm.weapon_id:
-            raise ValueError("待回应的 NPC 枪械资料与剧本不一致。")
+            raise ValueError("待回应的人物枪械资料与剧本不一致。")
         if pending.distance_feet is None:
-            raise ValueError("待回应的 NPC 枪击缺少 Keeper 确认的距离。")
+            raise ValueError("待回应的人物枪击缺少主持人确认的距离。")
         if npc_runtime.firearm_malfunctioned:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 已故障。")
         if npc_runtime.firearm_loaded_ammo is None:
-            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
         if npc_runtime.firearm_loaded_ammo <= 0:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 已无装填弹药。")
         max_shots = resolve_firearm_max_shots_per_round(firearm.attacks_per_round)
         if pending.shot_count > max_shots:
-            raise ValueError("待回应的 NPC 射击发数超出剧本复核的每轮上限。")
+            raise ValueError("发数超过这件武器一轮的上限了。")
         if pending.shot_count > npc_runtime.firearm_loaded_ammo:
-            raise ConflictError("NPC 枪械当前弹药不足以完成已声明的射击次数。")
+            raise ConflictError("枪里的子弹不够。")
 
         dive_attempted = (
             request.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER
         )
         if dive_attempted and combat.forfeited_action_counts.get(defender.actor_id, 0) >= 20:
-            raise ConflictError("该调查员待跳过行动数已达到安全上限，需 Keeper 复核。")
+            raise ConflictError("他跳过的行动太多了，请主持人处理。")
         dodge_target_value: int | None = None
         dodge_roll = None
         dive_succeeded = False
@@ -17174,37 +15500,35 @@ class SessionService:
         defender_state.last_updated_at = current_time
         combat.pending_npc_attack = None
         combat.current_turn_action_recorded = True
-        response_label = "卧倒寻找掩护" if dive_attempted else "不卧倒"
+        response_label = "想卧倒，" if dive_attempted else "没有卧倒"
         if dive_attempted:
-            response_label += "成功" if dive_succeeded else "失败"
+            response_label += "及时躲开了" if dive_succeeded else "慢了一步"
         shots_fired = len(shot_results)
         action_label = (
             "单发射击"
             if pending.shot_count == 1
-            else f"连续射击（声明 {pending.shot_count} 发，实际 {shots_fired} 发）"
+            else f"连开 {shots_fired} 枪"
         )
         result_label = (
-            "命中" if success else "未命中"
+            "打中了" if success else "没打中"
         ) if pending.shot_count == 1 else f"{hit_count} 发命中"
         if malfunctioned and pending.shot_count == 1:
-            result_label = "武器故障，未命中"
+            result_label = "枪卡壳了，没打中"
         elif malfunctioned:
-            result_label += "，随后武器故障"
+            result_label += "，然后枪卡壳了"
         event_text = (
-            f"{defender.display_name} 面对 {npc.name} 的 {firearm.name} {action_label}，"
-            f"选择{response_label}；射击{result_label}"
+            f"{npc.name}用{firearm.name}向{defender.display_name}{action_label}。{defender.display_name}{response_label}，{result_label}"
         )
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{target_condition_label}）"
         if pending.aim_bonus_applies:
-            event_text += "；首枪使用瞄准奖励"
+            event_text += "；第一枪有瞄准奖励"
         if attack_parameters.damage_range_maximum_yards is not None:
             event_text += (
-                f"；按 {attack_parameters.damage_range_maximum_yards} 码档"
-                f"结算 {selected_damage_expression} 伤害"
+                f"；这个距离的伤害是 {selected_damage_expression}"
             )
         if dive_attempted:
-            event_text += "；其下一次攻击或行动将被跳过"
+            event_text += "；因为卧倒，下一次行动跳过"
         event_text += "。"
         public_payload = {
             "control_type": "investigator_npc_firearm_response",
@@ -17339,7 +15663,7 @@ class SessionService:
             session.language_preference,
         )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以回应 NPC 自动射击。")
+            raise ValueError("本局进行中才能回应人物自动射击。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -17348,16 +15672,16 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_npc_attack
         if pending is None:
-            raise ValueError("当前没有等待回应的 NPC 攻击。")
+            raise ValueError("现在没有等待回应的人物攻击。")
         if (
             pending.attack_mode != NpcAttackMode.FIREARM
             or pending.firing_mode == FirearmFiringMode.DISCRETE
         ):
-            raise ValueError("当前不是等待回应的 NPC 自动射击。")
+            raise ValueError("现在没有要应对的扫射。")
         if pending.sweep_targets:
-            raise ValueError("NPC 多目标扫射必须由每名目标通过多目标回应入口独立回应。")
+            raise ValueError("人物多目标扫射要由每名目标通过多目标回应入口独立回应。")
         if pending.target_actor_id != request.actor_id:
-            raise PermissionError("只有被自动射击的调查员可以决定是否卧倒寻找掩护。")
+            raise PermissionError("只有被扫射的调查员能决定要不要卧倒。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.npc_id,
@@ -17369,7 +15693,7 @@ class SessionService:
             language=effective_language,
         )
         if defender.kind != ParticipantKind.HUMAN:
-            raise PermissionError("自动射击回应只接受目标人类调查员本人。")
+            raise PermissionError("这要由玩家自己来做。")
         defender_state = self._ensure_character_state(
             session,
             actor_id=defender.actor_id,
@@ -17377,20 +15701,20 @@ class SessionService:
             language=effective_language,
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
-            raise ConflictError("目标调查员当前无法回应这次自动射击。")
+            raise ConflictError("目标调查员现在不能回应这次自动射击。")
         require_active_investigator_defense(session, defender.actor_id)
         npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
         firearm = profile.firearm_profile
         if firearm is None or pending.weapon_id != firearm.weapon_id:
-            raise ValueError("待回应的 NPC 自动武器资料与剧本不一致。")
+            raise ValueError("待回应的人物自动武器资料与剧本不一致。")
         if pending.distance_feet is None or pending.automatic_rounds is None:
-            raise ValueError("待回应的 NPC 自动射击缺少 Keeper 确认的距离或弹数。")
+            raise ValueError("待回应的人物自动射击缺少主持人确认的距离或弹数。")
         if npc_runtime.firearm_malfunctioned:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 已故障。")
         if npc_runtime.firearm_loaded_ammo is None:
-            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
         if pending.automatic_rounds > npc_runtime.firearm_loaded_ammo:
-            raise ConflictError("NPC 枪械当前弹药不足以完成已声明的自动射击。")
+            raise ConflictError("枪里的子弹不够。")
 
         rate_profile = parse_firearm_rate_profile(firearm.attacks_per_round)
         automatic_skill = resolve_reviewed_automatic_fire_skill(
@@ -17408,7 +15732,7 @@ class SessionService:
         )
         dive_attempted = request.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER
         if dive_attempted and combat.forfeited_action_counts.get(defender.actor_id, 0) >= 20:
-            raise ConflictError("该调查员待跳过行动数已达到安全上限，需 Keeper 复核。")
+            raise ConflictError("他跳过的行动太多了，请主持人处理。")
         dodge_target_value: int | None = None
         dodge_roll = None
         dive_succeeded = False
@@ -17616,28 +15940,28 @@ class SessionService:
         defender_state.last_updated_at = current_time
         combat.pending_npc_attack = None
         combat.current_turn_action_recorded = True
-        response_label = "卧倒寻找掩护" if dive_attempted else "不卧倒"
+        response_label = "想卧倒，" if dive_attempted else "没有卧倒"
         if dive_attempted:
-            response_label += "成功" if dive_succeeded else "失败"
+            response_label += "及时躲开了" if dive_succeeded else "慢了一步"
         mode_label = (
             f"{pending.automatic_rounds} 发短点射"
             if pending.firing_mode == FirearmFiringMode.BURST
-            else f"声明 {pending.automatic_rounds} 发全自动射击"
+            else f"{pending.automatic_rounds} 发全自动射击"
         )
         event_text = (
-            f"{defender.display_name} 面对 {npc.name} 的 {firearm.name} {mode_label}，"
-            f"选择{response_label}；实际发射 {rounds_fired} 发，{hit_count} 发命中"
+            f"{npc.name}用{firearm.name}向{defender.display_name}{mode_label}。{defender.display_name}{response_label}，"
+            f"打出 {rounds_fired} 发，命中 {hit_count} 发"
         )
         if impaling_hit_count:
-            event_text += f"（其中 {impaling_hit_count} 发按贯穿伤害结算）"
+            event_text += f"（{impaling_hit_count} 发贯穿）"
         if malfunctioned:
-            event_text += "，随后武器故障"
+            event_text += "，然后枪卡壳了"
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{target_condition_label}）"
         if pending.aim_bonus_applies:
-            event_text += "；第一阵齐射使用瞄准奖励"
+            event_text += "；第一阵有瞄准奖励"
         if dive_attempted:
-            event_text += "；其下一次攻击或行动将被跳过"
+            event_text += "；因为卧倒，下一次行动跳过"
         event_text += "。"
         public_payload = {
             "control_type": "investigator_npc_automatic_fire_response",
@@ -17821,7 +16145,7 @@ class SessionService:
             )
             if not _absence_and_proxy_confirmed:
                 raise ValueError(
-                    "Keeper 必须明确确认目标缺席且本次使用已授权的防御代管。"
+                    "没有保存，请再确认一次。"
                 )
             attendance = session.participant_attendance.get(request.actor_id)
             if (
@@ -17830,7 +16154,7 @@ class SessionService:
                 or not attendance.keeper_npc_sweep_defense_proxy_enabled
             ):
                 raise PermissionError(
-                    "只有已明确标记缺席并开启 NPC 扫射防御代管的调查员可以由 Keeper 代答。"
+                    "只有已明确标记缺席并开启人物扫射防御代管的调查员可以由主持人代答。"
                 )
         else:
             attendance = session.participant_attendance.get(request.actor_id)
@@ -17839,10 +16163,10 @@ class SessionService:
                 and attendance.status == ParticipantAttendanceStatus.ABSENT
             ):
                 raise PermissionError(
-                    "该调查员当前被标记为缺席；请由 Keeper 先恢复在场状态，或使用已明确授权的 NPC 扫射防御代管。"
+                    "你现在是缺席状态，请主持人先改成在场。"
                 )
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以回应 NPC 多目标扫射。")
+            raise ValueError("本局进行中才能回应人物多目标扫射。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -17851,12 +16175,12 @@ class SessionService:
         combat = self._require_active_combat_context(session)
         pending = combat.pending_npc_attack
         if pending is None or not pending.sweep_targets:
-            raise ValueError("当前没有等待回应的 NPC 多目标扫射。")
+            raise ValueError("现在没有等待回应的人物多目标扫射。")
         if (
             pending.attack_mode != NpcAttackMode.FIREARM
             or pending.firing_mode != FirearmFiringMode.FULL_AUTO
         ):
-            raise ValueError("待回应行动不是 NPC 全自动多目标扫射。")
+            raise ValueError("待回应行动不是人物全自动多目标扫射。")
         self._require_current_combat_entry(
             session,
             actor_id=pending.npc_id,
@@ -17871,9 +16195,9 @@ class SessionService:
             None,
         )
         if target_entry is None:
-            raise PermissionError("只有本次扫射的目标调查员可以提交回应。")
+            raise PermissionError("扫射没有打向你，不用回应。")
         if target_entry.response_mode is not None:
-            raise ConflictError("该调查员已经回应过本次扫射，不能重复提交。")
+            raise ConflictError("你已经回应过了。")
 
         defender = self._get_participant(
             session,
@@ -17881,7 +16205,7 @@ class SessionService:
             language=effective_language,
         )
         if defender.kind != ParticipantKind.HUMAN:
-            raise PermissionError("扫射回应只接受目标人类调查员本人。")
+            raise PermissionError("这要由玩家自己来做。")
         defender_state = self._ensure_character_state(
             session,
             actor_id=defender.actor_id,
@@ -17889,7 +16213,7 @@ class SessionService:
             language=effective_language,
         )
         if defender_state.death_confirmed or defender_state.is_unconscious:
-            raise ConflictError("目标调查员当前无法回应这次扫射。")
+            raise ConflictError("目标调查员现在不能回应这次扫射。")
         require_active_investigator_defense(session, defender.actor_id)
 
         # The final response executes the whole sweep. Recheck earlier targets
@@ -17901,11 +16225,11 @@ class SessionService:
         npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
         firearm = profile.firearm_profile
         if firearm is None or pending.weapon_id != firearm.weapon_id:
-            raise ValueError("待回应的 NPC 自动武器资料与剧本不一致。")
+            raise ValueError("待回应的人物自动武器资料与剧本不一致。")
         if npc_runtime.firearm_malfunctioned:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 已故障。")
         if npc_runtime.firearm_loaded_ammo is None:
-            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            raise ValueError("这把枪还没有弹药数，请先在人物资料里填好。")
         rate_profile = parse_firearm_rate_profile(firearm.attacks_per_round)
         automatic_skill = resolve_reviewed_automatic_fire_skill(
             card_skill_name=firearm.skill_name,
@@ -17927,14 +16251,14 @@ class SessionService:
             rate_profile=rate_profile,
         )
         if sweep_plan.total_rounds > npc_runtime.firearm_loaded_ammo:
-            raise ConflictError("NPC 枪械当前弹药不足以完成已声明的多目标扫射。")
+            raise ConflictError("枪里的子弹不够。")
 
         dive_attempted = request.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER
         if (
             dive_attempted
             and combat.forfeited_action_counts.get(defender.actor_id, 0) >= 20
         ):
-            raise ConflictError("该调查员待跳过行动数已达到安全上限，需 Keeper 复核。")
+            raise ConflictError("他跳过的行动太多了，请主持人处理。")
         dodge_target_value: int | None = None
         dodge_roll = None
         dive_succeeded = False
@@ -17986,21 +16310,21 @@ class SessionService:
         remaining_response_count = sum(
             target.response_mode is None for target in pending.sweep_targets
         )
-        response_label = "卧倒寻找掩护" if dive_attempted else "不卧倒"
+        response_label = "想卧倒，" if dive_attempted else "没有卧倒"
         if dive_attempted:
-            response_label += "成功" if dive_succeeded else "失败"
+            response_label += "及时躲开了" if dive_succeeded else "慢了一步"
 
         if remaining_response_count:
             if _keeper_proxy_operator_id is None:
                 private_text = (
                     f"{defender.display_name} 已为 {npc.name} 的多目标扫射提交“{response_label}”；"
-                    f"仍等待 {remaining_response_count} 名目标回应。攻击骰、弹药与伤害尚未结算。"
+                    f"仍等待 {remaining_response_count} 名目标回应。还没掷骰，子弹也没扣。"
                 )
             else:
                 private_text = (
-                    f"Keeper 已在 {defender.display_name} 的缺席防御代管授权下，为 "
+                    f"主持人已在 {defender.display_name} 的缺席防御代管授权下，为 "
                     f"{npc.name} 的多目标扫射选择“{response_label}”；仍等待 "
-                    f"{remaining_response_count} 名目标回应。攻击骰、弹药与伤害尚未结算。"
+                    f"{remaining_response_count} 名目标回应。还没掷骰，子弹也没扣。"
                 )
             private_payload = {
                 "control_type": "investigator_npc_automatic_fire_sweep_response_pending",
@@ -18355,21 +16679,18 @@ class SessionService:
         combat.current_turn_action_recorded = True
         rounds_expended = rounds_fired + transition_rounds_wasted
         target_summary = "；".join(
-            f"{target.target_display_name}：{target.hit_count} 发命中、"
+            f"{target.target_display_name}：命中 {target.hit_count} 发，"
             f"{target.final_damage} 点伤害（{target.target_condition_label}）"
             + (f"，{target.skipped_reason}" if target.skipped_reason else "")
             for target in target_results
         )
         event_text = (
-            f"{npc.name} 使用 {firearm.name} 完成多目标扫射：分配 "
-            f"{sweep_plan.allocated_rounds} 发，转移枪口浪费 "
-            f"{transition_rounds_wasted} 发，实际总耗弹 {rounds_expended} 发；"
-            f"{target_summary}"
+            f"{npc.name}用{firearm.name}扫射。{target_summary}"
         )
         if malfunctioned:
-            event_text += "；武器在扫射中故障"
+            event_text += "；枪卡壳了"
         if pending.aim_bonus_applies:
-            event_text += "；第一目标的第一阵齐射使用瞄准奖励"
+            event_text += "；第一阵有瞄准奖励"
         event_text += "。"
         public_target_results = [
             {
@@ -18438,13 +16759,11 @@ class SessionService:
         }
         if _keeper_proxy_operator_id is None:
             private_response_text = (
-                f"{defender.display_name} 已为 {npc.name} 的多目标扫射提交“{response_label}”；"
-                "所有目标回应完成，整段扫射已原子结算。"
+                f"{defender.display_name}面对{npc.name}的扫射选择“{response_label}”，扫射处理完了。"
             )
         else:
             private_response_text = (
-                f"Keeper 已在 {defender.display_name} 的缺席防御代管授权下，为 "
-                f"{npc.name} 的多目标扫射选择“{response_label}”；整段扫射已原子结算。"
+                f"{defender.display_name}不在，主持人代为面对{npc.name}的扫射，选择“{response_label}”。扫射处理完了。"
             )
         session.timeline.append(
             SessionEvent(
@@ -18567,467 +16886,6 @@ class SessionService:
             final_damage=total_damage,
         )
 
-    def perform_investigator_melee_attack(
-        self,
-        session_id: str,
-        request: InvestigatorMeleeAttackRequest,
-    ) -> InvestigatorMeleeAttackResponse:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="melee_attack_session_not_found",
-                    message=message,
-                    scope="melee_attack_session",
-                    session_id=session_id,
-                    actor_id=request.actor_id,
-                )
-            ) from exc
-
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        error_context = {
-            "session_id": session.session_id,
-            "actor_id": request.actor_id,
-            "target_actor_id": request.target_actor_id,
-            "attack_label": request.attack_label,
-        }
-        try:
-            attacker = self._get_participant(session, request.actor_id, language=error_language)
-            defender = self._get_participant(
-                session,
-                request.target_actor_id,
-                language=error_language,
-            )
-            if session.status == SessionStatus.COMPLETED:
-                raise ValueError(self._message("melee_attack_session_completed", effective_language))
-            require_active_investigator_action(session, request.actor_id)
-            self._require_no_active_development_phase(session, effective_language)
-
-            current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            attacker_state = self._ensure_character_state(
-                session,
-                actor_id=request.actor_id,
-                current_time=current_time,
-                language=effective_language,
-            )
-            dice_result = self._execute_dice_check(
-                session_id=session.session_id,
-                actor_id=request.actor_id,
-                check_kind=DiceCheckKind.ATTACK_MELEE,
-                label=request.attack_label.strip(),
-                target_value=request.attack_target_value,
-                language=effective_language,
-                opposed_label=request.defense_label.strip(),
-                opposed_target_value=request.defense_target_value,
-            )
-            if dice_result.opposed_roll is None or dice_result.opposed_resolution is None:
-                raise ValueError("melee attack execution did not return a defender roll")
-
-            attack_resolution = evaluate_melee_attack_resolution(
-                actor_roll=dice_result.roll,
-                defender_roll=dice_result.opposed_roll,
-                defense_mode=request.defense_mode,
-            )
-            if attack_resolution == AttackResolution.HIT:
-                attacker_state.pending_damage_context = PendingDamageContext(
-                    source_actor_id=request.actor_id,
-                    target_actor_id=defender.actor_id,
-                    target_display_name=defender.display_name,
-                    attack_mode="melee",
-                    attack_label=request.attack_label.strip(),
-                    created_at=current_time,
-                )
-            else:
-                attacker_state.pending_damage_context = None
-            attacker_state.last_updated_at = current_time
-            session.state_version += 1
-            session.updated_at = current_time
-            self._save_session(
-                session,
-                expected_version=expected_version,
-                reason="investigator_melee_attack",
-                language=effective_language,
-            )
-            return InvestigatorMeleeAttackResponse(
-                message=self._message("melee_attack_recorded", effective_language),
-                session_id=session.session_id,
-                viewer_id=request.actor_id,
-                state_version=session.state_version,
-                language_preference=effective_language,
-                target_actor_id=defender.actor_id,
-                target_actor_name=defender.display_name,
-                attack_label=request.attack_label.strip(),
-                attack_target_value=request.attack_target_value,
-                defense_mode=request.defense_mode,
-                defense_label=request.defense_label.strip(),
-                defense_target_value=request.defense_target_value,
-                roll=dice_result.roll,
-                defender_roll=dice_result.opposed_roll,
-                opposed_resolution=dice_result.opposed_resolution,
-                attack_resolution=attack_resolution,
-                success=attack_resolution == AttackResolution.HIT,
-            )
-        except InvestigatorActionUnavailable:
-            raise
-        except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
-                effective_language,
-            )
-            raise ConflictError(
-                build_session_action_error_detail(
-                    code="melee_attack_state_conflict",
-                    message=message,
-                    scope="melee_attack_state",
-                    **error_context,
-                )
-            ) from exc
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "melee_attack_invalid",
-                effective_language,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="melee_attack_invalid",
-                    message=message,
-                    scope="melee_attack_request",
-                    **error_context,
-                )
-            ) from exc
-
-    def perform_investigator_ranged_attack(
-        self,
-        session_id: str,
-        request: InvestigatorRangedAttackRequest,
-    ) -> InvestigatorRangedAttackResponse:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="ranged_attack_session_not_found",
-                    message=message,
-                    scope="ranged_attack_session",
-                    session_id=session_id,
-                    actor_id=request.actor_id,
-                )
-            ) from exc
-
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        error_context = {
-            "session_id": session.session_id,
-            "actor_id": request.actor_id,
-            "target_actor_id": request.target_actor_id,
-            "attack_label": request.attack_label,
-        }
-        try:
-            self._get_participant(session, request.actor_id, language=error_language)
-            defender = self._get_participant(
-                session,
-                request.target_actor_id,
-                language=effective_language,
-            )
-            if session.status == SessionStatus.COMPLETED:
-                raise ValueError(self._message("ranged_attack_session_completed", effective_language))
-            require_active_investigator_action(session, request.actor_id)
-            self._require_no_active_development_phase(session, effective_language)
-
-            current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            attacker_state = self._ensure_character_state(
-                session,
-                actor_id=request.actor_id,
-                current_time=current_time,
-                language=effective_language,
-            )
-            dice_result = self._execute_dice_check(
-                session_id=session.session_id,
-                actor_id=request.actor_id,
-                check_kind=DiceCheckKind.ATTACK_RANGED,
-                label=request.attack_label.strip(),
-                target_value=request.attack_target_value,
-                language=effective_language,
-                bonus_dice=request.bonus_dice,
-                penalty_dice=request.penalty_dice,
-            )
-            attack_resolution = evaluate_ranged_attack_resolution(dice_result.roll)
-            if attack_resolution == AttackResolution.HIT:
-                attacker_state.pending_damage_context = PendingDamageContext(
-                    source_actor_id=request.actor_id,
-                    target_actor_id=defender.actor_id,
-                    target_display_name=defender.display_name,
-                    attack_mode="ranged",
-                    attack_label=request.attack_label.strip(),
-                    created_at=current_time,
-                )
-            else:
-                attacker_state.pending_damage_context = None
-            attacker_state.last_updated_at = current_time
-            session.state_version += 1
-            session.updated_at = current_time
-            self._save_session(
-                session,
-                expected_version=expected_version,
-                reason="investigator_ranged_attack",
-                language=effective_language,
-            )
-            return InvestigatorRangedAttackResponse(
-                message=self._message("ranged_attack_recorded", effective_language),
-                session_id=session.session_id,
-                viewer_id=request.actor_id,
-                state_version=session.state_version,
-                language_preference=effective_language,
-                target_actor_id=defender.actor_id,
-                target_actor_name=defender.display_name,
-                attack_label=request.attack_label.strip(),
-                attack_target_value=request.attack_target_value,
-                modifier_label=request.modifier_label,
-                roll=dice_result.roll,
-                attack_resolution=attack_resolution,
-                success=attack_resolution == AttackResolution.HIT,
-            )
-        except InvestigatorActionUnavailable:
-            raise
-        except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
-                effective_language,
-            )
-            raise ConflictError(
-                build_session_action_error_detail(
-                    code="ranged_attack_state_conflict",
-                    message=message,
-                    scope="ranged_attack_state",
-                    **error_context,
-                )
-            ) from exc
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "ranged_attack_invalid",
-                effective_language,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="ranged_attack_invalid",
-                    message=message,
-                    scope="ranged_attack_request",
-                    **error_context,
-                )
-            ) from exc
-
-    def resolve_investigator_damage(
-        self,
-        session_id: str,
-        request: InvestigatorDamageResolutionRequest,
-    ) -> InvestigatorDamageResolutionResponse:
-        error_language = self._resolve_language(request.language_preference)
-        try:
-            session = self._load_session(session_id, language=error_language)
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "session_not_found",
-                error_language,
-                session_id=session_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="damage_resolution_session_not_found",
-                    message=message,
-                    scope="damage_resolution_session",
-                    session_id=session_id,
-                    actor_id=request.actor_id,
-                )
-            ) from exc
-
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        error_context = {
-            "session_id": session.session_id,
-            "actor_id": request.actor_id,
-            "target_actor_id": request.target_actor_id,
-            "damage_expression": request.damage_expression,
-        }
-        try:
-            attacker = self._get_participant(session, request.actor_id, language=error_language)
-            target = self._get_participant(
-                session,
-                request.target_actor_id,
-                language=effective_language,
-            )
-            if session.status == SessionStatus.COMPLETED:
-                raise ValueError(self._message("damage_resolution_session_completed", effective_language))
-            self._require_no_active_development_phase(session, effective_language)
-
-            current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            attacker_state = self._ensure_character_state(
-                session,
-                actor_id=request.actor_id,
-                current_time=current_time,
-                language=effective_language,
-            )
-            target_state = self._ensure_character_state(
-                session,
-                actor_id=request.target_actor_id,
-                current_time=current_time,
-                language=effective_language,
-            )
-            pending_context = attacker_state.pending_damage_context
-            if target_state.death_confirmed:
-                raise ValueError("目标已确认死亡，不能通过伤害结算改写其状态。")
-            if pending_context is None:
-                raise ValueError(self._message("damage_resolution_requires_hit", effective_language))
-            if pending_context.target_actor_id != target.actor_id:
-                raise ValueError(self._message("damage_resolution_target_mismatch", effective_language))
-
-            db_expression = compute_damage_bonus_expression(
-                strength=attacker.character.attributes.strength,
-                size=attacker.character.attributes.size,
-            )
-            raw_damage = roll_damage_expression(
-                request.damage_expression,
-                db_expression=db_expression,
-            )
-            if request.damage_bonus_expression:
-                raw_damage += roll_damage_expression(
-                    request.damage_bonus_expression,
-                    db_expression=db_expression,
-                )
-            raw_damage = max(0, raw_damage)
-            armor_absorbed = min(request.armor_value, raw_damage)
-            final_damage = max(0, raw_damage - armor_absorbed)
-            hp_before = target_state.current_hit_points
-            hp_after, wound_aftermath = injury_after_damage(
-                target_state, final_damage=final_damage, max_hit_points=target.character.max_hit_points,
-            )
-            if request.skip_hit_location:
-                hit_location_status = HitLocationStatus.KP_OVERRIDE
-                hit_location_roll = None
-                hit_location = None
-            else:
-                hit_location_roll, hit_location = roll_hit_location()
-                hit_location_status = HitLocationStatus.ROLLED
-            heavy_wound_threshold = max(1, (target.character.max_hit_points + 1) // 2)
-            target_state.current_hit_points = hp_after
-            if hp_after != hp_before:
-                self._anchor_wound_recovery_to_current_world_time(
-                    session=session,
-                    character_state=target_state,
-                )
-            self._apply_humane_wound_state(
-                target_state,
-                heavy_wound=wound_aftermath.heavy_wound,
-                unconscious=wound_aftermath.unconscious,
-                dying=wound_aftermath.dying,
-                stable=wound_aftermath.stable,
-                rescue_window_open=wound_aftermath.rescue_window_open,
-                death_confirmed=False,
-                current_time=current_time,
-            )
-            attacker_state.pending_damage_context = None
-            attacker_state.last_updated_at = current_time
-            if wound_aftermath.kp_follow_up_required:
-                self._queue_heavy_wound_follow_up_prompt(
-                    session=session,
-                    pending_context=pending_context,
-                    target_actor_name=target.display_name,
-                    target_actor_id=target.actor_id,
-                    hit_location_status=hit_location_status,
-                    hit_location=hit_location,
-                    final_damage=final_damage,
-                    hp_before=hp_before,
-                    hp_after=hp_after,
-                    threshold=heavy_wound_threshold,
-                    dying=wound_aftermath.dying,
-                    current_time=current_time,
-                )
-            session.state_version += 1
-            session.updated_at = current_time
-            self._save_session(
-                session,
-                expected_version=expected_version,
-                reason="investigator_damage_resolution",
-                language=effective_language,
-            )
-            return InvestigatorDamageResolutionResponse(
-                message=self._message("damage_resolution_recorded", effective_language),
-                session_id=session.session_id,
-                viewer_id=request.actor_id,
-                state_version=session.state_version,
-                language_preference=effective_language,
-                target_actor_id=target.actor_id,
-                target_actor_name=target.display_name,
-                damage_expression=request.damage_expression,
-                damage_bonus_expression=request.damage_bonus_expression,
-                armor_value=request.armor_value,
-                raw_damage=raw_damage,
-                armor_absorbed=armor_absorbed,
-                final_damage=final_damage,
-                hp_before=hp_before,
-                hp_after=hp_after,
-                hit_location_status=hit_location_status,
-                hit_location_roll=hit_location_roll,
-                hit_location=hit_location,
-                heavy_wound=wound_aftermath.heavy_wound,
-                heavy_wound_threshold=heavy_wound_threshold,
-                is_unconscious=wound_aftermath.unconscious,
-                is_dying=wound_aftermath.dying,
-                is_stable=wound_aftermath.stable,
-                rescue_window_open=wound_aftermath.rescue_window_open,
-                death_confirmed=False,
-                fatal_risk=wound_aftermath.fatal_risk,
-                kp_follow_up_required=wound_aftermath.kp_follow_up_required,
-            )
-        except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
-                effective_language,
-            )
-            raise ConflictError(
-                build_session_action_error_detail(
-                    code="damage_resolution_state_conflict",
-                    message=message,
-                    scope="damage_resolution_state",
-                    **error_context,
-                )
-            ) from exc
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "damage_resolution_invalid",
-                effective_language,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="damage_resolution_invalid",
-                    message=message,
-                    scope="damage_resolution_request",
-                    **error_context,
-                )
-            ) from exc
-
     def perform_investigator_first_aid(
         self,
         session_id: str,
@@ -19121,11 +16979,11 @@ class SessionService:
                 )
 
             if skill_name != "急救":
-                raise ValueError("医学需要至少一小时治疗，请由 Keeper 使用伤势治疗面板结算。")
+                raise ValueError("医学至少要花一小时，请用伤势治疗。")
             treatment = target_state.wound_treatment or WoundTreatmentState()
             game_minute = current_game_minute(session)
             if treatment.first_aid_attempted and target_state.is_dying:
-                raise ValueError("抢救已尝试过；请由 Keeper 确认上一轮仍存活，再结算新的抢救。")
+                raise ValueError("请先确认他撑过了上一轮，再接着抢救。")
             if target_state.is_dying and treatment.injured_game_minute is None:
                 # Legacy emergency rescue does not invent an injury timestamp or lasting recovery.
                 treatment_plan = TreatmentPlan("first_aid", CheckDifficulty.REGULAR, None, game_minute, None)
@@ -19160,7 +17018,7 @@ class SessionService:
                 temporary_hit_point=treatment_result.temporary_hit_point,
                 needs_medical_care=treatment_result.needs_medical_care,
                 injury_age_minutes=treatment_plan.injury_age_minutes, game_minute=game_minute,
-                treatment_minutes=0, dice_source="server", reason="现场紧急抢救，伤势后续交由 Keeper 确认。",
+                treatment_minutes=0, dice_source="server", reason="现场紧急抢救，伤势后续交由主持人确认。",
                 recorded_at=current_time,
             )
             target_state.wound_treatment = append_treatment(treatment, treatment_record)
@@ -19197,7 +17055,7 @@ class SessionService:
                         healer_name=healer.display_name,
                         skill_name=skill_name,
                     ),
-                    prompt_text=f"{target.display_name}伤势后续仍需 KP 裁定",
+                    prompt_text=f"{target.display_name}伤势后来怎样，由主持人决定",
                     language=effective_language,
                 )
             else:
@@ -19232,7 +17090,7 @@ class SessionService:
                     target_name=target.display_name, skill_name=skill_name,
                     total=dice_result.roll.total, skill_value=skill_value,
                     before=before_state_label, after=after_state_label,
-                ) + (f" 本次急救已占用第 {combat_round_number} 轮完整行动，等待 Keeper 推进战斗顺序。"
+                ) + (f" 急救用掉了第 {combat_round_number} 轮的行动。"
                      if combat_action_consumed else ""),
                 structured_payload={
                     "control_type": FIRST_AID_RECEIPT,
@@ -19430,7 +17288,7 @@ class SessionService:
                         "keeper_wound_prompt_note_stabilized",
                         effective_language,
                     ),
-                    prompt_text=f"{target.display_name}伤势后续仍需 KP 裁定",
+                    prompt_text=f"{target.display_name}伤势后来怎样，由主持人决定",
                     language=effective_language,
                 )
                 message = self._message(
@@ -19438,7 +17296,7 @@ class SessionService:
                     effective_language,
                     actor_name=target.display_name,
                 )
-                message += "这是 Keeper 的人工伤势裁定，不是医学检定；已解除临时稳定的医学衔接限制，没有额外恢复 HP。"
+                message += "主持人直接决定了伤势，没有多恢复生命。"
             else:
                 self._apply_humane_wound_state(
                     target_state,
@@ -19460,7 +17318,7 @@ class SessionService:
                         effective_language,
                     ),
                     mark_completed=True,
-                    prompt_text=f"{target.display_name}状态已由 KP 确认为死亡",
+                    prompt_text=f"{target.display_name}状态已由主持人确认为死亡",
                     language=effective_language,
                 )
                 message = self._message(
@@ -19609,7 +17467,7 @@ class SessionService:
                     self._message("keeper_wound_recovery_target_deceased", effective_language)
                 )
             if target_state.wound_treatment and target_state.wound_treatment.needs_medical_care:
-                raise ValueError("急救仍是临时稳定，须先完成医学治疗或 Keeper 另行伤势裁定，不能直接跳到休养恢复。")
+                raise ValueError("急救只是暂时稳住，要先用医学治疗，才能休养。")
             if target_state.is_dying or target_state.rescue_window_open:
                 raise ValueError(
                     self._message("keeper_wound_recovery_target_dying", effective_language)
@@ -19690,7 +17548,7 @@ class SessionService:
                     language=effective_language,
                 )
                 if reason := active_check_block_reason(session, caregiver.actor_id):
-                    raise ValueError(f"医学护理者 {caregiver.display_name} 当前不能检定：{reason}")
+                    raise ValueError(f"{caregiver.display_name}现在不能照护：{reason}")
                 caregiver_state = session.character_states.get(caregiver.actor_id)
                 medicine_value = int(
                     self._current_skill_scores(caregiver, caregiver_state).get("医学", 0)
@@ -19882,7 +17740,7 @@ class SessionService:
                 prompt_text=(
                     f"{target.display_name}仍在重伤恢复期，等待下一周恢复检定"
                     if resolution.heavy_wound_after
-                    else f"{target.display_name}伤势恢复已由 KP 确认"
+                    else f"{target.display_name}伤势恢复已由主持人确认"
                 ),
                 language=effective_language,
             )
@@ -20363,20 +18221,20 @@ class SessionService:
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         self._validate_keeper_world_time_mutation(session, language=language)
         if not request.calendar_anchor_confirmed:
-            raise ValueError("请确认所填日期对应当前游戏日。")
+            raise ValueError("没有保存，请再确认一次。")
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         now = datetime.now(timezone.utc)
         self._ensure_session_canonical_state(session, current_time=now)
         clock = session.canonical_state.world_time_state
         if not clock.clock_configured:
-            raise ValueError("请先设置游戏内时钟。")
+            raise ValueError("请先设置剧情时间。")
         if clock.calendar_day_one is not None:
-            raise ConflictError("本案已经登记日期对照，不能重写已有时间记录。")
+            raise ConflictError("日期已经设过了，不能再改。")
         clock.calendar_day_one = calendar_day_one(request.calendar_date, clock.game_day)
         zh_cn = language == LanguagePreference.ZH_CN
         label = format_world_time(game_day=clock.game_day, minute_of_day=clock.minute_of_day, zh_cn=zh_cn,
                                   calendar_date=request.calendar_date)
-        reason = "补登当前日期，未推进时钟" if zh_cn else "Calendar recorded; clock unchanged"
+        reason = "补上了今天的日期，时间没有变" if zh_cn else "Calendar recorded; clock unchanged"
         event = self._append_keeper_world_time_event(
             session=session, operator_id=request.operator_id, event_text=f"{reason}：{label}" if zh_cn else f"{reason}: {label}",
             control_type="keeper_world_calendar_anchored", reason=reason, current_time=now, language=language,
@@ -20405,25 +18263,25 @@ class SessionService:
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         spec = session.scenario.pressure_clock
         if not request.clock_start_confirmed:
-            raise ValueError("请由 Keeper 明确确认开始模组计时。")
+            raise ValueError("请由主持人确认开始剧本计时。")
         if spec is None:
-            raise ValueError("本模组未配置危机时钟。")
+            raise ValueError("这个剧本没有倒计时。")
         if session.scenario_pressure_clock is not None:
-            raise ConflictError("模组计时已开始，不能重复启用或重置期限。")
+            raise ConflictError("剧本计时已开始，不能重复启用或重置期限。")
         if spec.resolution_beat_id in keeper_confirmed_beat_ids(session):
-            raise ConflictError("该重大结果已经确认，不能事后开始计时。")
+            raise ConflictError("这件大事已经发生了，不能再开始计时。")
         world = session.canonical_state.world_time_state if session.canonical_state else None
         if world is None or not world.clock_configured:
-            raise ValueError("请先设置游戏内时钟，再开始模组计时。")
+            raise ValueError("请先设置剧情时间，再开始剧本计时。")
         if request.deadline_minutes <= spec.warning_remaining_minutes:
-            raise ValueError("救援窗口必须长于预警剩余时间。")
+            raise ValueError("救援窗口要长于预警剩余时间。")
         if collect_scenario_resolution_runtime_blockers(session):
-            raise ConflictError("请先处理当前待裁定行动，再开始模组计时。")
+            raise ConflictError("还有人的行动没给结果，先处理完再开始倒计时。")
         now = datetime.now(timezone.utc)
         event = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
-            text=f"Keeper 启用{spec.title}：窗口 {request.deadline_minutes} 分钟。{request.reason}",
+            text=f"{spec.title}开始，{request.deadline_minutes} 分钟以内。{request.reason}",
             structured_payload={"control_type": "keeper_scenario_clock_started", "clock_id": spec.clock_id,
                                 "deadline_minutes": request.deadline_minutes, "reason": request.reason},
             is_authoritative=True, language_preference=language, created_at=now,
@@ -20892,15 +18750,15 @@ class SessionService:
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if not request.confirmed:
-            raise ValueError("请先确认已裁定这名调查员的前往请求。")
+            raise ValueError("没有保存，请再确认一次。")
         source = next((action for action in inspect_player_turn(session).source_actions
                        if action.action_id == request.source_player_action_id), None)
         reference = recorded_travel_request(source.structured_action) if source else None
         if source is None or reference is None:
-            raise ConflictError("原前往请求已结清、撤回或不存在，请刷新核对。")
+            raise ConflictError("这次前往申请已经处理过了。")
         destination = reference["destination_scene_id"]
         if not can_use_direct_travel_confirmation(session, source.actor_id, destination):
-            raise ConflictError("当前位置或调查员状态已变化，不能按原请求直接抵达，请先核对。")
+            raise ConflictError("情况变了，不能直接过去，请再看一眼。")
         return self.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
             operator_id=request.operator_id, expected_state_version=request.expected_state_version,
             actor_ids=[source.actor_id], target_scene_id=destination,
@@ -20915,16 +18773,16 @@ class SessionService:
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if not request.confirmed:
-            raise ValueError("请先确认每名选中的调查员都同意本次抵达安排。")
+            raise ValueError("没有保存，请再确认一次。")
         pending = {action.action_id: action for action in inspect_player_turn(session).source_actions}
         if any(source_id not in pending for source_id in request.source_player_action_ids):
-            raise ConflictError("有前往请求已经结清、撤回或不存在；请刷新后重新选择。")
+            raise ConflictError("有一条前往申请已经处理过了，请重新选。")
         sources = tuple(pending[source_id] for source_id in request.source_player_action_ids)
         destination = group_travel_destination(session, sources, arrival_mode=request.arrival_mode)
         if destination is None:
             if request.arrival_mode == "regroup":
-                raise ConflictError("会合需要至少两处出发地；每人必须各自请求同一已开放的目的地，且当前都可抵达。")
-            raise ConflictError("只能合并同一出发地、同一目的地且当前可裁定的前往请求。")
+                raise ConflictError("要从至少两个地方来，而且每个人都申请过去同一个地方。")
+            raise ConflictError("只能把从同一个地方去同一个地方的申请放在一起。")
         return self.move_keeper_investigators(session_id, KeeperInvestigatorSceneRequest(
             operator_id=request.operator_id, expected_state_version=request.expected_state_version,
             actor_ids=[source.actor_id for source in sources], target_scene_id=destination,
@@ -20949,7 +18807,7 @@ class SessionService:
         if blocker:
             raise ValueError(self._message(blocker, language))
         if not request.transition_confirmed:
-            raise ValueError("请确认只移动所选调查员。")
+            raise ValueError("没有移动，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
@@ -20960,7 +18818,7 @@ class SessionService:
             and travel["destination_scene_id"] != request.target_scene_id
             for source in selected_sources
         ):
-            raise ValueError("移动目的地与调查员的请求不一致。请先裁定原请求，再处理改道。")
+            raise ValueError("这和玩家申请去的地方不一样。先答复他的申请，再改地方。")
         confirmed_travel_actors = frozenset(
             action.actor_id for source in selected_sources
             if (action := pending[source]).actor_id is not None
@@ -20992,7 +18850,7 @@ class SessionService:
                 else VisibilityScope.SHARED_SUBSET
             ),
             visible_to=list(request.actor_ids),
-            text=(f"Keeper 确认{addressee}抵达{destination.title}。{destination.summary} {request.reason}"
+            text=(f"{addressee}到了{destination.title}。{destination.summary} {request.reason}"
                   + (f" 同行人物：{npc_names}。" if npc_names else "")),
             structured_payload={
                 "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
@@ -21049,15 +18907,15 @@ class SessionService:
             source not in pending or pending[source].actor_id not in request.actor_ids
             for source in selected_sources
         ):
-            raise ValueError("只能绑定所选调查员仍待裁定的声明。")
+            raise ValueError("这条行动已经处理过了，请重新选。")
         require_source_checks_finished(session, selected_sources)
         moving_sources = {
             source for source, action in pending.items() if action.actor_id in request.actor_ids
         }
         if moving_sources - selected_sources:
-            raise ConflictError("移动者还有未裁定声明：请先处理，或明确勾选随本次移动收束；旧地点的声明不能带到新地点裁定。")
+            raise ConflictError("要走的人还有行动没给结果。先处理，或勾选这次一起处理。")
         if moving_sources.intersection(batch.pending_draft_source_ids):
-            raise ConflictError("所选调查员仍有待审草稿，请先处理草稿。")
+            raise ConflictError("他还有草稿没处理，先处理它。")
         for receipt in batch.rule_check_receipts:
             payload = receipt.structured_action
             if payload.get("source_player_action_id") in moving_sources:
@@ -21065,7 +18923,7 @@ class SessionService:
                 if self._rule_check_receipt_has_open_push_workflow(
                     session, base_receipt_action_id=receipt_id,
                 ):
-                    raise ConflictError("所选调查员仍有孤注一掷待处理，不能移动。")
+                    raise ConflictError("他还有孤注一掷没处理，不能移动。")
         return pending
 
     def withdraw_keeper_combat_investigator(
@@ -21076,10 +18934,10 @@ class SessionService:
         language = self._resolve_language(request.language_preference, session.language_preference)
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("只有进行中的会话可以裁定撤离。")
+            raise ValueError("本局进行中才能撤离。")
         self._require_no_active_development_phase(session, language)
         if not request.transition_confirmed:
-            raise ValueError("请先确认玩家撤离意愿与风险已裁定。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
@@ -21088,11 +18946,11 @@ class SessionService:
         if actor.kind != ParticipantKind.HUMAN:
             raise ValueError("这条撤离路径只处理人类调查员的明确选择。")
         if request.target_scene_id == investigator_scene(session, actor_id).scene_id:
-            raise ValueError("撤离目的地必须不同于战斗地点。")
+            raise ValueError("撤离目的地要不同于战斗地点。")
         moving_ids = [actor_id]
         if request.assisted_actor_id is not None:
             if not request.rescue_confirmed:
-                raise ValueError("请确认同伴救援意愿、搬运条件与风险已裁定。")
+                raise ValueError("没有保存，请再确认一次。")
             moving_ids.append(request.assisted_actor_id)
         movement_request = KeeperInvestigatorSceneRequest.model_validate({
             **request.model_dump(), "actor_ids": moving_ids,
@@ -21115,8 +18973,8 @@ class SessionService:
         departure = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             **scene_event_audience(session),
-            text=(f"Keeper 确认{actor.display_name}使用本次完整行动"
-                  + (f"协助{companion.display_name}撤离战斗。" if companion else "撤离战斗。")),
+            text=(f"{actor.display_name}带着{companion.display_name}撤离了战斗。" if companion
+                  else f"{actor.display_name}撤离了战斗。"),
             structured_payload={"control_type": control_type, "actor_id": actor_id,
                                 **({"assisted_actor_id": companion.actor_id} if companion else {}),
                                 "round_number": session.combat_context.round_number,
@@ -21129,10 +18987,10 @@ class SessionService:
             actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.SHARED_SUBSET if companion else VisibilityScope.INVESTIGATOR_PRIVATE,
             visible_to=moving_ids,
-            text=((f"{actor.display_name}已协助{companion.display_name}撤离战斗，" if companion else "你已撤离战斗，")
+            text=((f"{actor.display_name}带着{companion.display_name}撤离了战斗，" if companion else "你撤离了战斗，")
                   + f"抵达{destination.title}。{destination.summary} {request.reason}"
-                  + (" 救援只改变位置，伤势与昏迷、濒死状态仍需另行处理。" if companion else "")
-                  + (" 当前战斗已收尾。" if combat.status == CombatStatus.RESOLVED else "")),
+                  + (" 伤势还需要处理。" if companion else "")
+                  + (" 战斗结束了。" if combat.status == CombatStatus.RESOLVED else "")),
             structured_payload={
                 "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
                 "control_type": "combat_rescue_arrival" if companion else "combat_withdrawal_arrival",
@@ -21158,7 +19016,7 @@ class SessionService:
         if skipped:
             session.timeline.append(SessionEvent(
                 event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
-                **scene_event_audience(session), text="先前卧倒寻找掩护所欠的行动已按顺序跳过。",
+                **scene_event_audience(session), text="之前卧倒找掩护，这次行动跳过。",
                 structured_payload={"control_type": "combat_forfeited_action_consumed", "actor_ids": skipped},
                 is_authoritative=True, language_preference=language, created_at=current_time,
             ))
@@ -21201,7 +19059,7 @@ class SessionService:
         self._require_no_active_development_phase(session, language)
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if unresolved_combat_check_sources(session):
-            raise ConflictError("当前战斗中的调查行动仍待裁定，请先收束再确认增援。")
+            raise ConflictError("战斗里还有行动没有结果，先处理它。")
         pending = self._validate_investigator_movement_sources(session, request)
         combat = plan_combat_arrival(session, request)
         actor_id = request.actor_ids[0]
@@ -21234,7 +19092,7 @@ class SessionService:
         session.timeline.append(SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             **scene_event_audience(session),
-            text=f"Keeper 确认{participant.display_name}抵达现场并加入战斗；从第 {first_round} 轮的已确认行动位起行动。",
+            text=f"{participant.display_name}赶到现场，从第 {first_round} 轮起加入战斗。",
             structured_payload={"control_type": "combat_investigator_arrival", "actor_id": actor_id,
                                 "round_number": combat.round_number, "first_action_round": first_round},
             is_authoritative=True, language_preference=language, created_at=current_time,
@@ -21243,7 +19101,7 @@ class SessionService:
         event = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
-            text=f"你已抵达{destination.title}。{destination.summary} {request.reason} 从第 {first_round} 轮起按确认的顺序参与战斗；不会补发离场期间的事件。",
+            text=f"你到了{destination.title}。{destination.summary} {request.reason} 从第 {first_round} 轮起加入战斗。",
             structured_payload={"type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
                                 "control_type": "combat_reinforcement_arrival",
                                 "actor_id": actor_id, "first_action_round": first_round,
@@ -21279,7 +19137,7 @@ class SessionService:
             session, request.expected_state_version, language=language,
         )
         if not request.focus_confirmed:
-            raise ValueError("请确认切换主持分组；此操作不会移动调查员。")
+            raise ValueError("没有切换，请再确认一次。")
         destination = investigator_scene(session, request.actor_id)
         if destination.scene_id == session.current_scene.scene_id:
             raise ValueError("已经在主持这组调查员所在的场景。")
@@ -21320,9 +19178,9 @@ class SessionService:
             session, operator_id=request.operator_id, language=language
         )
         if session.status == SessionStatus.COMPLETED:
-            raise ValueError("已结束的会话不能新增场景。")
+            raise ValueError("已结束的团不能新增场景。")
         if not request.creation_confirmed:
-            raise ValueError("请先确认由 Keeper 登记新场景。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
@@ -21330,7 +19188,7 @@ class SessionService:
             scene.title.casefold() == request.title.casefold()
             for scene in session.scenario.scenes
         ):
-            raise ValueError("同名场景已存在；请使用已登记场景或更换名称。")
+            raise ValueError("已经有同名的地点了，请换个名字。")
 
         scene = ScenarioScene(
             scene_id=f"scene.keeper-{uuid4().hex}",
@@ -21346,7 +19204,7 @@ class SessionService:
             session=session, current_time=current_time
         )
         message = (
-            "临时场景已登记；尚未切换或向调查员公开。"
+            "新场景加好了。调查员还不知道，也还没有换过去。"
             if language == LanguagePreference.ZH_CN
             else "The new scene is registered but not entered or revealed."
         )
@@ -21405,9 +19263,9 @@ class SessionService:
             session, operator_id=request.operator_id, language=language
         )
         if session.status == SessionStatus.COMPLETED:
-            raise ValueError("已结束的会话不能登记新线索。")
+            raise ValueError("本局已经结束，不能再加线索。")
         if not request.registration_confirmed:
-            raise ValueError("请先确认由 Keeper 登记这条线索。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
@@ -21415,18 +19273,18 @@ class SessionService:
             clue.title.casefold() == request.title.casefold()
             for clue in session.scenario.clues
         ):
-            raise ValueError("同名线索已存在；请使用已有线索或更换名称。")
+            raise ValueError("已经有同名的线索了，请换个名字。")
         if request.core_clue_flag and not (
             request.alternate_paths or request.fail_forward_text
         ):
-            raise ValueError("核心线索必须提供替代发现路径或失败后的保底信息。")
+            raise ValueError("核心线索要提供替代发现路径或失败后的保底信息。")
         scene = self._find_scenario_scene(
             session.scenario.scenes,
             scene_id=request.target_scene_id or session.current_scene.scene_id,
             scene_title=None,
         )
         if scene is None:
-            raise ValueError("目标地点未登记，不能为其添加线索。")
+            raise ValueError("没有这个地点，请重新选。")
 
         current_time = datetime.now(timezone.utc)
         clue = ScenarioClue(
@@ -21447,7 +19305,7 @@ class SessionService:
             session=session, current_time=current_time
         )
         message = (
-            f"线索已登记，尚未向调查员公开。所在地点：{scene.title}。"
+            f"线索加好了，在“{scene.title}”。调查员还不知道。"
             if language == LanguagePreference.ZH_CN
             else f"The clue is registered but not revealed to investigators. Location: {scene.title}."
         )
@@ -21834,20 +19692,20 @@ class SessionService:
                 if source_id not in pending_action_by_id
             ]
             if unavailable_source_ids:
-                raise ValueError("所选调查员声明不存在、已被裁定，或不属于当前待处理回合。")
+                raise ValueError("这条行动已经处理过了，请重新选。")
             draft_source_ids = set(turn_batch.pending_draft_source_ids)
             if any(source_id in draft_source_ids for source_id in source_player_action_ids):
-                raise ConflictError("所选声明已有待审 AI 草稿；请先批准、编辑或退回该草稿。")
+                raise ConflictError("这条行动有一份草稿还没处理，先采用或退回。")
             if request.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
                 source_action = pending_action_by_id[source_player_action_ids[0]]
                 if request.recipient_actor_id != source_action.actor_id:
-                    raise ValueError("私密裁定的接收者必须是所选声明的调查员本人。")
+                    raise ValueError("私下的结果只能给行动的人自己。")
             if request.visibility_scope == VisibilityScope.SHARED_SUBSET:
                 if any(
                     pending_action_by_id[source_id].actor_id not in request.recipient_actor_ids
                     for source_id in source_player_action_ids
                 ):
-                    raise ValueError("小组裁定必须包含每条所选声明的调查员，让行动者收到结果。")
+                    raise ValueError("每个行动的人都要能看到结果，请重新选谁能看到。")
             structured_action.update(
                 {
                     "resolves_player_actions": True,
@@ -21887,7 +19745,7 @@ class SessionService:
                     len(source_player_action_ids) != 1 or request.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE
                     or visible_to != [source.actor_id]
                 ):
-                    raise ValueError("个人回应只能单独向本人裁定，不可转公开或并入全队决定。")
+                    raise ValueError("私下的回应只能单独答复本人。")
             expands_audience = expands_source_action_audience(
                 [pending_action_by_id[source_id] for source_id in source_player_action_ids],
                 result_scope=request.visibility_scope,
@@ -21931,7 +19789,7 @@ class SessionService:
             ):
                 blockers.discard("active_keeper_prompt")
             if blockers:
-                raise ConflictError("同步 NPC 结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
+                raise ConflictError(blocked_message(sorted(blockers)))
             npc_effects.append(narration_npc_effect(session, request.npc_outcome, request.visibility_scope, visible_to))
             structured_action[NARRATION_NPC_OUTCOME_KEY] = True
 
@@ -21971,7 +19829,7 @@ class SessionService:
         )
         if source_player_action_ids:
             response.message = (
-                f"Keeper 已记录正式结果并裁定 {len(source_player_action_ids)} 条调查员声明。"
+                f"叙述已发布，处理了 {len(source_player_action_ids)} 条玩家行动。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     "Keeper recorded the authoritative outcome and resolved "
@@ -21982,15 +19840,15 @@ class SessionService:
             response.message = self._message("keeper_narration_recorded", effective_language)
         if request.confirmed_beat_id is not None:
             beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
-            response.message += f" 已确认剧情结果：{beat.title}。"
+            response.message += f" 剧情推进：{beat.title}。"
         if request.npc_outcome is not None:
-            response.message += " NPC 状态已与本次叙事同步保存。"
+            response.message += " 人物状态一起更新了。"
         if request.track_settlement:
-            response.message += f" 同步登记了 {len(request.track_settlement.changes)} 项剧本计量。"
+            response.message += f" 更新了 {len(request.track_settlement.changes)} 项计数。"
         if isinstance(_no_roll_request, KeeperChaseNoRollActionRequest):
-            response.message += f" 无需掷骰，本次操作已消耗 {_no_roll_request.chase_action_point_cost} AP；行动位仍由调查员本人结束。"
+            response.message += f" 不用掷骰，花了 {_no_roll_request.chase_action_point_cost} 行动点。"
         elif isinstance(_no_roll_request, KeeperCombatNoRollActionRequest):
-            response.message += " 无需掷骰，本次完整战斗行动已使用；仍由 Keeper 明确推进顺序。"
+            response.message += " 不用掷骰，用掉了这一轮的行动。"
         return response
 
     def simultaneous_narration(
@@ -22002,7 +19860,7 @@ class SessionService:
         require_source_checks_finished(original, pending.source_action_ids)
         blockers = set(collect_scenario_resolution_runtime_blockers(original)) - {"unresolved_player_turn"}
         if blockers:
-            raise ConflictError("本轮还有未结束的流程，请先在 Keeper 工作区处理，再同时揭晓。")
+            raise ConflictError("还有事情没处理完，先处理再一起揭晓。")
         rows = plan_simultaneous_narration(original, pending.source_actions, request)
         # Neither group's choice may satisfy a prerequisite of the other in the same instant.
         prepared = [self._prepare_keeper_narration(original, row) for row in rows]
@@ -22021,13 +19879,13 @@ class SessionService:
             self._apply_authoritative_action(
                 session=session, authoritative_action=action, event_type=EventType.MANUAL_ACTION,
                 language=language, current_time=now,
-                forbid_effects_reason="这项结果会触发额外的状态变化，请返回单组裁定，逐项核对后再发送。",
+                forbid_effects_reason="这个结果还会改变别的东西，请回到单组结果里写。",
             )
             if row.confirmed_beat_id:
                 results[row.confirmed_beat_id] = action.action_id
         completed = set(session.progress_state.completed_beats) - set(original.progress_state.completed_beats)
         if completed != results.keys():
-            raise ConflictError("各组结果会改变其他剧情节点，请分开裁定。")
+            raise ConflictError("这几组的结果会互相影响，请分开处理。")
         if publish_confirmed is True:
             session.updated_at = now
             session.state_version += 1
@@ -22049,16 +19907,16 @@ class SessionService:
         assert request.confirmed_beat_id is not None
         beat = self._find_beat(session.scenario.beats, request.confirmed_beat_id)
         if not requires_keeper_outcome(session, beat):
-            raise ValueError("该剧情节点不使用重大结果确认流程。")
+            raise ValueError("这段剧情没有要确认的大事。")
         if beat.beat_id in keeper_confirmed_beat_ids(session):
-            raise ConflictError("该剧情结果已由 Keeper 确认；请勿重复提交。")
+            raise ConflictError("这段剧情已经处理过了。")
         pressure = scenario_pressure(session)
         spec = session.scenario.pressure_clock
         late = pressure is not None and pressure.expired and spec.resolution_beat_id == beat.beat_id
         if late and not request.beat_outcome_override_confirmed:
-            raise ConflictError("救援窗口已过；请明确说明实际补救行动与代价，并单独确认逾时补救，或选择撤离。")
+            raise ConflictError("已经来不及了。请写明怎么补救、付出什么代价并勾选确认，或选择撤离。")
         if not late and request.beat_outcome_override_confirmed:
-            raise ValueError("当前结果并非逾时补救，不应使用逾时确认。")
+            raise ValueError("还没有错过时间，不用勾选补救。")
         pending_actions = inspect_player_turn(session).source_actions
         source_ids = set(request.source_player_action_ids)
         details: dict[str, Any] = {}
@@ -22068,10 +19926,10 @@ class SessionService:
         outcome = beat.keeper_outcome
         if any(not matches_decision(session, action, outcome)
                for action in pending_actions if action.action_id in source_ids):
-            raise ValueError("个人抉择必须对应本人从这次遭遇提交的私下回应，不能用其他行动代替。")
+            raise ValueError("要等本人私下回应这件事，才能决定。")
         report = request.beat_outcome_report
         if report is not None and (outcome is None or outcome.reporter_npc_id is None):
-            raise ValueError("该结果未授权 NPC 异地回报；请按现场见证确认。")
+            raise ValueError("这段剧情不能由别处的人回报，请选在场的人。")
         recipients: set[str] = set()
         if outcome is not None:
             if deadline_blocker := keeper_outcome_deadline_blocker(session, outcome):
@@ -22087,15 +19945,15 @@ class SessionService:
             scene_id = outcome.scene_id
             if report is not None:
                 if not keeper_outcome_reporter_available(session, outcome):
-                    raise ValueError("指定回报 NPC 不在结果发生地点，或目前无法回报。")
+                    raise ValueError("选的这个人不在那里，或者现在没法回报。")
                 receiver = self._get_participant(session, report.receiver_actor_id, language=language)
                 receiving_scene_id = investigator_scene(session, receiver.actor_id).scene_id
                 if (receiver.kind != ParticipantKind.HUMAN or receiving_scene_id == scene_id
                         or receiver.actor_id not in present_investigators_at_scene(session, receiving_scene_id)):
-                    raise ValueError("请选择在另一地点实际接到回报的人类调查员；同地点请使用现场确认。")
+                    raise ValueError("请选在别处收到消息的调查员。")
                 origin_actors = set(investigators_at_scene(session, scene_id))
                 if any(action.actor_id in origin_actors for action in pending_actions):
-                    raise ConflictError("结果发生地点还有未裁定的调查员声明，不能用异地回报替代现场裁定。")
+                    raise ConflictError("那里还有人的行动没给结果，先处理它。")
                 details[KEEPER_OUTCOME_REPORT_KEY] = {
                     "reporter_npc_id": outcome.reporter_npc_id, "origin_scene_id": scene_id,
                     "receiver_actor_id": receiver.actor_id, "receiving_scene_id": receiving_scene_id,
@@ -22121,8 +19979,8 @@ class SessionService:
                 local_check_scene_id = scene_id
             if any(action.action_id in source_ids and action.actor_id not in witnesses for action in pending_actions):
                 raise ValueError(
-                    "异地回报只能关联接收地点在场调查员的声明。" if report is not None
-                    else "重大结果只能关联指定场景在场调查员的声明。"
+                    "只能处理收到消息的那个地方的行动。" if report is not None
+                    else "重大结果只能对应当时在场的调查员。"
                 )
             if outcome.requires_scene_player_declarations or outcome.requires_all_player_declarations:
                 actors = tuple(action.actor_id for action in pending_actions if action.action_id in source_ids
@@ -22130,31 +19988,31 @@ class SessionService:
             if outcome.requires_scene_player_declarations:
                 seats = scene_human_declaration_seats(session, scene_id)
                 if len(actors) != len(source_ids) or not covers_declaration_seats(actors, seats):
-                    raise ValueError("现场小组结果须关联每名在场真人调查员亲自提交的一条待裁定声明，不能由他人代签。")
+                    raise ValueError("在场的每个人都要有一条自己交的行动。")
                 evidence_witnesses = seats
                 local_scope = VisibilityScope.INVESTIGATOR_PRIVATE if len(seats) == 1 else VisibilityScope.SHARED_SUBSET
                 if request.visibility_scope != local_scope or recipients != seats:
-                    raise ValueError("现场小组结果只发给本次声明的在场真人调查员；如需跨组通报，请另行审阅并发送。")
+                    raise ValueError("小组的结果只能发给在场的这几个人。")
                 if request.npc_outcome is not None:
-                    raise ValueError("现场小组结果不能同时记录 NPC 状态变化，请另行裁定。")
+                    raise ValueError("写小组结果时，不能同时改人物状态。请分两次做。")
                 selected_declaration_only = True
             elif outcome.requires_all_player_declarations:
                 if len(actors) != len(source_ids) or not covers_all_player_declarations(session, actors):
-                    raise ValueError("全队共同决定须由每名真人调查员到场亲自提交，并逐人关联一条尚待裁定的声明。不能替缺席者或未同意的人决定。")
+                    raise ValueError("要每个人都在场，并且都交了自己的决定。")
                 evidence_witnesses = set(actors)
             elif outcome.requires_player_declaration:
                 chosen = [action for action in pending_actions if action.action_id in source_ids]
                 if len(chosen) != 1 or not is_authenticated_player_declaration(session, chosen[0]):
-                    raise ValueError("此结果须关联一条在场真人调查员亲自提交、尚待裁定的自由行动声明。")
+                    raise ValueError("请选一条在场玩家自己交的行动。")
                 evidence_witnesses = {chosen[0].actor_id}
                 if outcome.personal_ending_group:
                     actor = chosen[0].actor_id
                     if request.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or request.recipient_actor_id != actor:
                         raise ValueError("个人结局只向作出决定的调查员私下发送，不能随叙事扩大范围。")
                     if request.npc_outcome is not None:
-                        raise ValueError("个人结局不能同时记录 NPC 状态变化，请另行裁定。")
+                        raise ValueError("写个人结局时，不能同时改人物状态。请分两次做。")
                     if (actor, outcome.personal_ending_group) in investigator_personal_ending_choices(session):
-                        raise ConflictError("该调查员已确认本组个人结局；其他调查员仍可作自己的决定。")
+                        raise ConflictError("这位调查员的结局已经定了。")
                 # The witnessed choice has exactly one source; it is not a ruling on the rest of the scene.
                 selected_declaration_only = report is None and request.npc_outcome is None
             if outcome.required_evidence_clue_ids:
@@ -22162,7 +20020,7 @@ class SessionService:
                 missing = set(outcome.required_evidence_clue_ids) - sources.keys()
                 if missing:
                     names = "、".join(clue.title for clue in session.scenario.clues if clue.clue_id in missing)
-                    raise ConflictError(f"本次确认缺少可核实的必要证据：{names}。请先取证或明确传达，再确认实际结果。")
+                    raise ConflictError(f"还缺少证据：{names}。")
                 details[OUTCOME_EVIDENCE_RECEIPT_KEY] = sources
             # Movement cannot carry an unresolved declaration to a different scene.
             local_actors = set(investigators_at_scene(session, scene_id))
@@ -22174,17 +20032,17 @@ class SessionService:
         if selected_declaration_only or all(action.action_id in source_ids for action in local_actions):
             blockers.discard("unresolved_player_turn")
         if outcome is not None and blockers == {"unresolved_player_turn"}:
-            raise ConflictError("本场景还有未裁定的调查员声明。请先处理，或勾选要随本次叙事一并裁定的声明。")
+            raise ConflictError("还有人的行动没给结果。先处理，或勾选这次一起处理。")
         if blockers:
-            raise ConflictError("确认重大剧情结果前，请先处理当前流程：" + ", ".join(sorted(blockers)))
+            raise ConflictError(blocked_message(sorted(blockers)))
 
         if outcome is not None:
             if report is not None and report.receiver_actor_id not in recipients:
-                raise ValueError("这段叙事必须交付给所选的回报接收者。")
+                raise ValueError("收到消息的人要能看到这段话，请重新选。")
             if recipients - witnesses:
                 if not request.audience_expansion_confirmed:
                     place = "回报接收地点" if report is not None else "结果发生地点"
-                    raise ValueError(f"叙事接收范围超出{place}；请仅向在场调查员发布，或单独确认扩大范围。")
+                    raise ValueError(f"有些人不在{place}。只发给在场的人，或勾选确认扩大范围。")
                 details["audience_expansion_confirmed"] = True
 
         candidate = AuthoritativeAction(
@@ -22211,14 +20069,14 @@ class SessionService:
             or (complete is None and beat.keeper_outcome is None)
             or (complete is not None and not matches(complete))
         ):
-            raise ValueError("该节点的前置证据或完成条件尚未满足；发现线索不等于已完成实际结果。")
+            raise ValueError("这段剧情的条件还没达到。")
         available_ids = {
             *session.progress_state.unlocked_beats,
             *session.progress_state.completed_beats,
             session.progress_state.current_beat,
         }
         if beat.beat_id not in available_ids and (unlock is None or not matches(unlock)):
-            raise ValueError("该剧情节点尚未解锁，请先完成前序调查。")
+            raise ValueError("还轮不到这一步，前面的调查还没完成。")
         return details
 
     def resolve_keeper_group_skill_check(
@@ -22431,12 +20289,11 @@ class SessionService:
         success_count = sum(result.success for result in participant_results)
         failure_count = len(participant_results) - success_count
         result_label = (
-            "成功" if aggregate_success else "失败，需由 Keeper 保留推进或明确代价"
+            "成功" if aggregate_success else "失败，需由主持人保留推进或明确代价"
         )
         if effective_language == LanguagePreference.ZH_CN:
             event_text = (
-                f"多人检定“{request.objective_label}”由 Keeper 裁定为{result_label}："
-                f"{request.result_narration}"
+                f"多人检定“{request.objective_label}”{result_label}：{request.result_narration}"
             )
         else:
             event_text = (
@@ -23240,7 +21097,7 @@ class SessionService:
             )
             state = session.character_states.get(request.target_actor_id)
             if state and san_loss_is_blocked(state.sanity_condition):
-                raise ValueError("调查员正处于 Keeper 已确认的疯狂发作期，不再进行 SAN 检定或扣 SAN；请先裁定结束发作。")
+                raise ValueError("他正在疯狂发作，不再做理智检定。请先结束发作。")
             if pending_san_check_prompts(
                 session.authoritative_actions,
                 target_actor_id=request.target_actor_id,
@@ -23267,7 +21124,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             prompt_text = (
-                f"Keeper 请求 {target.display_name} 针对“{source_label}”进行理智检定："
+                f"主持人请求 {target.display_name} 针对“{source_label}”进行理智检定："
                 f"成功损失 {success_loss}，失败损失 {failure_loss}。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
@@ -23418,7 +21275,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             cancellation_text = (
-                f"Keeper 已取消 {target.display_name} 针对“{payload['source_label']}”的理智检定请求。"
+                f"主持人已取消 {target.display_name} 针对“{payload['source_label']}”的理智检定请求。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"Keeper cancelled {target.display_name}'s SAN check request "
@@ -23713,7 +21570,7 @@ class SessionService:
             )
             previous_sanity = int(character_state.current_sanity)
             if san_loss_is_blocked(character_state.sanity_condition):
-                raise ValueError("疯狂发作期间不再扣 SAN；请等待 Keeper 明确结束发作。")
+                raise ValueError("他正在疯狂发作，不再失去理智。请先结束发作。")
             if previous_sanity <= 0:
                 raise ValueError(self._message("san_check_no_sanity_remaining", effective_language))
 
@@ -23738,10 +21595,9 @@ class SessionService:
             )
             if effective_language == LanguagePreference.ZH_CN:
                 receipt_text = (
-                    f"{participant.display_name} 针对“{source_label}”完成理智检定："
-                    f"{roll.total}/{previous_sanity}，{outcome_label}；SAN 损失 "
-                    f"{applied_sanity_loss}（{applied_loss_expression} 掷得 "
-                    f"{resolved_sanity_loss}）。规则结果已记录；后续叙事与疯狂状态仍待 Keeper 审查。"
+                    f"{participant.display_name}理智检定（{source_label}）："
+                    f"{roll.total}/{previous_sanity}，{outcome_label}。"
+                    + (f"失去 {applied_sanity_loss} 点理智。" if applied_sanity_loss else "没有失去理智。")
                 )
             else:
                 receipt_text = (
@@ -24099,19 +21955,19 @@ class SessionService:
         try:
             self._require_gameplay_session_open(session, effective_language)
             if {NO_ROLL_CHASE_TASK, NO_ROLL_COMBAT_TASK} & request.structured_action.keys():
-                raise ValueError("无骰操作记录只能由 Keeper 专用确认流程生成。")
+                raise ValueError("无骰操作记录只能由主持人专用确认流程生成。")
             if NARRATION_NPC_OUTCOME_KEY in request.structured_action and not _validated_npc_outcome:
-                raise ValueError("叙事关联的 NPC 结果只能通过 Keeper 专用确认流程生成。")
+                raise ValueError("叙事关联的人物结果只能通过主持人专用确认流程生成。")
             if "track_settlement" in request.structured_action:
-                raise ValueError("剧本计量只能通过主持人的专用表单登记。")
+                raise ValueError("剧本计数只能通过主持人的专用表单登记。")
             if (
                 {*PRIVATE_BEAT_OUTCOME_KEYS, *PRESSURE_OUTCOME_KEYS}
                 & request.structured_action.keys()
                 and not _validated_beat_outcome
             ):
-                raise ValueError("剧情结果确认只能由 Keeper 正式叙事的专用确认流程生成。")
+                raise ValueError("剧情结果确认只能由主持人正式叙事的专用确认流程生成。")
             if REMOTE_NARRATION_REBASE_KEY in request.structured_action:
-                raise ValueError("分队裁定的版本凭据由系统生成，不能由请求指定。")
+                raise ValueError("这项内容由系统生成，不能自己填。")
             if (
                 request.structured_action.get("resolves_player_actions") is True
                 and request.structured_action.get("type") in {
@@ -24128,9 +21984,9 @@ class SessionService:
                     self._message("manual_action_reserved_resolution", effective_language)
                 )
             if request.structured_action.get("type") == SAN_INT_RECEIPT_TYPE:
-                raise ValueError("INT 规则回执只能由关联的 SAN 专用检定生成。")
+                raise ValueError("智力规则结果只能由关联的理智专用检定生成。")
             if request.structured_action.get("type") == SANITY_CONDITION_RECEIPT:
-                raise ValueError("疯狂状态回执只能由 Keeper 专用确认流程生成。")
+                raise ValueError("疯狂状态记录只能由主持人专用确认流程生成。")
             current_time = datetime.now(timezone.utc)
             visible_to = self._normalize_visible_to(
                 actor_id=actor_id,
@@ -24149,12 +22005,12 @@ class SessionService:
                 or request.structured_action.get("type") != KEEPER_NARRATION_ACTION_TYPE
                 or _no_roll_request is not None
             ):
-                raise ValueError("请通过正式叙事选定玩家声明并核对计量。")
+                raise ValueError("请在叙述里一起改计数。")
             if _no_roll_request is not None:
                 if (not _validated_player_resolution or actor_id != session.keeper_id
                         or request.structured_action.get("type") != KEEPER_NARRATION_ACTION_TYPE
                         or source_ids != tuple(_no_roll_request.source_player_action_ids)):
-                    raise ValueError("无骰操作必须关联 Keeper 确认的一条玩家声明。")
+                    raise ValueError("无骰操作要关联主持人确认的一条玩家行动。")
                 metadata = consume_no_roll_action(session, _no_roll_request)
                 request = request.model_copy(update={"structured_action": {
                     **request.structured_action, **metadata,
@@ -24170,7 +22026,7 @@ class SessionService:
                 ]
                 if _track_settlement is not None:
                     if len(source_actions) != len(source_ids):
-                        raise ConflictError("声明已变化，请刷新后重新核对计量。")
+                        raise ConflictError("行动变了，请刷新后再看计数。")
                     track_updates = plan_narration_tracks(
                         session, _track_settlement, source_actions, request.visibility_scope,
                     )
@@ -24242,7 +22098,7 @@ class SessionService:
                 language=effective_language,
                 current_time=current_time,
                 forbid_effects_reason=(
-                    "另一地点的战斗或追逐尚未结束；这项结果会额外改变状态，请在冲突结束后确认。"
+                    "别处的战斗或追逐还没结束，等结束后再发这个结果。"
                     if _validated_beat_outcome and
                     {"active_combat", "active_chase"} & set(collect_scenario_resolution_runtime_blockers(session))
                     else None
@@ -24319,20 +22175,20 @@ class SessionService:
         language = LanguagePreference.ZH_CN
         session = self.repository.get(session_id)
         if session is None:
-            raise LookupError("找不到此团。")
+            raise LookupError("没有找到这个团。")
         self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if not request.assignment_confirmed:
-            raise ValueError("请确认这张定稿卡的时代、装备和归属，再换入原席位。")
+            raise ValueError("请先确认这张卡的时代、装备和主人，再换上。")
         seat = next((seat for seat in untouched_setup_seats(session) if seat.actor_id == request.actor_id), None)
         if seat is None:
-            raise ValueError("此席位不是尚未开团、可替换的临时快速卡；已定稿、续案和已有记录的席位不能从这里替换。")
+            raise ValueError("这个位置不能换卡。")
         if any(person.imported_character_source_id == request.source_id for person in session.participants):
             raise ValueError("这张人物卡已经分配给本团的其他席位。")
         source = self._load_character_import_source(request.source_id, language=language)
         if not is_reviewed_investigator_card(source):
-            raise ValueError("只能使用已由 Keeper 定稿的调查员卡；未审卡和 Keeper 自有 NPC 不可分配。")
+            raise ValueError("只能用做好的人物卡。")
         if setup_card_fingerprint(source) != request.source_fingerprint:
-            raise ConflictError("人物卡内容已更新，未换卡。请重新核对后再确认。")
+            raise ConflictError("人物卡刚刚变了，没有换。请再看一眼。")
 
         current_time = datetime.now(timezone.utc)
         current = session.character_states[seat.actor_id]
@@ -24344,7 +22200,7 @@ class SessionService:
         if current.model_dump(exclude={"financial_state": {"last_updated_at"}}) != expected.model_dump(
             exclude={"financial_state": {"last_updated_at"}},
         ):
-            raise ValueError("席位的开局数值或记录已经变更，未覆盖现有内容。")
+            raise ValueError("这个位置的人物已经有变化，不能换卡。")
         session.character_states[seat.actor_id] = expected
         self._apply_character_sheet_extraction_to_session(
             session, actor_id=seat.actor_id, source=source,
@@ -24752,8 +22608,7 @@ class SessionService:
             )
             current_time = datetime.now(timezone.utc)
             text = (
-                f"Keeper 已结束 {resolution.target_actor_name} 的理智后续状态："
-                f"{resolution.aftermath_label}。"
+                f"{resolution.target_actor_name}恢复过来了，不再受“{resolution.aftermath_label}”影响。"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper ended {resolution.target_actor_name}'s SAN aftermath: "
@@ -24856,22 +22711,22 @@ class SessionService:
         language = self._resolve_language(request.language_preference, session.language_preference)
         prompt = self._get_keeper_prompt(session, prompt_id, language=language)
         if not prompt.san_actor_id or request.actor_id not in {session.keeper_id, prompt.san_actor_id}:
-            raise PermissionError("这次 INT 检定只能由该调查员本人或 Keeper 执行。")
+            raise PermissionError("这次智力检定只能由他本人或主持人来掷。")
         source = require_san_int_source(session, prompt)
         existing = san_int_receipt(session, prompt_id)
         if existing is not None:
             if (existing.structured_action.get("source_san_receipt_action_id") != source.action_id
                     or existing.structured_action.get("target_actor_id") != prompt.san_actor_id
                     or existing.visible_to != [prompt.san_actor_id]):
-                raise ValueError("已有 INT 回执与原始 SAN 记录不一致，请由 Keeper 核对；系统不会重掷。")
+                raise ValueError("智力检定的记录对不上，请检查存档。")
             return existing
         state = session.character_states.get(str(prompt.san_actor_id))
         if state and state.sanity_condition and state.sanity_condition.phase != "recovered":
-            raise ValueError("已有未康复的疯狂状态，请由 Keeper 裁定复发或康复，不再做新的临时疯狂 INT 检定。")
+            raise ValueError("他已经有疯狂状态了，不用再掷智力。")
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("请先继续会话，才能执行这次智力检定。")
+            raise ValueError("主持人继续之后才能掷。")
         if prompt.status not in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}:
-            raise ConflictError("Keeper 已处理这条后续，请核对裁定，不能追加或重掷 INT。")
+            raise ConflictError("这次已经处理过了，不能重掷。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
@@ -24879,21 +22734,21 @@ class SessionService:
         intelligence = participant.character.attributes.intelligence
         dice = self._execute_dice_check(
             session_id=session_id, actor_id=participant.actor_id,
-            check_kind=DiceCheckKind.ATTRIBUTE, label="理智冲击后的智力 INT",
+            check_kind=DiceCheckKind.ATTRIBUTE, label="理智受创后的智力",
             target_value=intelligence, language=language,
         )
         if (dice.roll.target != intelligence or dice.roll.bonus_dice or dice.roll.penalty_dice
                 or dice.pushed or dice.opposed_roll is not None):
-            raise ValueError("骰点返回的参数与这次智力检定不符，结果未保存。")
+            raise ValueError("掷骰出了问题，没有保存。请再试一次。")
         resolution = resolve_san_int(
             loss_applied=int(prompt.san_loss_applied or 0),
             intelligence=intelligence, roll_total=dice.roll.total,
         )
         current_time = datetime.now(timezone.utc)
         verdict = (
-            "成功理解冲击：临时疯狂待 Keeper 裁定表现与持续时间。"
+            "看懂了眼前的恐怖，陷入临时疯狂；表现和持续时间由主持人决定。"
             if resolution.int_success else
-            "智力检定失败：此次未触发临时疯狂；仍需处理累计损失与其他后续。"
+            "没能理解眼前的恐怖，这次没有陷入临时疯狂。"
         )
         action = self._build_authoritative_action(
             source_type=(AuthoritativeActionSource.MANUAL_OPERATOR
@@ -24901,7 +22756,7 @@ class SessionService:
             actor_id=request.actor_id,
             actor_type=(ActorType.KEEPER if request.actor_id == session.keeper_id else ActorType.INVESTIGATOR),
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[participant.actor_id],
-            text=f"{participant.display_name} 的 SAN 后续 INT 检定 {dice.roll.total}/{intelligence}。{verdict}没有自动赋予状态或恢复 SAN。",
+            text=f"{participant.display_name}理智受创后的智力检定：{dice.roll.total}/{intelligence}。{verdict}",
             structured_action={
                 "type": SAN_INT_RECEIPT_TYPE, "receipt_version": 1,
                 "san_aftermath_prompt_id": prompt_id, "source_san_receipt_action_id": source.action_id,
@@ -24945,9 +22800,7 @@ class SessionService:
             duration_rounds=prompt.duration_rounds,
         )
         text = (
-            f"Keeper 将 {prompt.san_actor_name} 的理智后续裁定为“"
-            f"{prompt.aftermath_label}”，持续 {prompt.duration_rounds} 回合；"
-            "该状态只能由 Keeper 明确结束。"
+            f"{prompt.san_actor_name}的理智后果：{prompt.aftermath_label}，持续 {prompt.duration_rounds} 回合。"
             if language == LanguagePreference.ZH_CN
             else (
                 f"The Keeper resolved {prompt.san_actor_name}'s SAN aftermath as "
@@ -25188,27 +23041,6 @@ class SessionService:
             ]
         session.progress_state.last_updated_at = current_time
 
-    def _list_keeper_next_beats(
-        self,
-        session: SessionState,
-    ) -> list[ScenarioBeat]:
-        current_beat_id = session.progress_state.current_beat
-        if current_beat_id is None:
-            return []
-        current_beat = self._find_beat(session.scenario.beats, current_beat_id)
-        candidates: list[ScenarioBeat] = []
-        for next_beat_id in current_beat.next_beats:
-            target_beat = self._find_beat(session.scenario.beats, next_beat_id)
-            target_status = self._resolve_beat_status(session, next_beat_id)
-            if target_status in {
-                ScenarioBeatStatus.BLOCKED,
-                ScenarioBeatStatus.COMPLETED,
-                ScenarioBeatStatus.CURRENT,
-            }:
-                continue
-            candidates.append(target_beat)
-        return candidates
-
     def create_keeper_objective(
         self, session_id: str, request: KeeperObjectiveCreateRequest,
     ) -> KeeperLiveControlResponse:
@@ -25359,14 +23191,14 @@ class SessionService:
         language: LanguagePreference,
     ) -> int:
         if not isinstance(request, KeeperObjectiveControlRequest):
-            raise ValueError("目标操作必须包含当前版本、实际依据与单独人工确认；旧表单未执行。")
+            raise ValueError("请写好原因再试一次。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("请先开始本局，再核对实际调查经过；未开局不能确认目标完成或重开。")
+            raise ValueError("开局之后才能改目标。")
         if not request.objective_confirmed:
-            raise ValueError("请单独确认本次调查目标状态变更。")
+            raise ValueError("没有保存，请再确认一次。")
         return expected_version
 
     def reopen_keeper_objective(
@@ -25523,7 +23355,7 @@ class SessionService:
             raise ValueError(
                 build_session_action_error_detail(
                     code="investigator_financial_state_not_available",
-                    message="该调查员没有可用的信用评级财务状态，不能记录购买。",
+                    message="这位调查员没有写财产，不能记购买。",
                     scope="keeper_purchase_finance",
                     **error_context,
                 )
@@ -25575,8 +23407,7 @@ class SessionService:
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
             visible_to=[request.actor_id],
             text=(
-                f"Keeper 为 {participant.display_name} 裁定购买："
-                f"{decision.item_name}（{format_usd_cents(decision.price_cents)}）。"
+                f"{participant.display_name}买了{decision.item_name}（{format_usd_cents(decision.price_cents)}）。"
             ),
             structured_action={
                 "type": "keeper_supervised_investigator_purchase",
@@ -25598,7 +23429,7 @@ class SessionService:
                 inventory_effects=inventory_effects,
             ),
             effect_contract_origin=EffectContractOrigin.EXPLICIT,
-            review_summary="Keeper 手工裁定购买；未调用 AI，未自动变卖资产。",
+            review_summary="主持人决定的购买。",
             language_preference=effective_language,
             created_at=current_time,
         )
@@ -25958,7 +23789,7 @@ class SessionService:
                 )
             check_label = (
                 str(receipt_payload.get("check_label") or "").strip()
-                if receipt is not None else "无需检定（Keeper 明确裁定）"
+                if receipt is not None else "不用检定（主持人决定）"
             )
             base_receipt_action_id = str(
                 receipt_payload.get("rule_check_receipt_action_id")
@@ -26158,8 +23989,7 @@ class SessionService:
                 }
             )
             event_text = (
-                f"{participant.display_name} 的调查由 Keeper 裁定："
-                f"{request.result_narration}"
+                f"{participant.display_name}的调查结果：{request.result_narration}"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper resolved {participant.display_name}'s investigation: "
@@ -26446,15 +24276,15 @@ class SessionService:
     ) -> str:
         parts: list[str] = []
         if plan.current_hit_points is not None:
-            parts.append(f"HP {before.current_hit_points}→{plan.current_hit_points}")
+            parts.append(f"生命 {before.current_hit_points}→{plan.current_hit_points}")
         if plan.current_magic_points is not None:
             parts.append(
-                f"MP {before.current_magic_points}→{plan.current_magic_points}"
+                f"魔法 {before.current_magic_points}→{plan.current_magic_points}"
             )
         if plan.current_sanity is not None:
-            parts.append(f"SAN {before.current_sanity}→{plan.current_sanity}")
+            parts.append(f"理智 {before.current_sanity}→{plan.current_sanity}")
         if plan.current_luck is not None:
-            parts.append(f"Luck {before.current_luck}→{plan.current_luck}")
+            parts.append(f"幸运 {before.current_luck}→{plan.current_luck}")
         status_label = "状态" if language == LanguagePreference.ZH_CN else "status"
         temporary_label = (
             "临时状态"
@@ -26477,12 +24307,12 @@ class SessionService:
     ) -> None:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("只能在进行中或暂停的会话里确认疯狂状态与康复。")
+            raise ValueError("只能在进行中或暂停的团里确认疯狂状态与康复。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
         if not request.condition_confirmed:
-            raise ValueError("请由 Keeper 明确确认此项裁定，不会自动应用 AI 表现建议。")
+            raise ValueError("没有保存，请再确认一次。")
         participant = self._get_participant(session, target_actor_id, language=language)
         current_time = datetime.now(timezone.utc)
         state = self._ensure_character_state(
@@ -26490,19 +24320,19 @@ class SessionService:
         )
         previous = state.sanity_condition
         if request.expected_condition_id != (previous.condition_id if previous else None):
-            raise ConflictError("疯狂状态已经变化，请刷新后重新核对。")
+            raise ConflictError("疯狂的情况变了，请刷新再试。")
         if pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id):
-            raise ValueError("还有待执行的 SAN 检定，请先完成或取消，不能越过该结算。")
+            raise ValueError("还有一次理智检定没掷，先掷完或取消。")
         source = None
         if request.operation == "confirm":
             prompt = self._get_keeper_prompt(session, request.source_prompt_id or "", language=language)
             if prompt.san_actor_id != target_actor_id:
-                raise PermissionError("该 SAN 后续不属于所选调查员。")
+                raise PermissionError("请重新选调查员。")
             source = require_sanity_condition_source(session, prompt)
             if request.kind not in eligible_insanity_kinds(session, prompt):
-                raise ConflictError("该回执不支持所选疯狂类别，或已经处理；请核对 INT、累计阈值与当前状态。")
+                raise ConflictError("不能选这种疯狂，请检查这次的理智损失。")
             if not request.manifestation:
-                raise ValueError("请确认具体表现；系统不会随机决定角色人格或创伤。")
+                raise ValueError("请写清具体表现。")
             condition = confirm_sanity_condition(
                 previous=previous, kind=request.kind, actor_id=target_actor_id,
                 condition_id=str(uuid4()), session_id=session_id, prompt_id=prompt.prompt_id,
@@ -26519,12 +24349,12 @@ class SessionService:
                 )
         else:
             if previous is None:
-                raise ValueError("尚未确认疯狂状态，不能结束发作或宣布康复。")
+                raise ValueError("还没确认疯狂状态，不能结束发作或宣布康复。")
             if request.operation == "finish_bout":
                 condition = finish_sanity_bout(previous, reason=request.reason, current_time=current_time)
             else:
                 if state.current_sanity <= 0 or not request.recovery_basis:
-                    raise ValueError("请先核对 SAN 与康复依据；SAN 归零不能走普通康复流程。")
+                    raise ValueError("理智已经是 0，不能这样康复。")
                 care_record = None
                 if request.recovery_basis == "monthly_care":
                     care_record = require_monthly_recovery_record(
@@ -26533,7 +24363,7 @@ class SessionService:
                         current_sanity=state.current_sanity,
                     )
                     if care_record.actor_id != target_actor_id:
-                        raise PermissionError("康复护理回执不属于所选调查员。")
+                        raise PermissionError("请重新选调查员。")
                 condition = recover_sanity_condition(
                     previous, basis=request.recovery_basis, reason=request.reason, current_time=current_time,
                     elapsed_hours=request.elapsed_hours, safe_rest_confirmed=request.safe_rest_confirmed,
@@ -26543,9 +24373,8 @@ class SessionService:
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
             visible_to=[target_actor_id],
-            text=(f"Keeper 确认 {participant.display_name}：{SANITY_KIND_LABELS[condition.kind]}，"
-                  f"{SANITY_PHASE_LABELS[condition.phase] if condition.kind != 'permanent' else '待人工退场／交接'}。表现：{condition.manifestation}。原因：{request.reason}。"
-                  "本裁定不恢复 SAN、不重置累计损失、不改写人物背景或代替玩家行动。"),
+            text=(f"{participant.display_name}：{SANITY_KIND_LABELS[condition.kind]}，"
+                  f"{SANITY_PHASE_LABELS[condition.phase] if condition.kind != 'permanent' else '需要退场'}。表现：{condition.manifestation}。原因：{request.reason}。"),
             structured_action={
                 "type": SANITY_CONDITION_RECEIPT, "receipt_version": 1,
                 "operation": request.operation, "target_actor_id": target_actor_id,
@@ -26577,35 +24406,35 @@ class SessionService:
     ) -> None:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("只能在进行中或暂停的会话里结算治疗。")
+            raise ValueError("开局之后才能治疗。")
         version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if not request.month_confirmed or not request.treatment_confirmed:
-            raise ValueError("须由 Keeper 确认游戏月、完整疗程与结算；不会根据现实时间自动治疗。")
+            raise ValueError("没有保存，请再确认一次。")
         participant = self._get_participant(session, target_actor_id, language=language)
         state = session.character_states[target_actor_id]
         condition = state.sanity_condition
         if state.current_sanity <= 0 or state.death_confirmed or state.is_dying or san_loss_is_blocked(condition):
-            raise ValueError("当前生命、SAN 或疯狂发作状态不支持月度治疗，请先处理紧急情况。")
+            raise ValueError("他现在的情况不能做月度治疗，先处理紧急的事。")
         if condition and condition.kind == "permanent":
-            raise ValueError("永久性疯狂须人工退场／交接，不能使用普通治疗。")
+            raise ValueError("永久疯狂治不好，请让他退场或换人。")
         if (session.combat_context and session.combat_context.status == CombatStatus.ACTIVE
                 or session.chase_context and session.chase_context.status in {ChaseStatus.SETUP, ChaseStatus.ACTIVE, ChaseStatus.AWAITING_KEEPER_RESOLUTION}
                 or pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id)):
-            raise ValueError("请先结束战斗、追逐或待执行的 SAN 检定，不能在危险中跳过一个月。")
+            raise ValueError("先结束战斗、追逐和理智检定，才能跳过一个月。")
         treatment = state.sanity_treatment or SanityTreatmentState()
         index = require_treatment_period(treatment, month=request.month, method=request.method,
                                          therapist_id=request.therapist_id)
         if request.method != "psychoanalysis" and (not condition or condition.kind != "indefinite" or condition.phase != "underlying"):
-            raise ValueError("月度护理表用于已确认的不定性疯狂；单纯补充 SAN 请使用精神分析。")
+            raise ValueError("这里只能治疗不定性疯狂。只想恢复理智，请用精神分析。")
         if request.method == "psychoanalysis":
             if request.therapist_id == target_actor_id:
-                raise ValueError("精神分析须由其他治疗者进行，不能对自己重复治疗。")
+                raise ValueError("精神分析要由其他治疗者进行，不能对自己重复治疗。")
             therapist = next((p for p in session.participants if p.actor_id == request.therapist_id), None)
             if therapist:
                 scores = self._current_skill_scores(therapist, session.character_states[therapist.actor_id])
                 actual = next((value for name, value in scores.items() if name.strip().lower().replace(" ", "") in {"精神分析", "psychoanalysis"}), 1)
                 if actual != request.therapist_skill:
-                    raise ValueError("治疗者是本局调查员，须使用其当前精神分析技能，不能提交另一个值。")
+                    raise ValueError("治疗者是本局的调查员，要用他自己的精神分析技能。")
         clinical_allowed = index >= treatment.care_recovery_not_before_month
         roll = request.roll_total if request.dice_source == "table" else self._roll_development_die(100)
         effect = treatment_effect(request.method, int(roll), request.therapist_skill, request.difficulty)
@@ -26629,8 +24458,8 @@ class SessionService:
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
             visible_to=[target_actor_id],
-            text=f"{participant.display_name}：{source_label}，疗效骰 {roll}，SAN {result.sanity_before} → {result.sanity_after}。"
-                 f"{'康复检定成功，仍须 Keeper 单独确认。' if result.clinical_recovery_suggested else '未解除疯狂状态。'}依据：{request.reason}",
+            text=f"{participant.display_name}：{source_label}，疗效骰 {roll}，理智 {result.sanity_before} → {result.sanity_after}。"
+                 f"{'康复检定成功。' if result.clinical_recovery_suggested else '还没有康复。'}{request.reason}",
             structured_action={}, effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
             rules_grounding=None, language_preference=language, created_at=now,
         )
@@ -26674,12 +24503,12 @@ class SessionService:
         state = session.character_states.get(actor_id)
         if (session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.ruling_confirmed
                 or not state or not state.sanity_treatment or not state.sanity_treatment.recovery_suspended):
-            raise ValueError("须明确确认现有恢复暂停的人工例外，不能替代疗效骰或清空记录。")
+            raise ValueError("没有保存，请再确认一次。")
         now = datetime.now(timezone.utc)
         action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.MANUAL_OPERATOR, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
-            text=f"Keeper 明确另行裁定允许后续 SAN 恢复：{request.reason}。本裁定不增加 SAN、不解除疯狂、不重置治疗月份。",
+            text=f"主持人允许继续恢复理智：{request.reason}",
             structured_action={"type": "keeper_sanity_treatment_override", "target_actor_id": actor_id,
                                "reason": request.reason, "keeper_confirmed": True},
             effects=ActionEffects(), effect_contract_origin=EffectContractOrigin.EXPLICIT,
@@ -26701,21 +24530,21 @@ class SessionService:
     ) -> None:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("只能在进行中或暂停的会话里确认新的理智统计周期。")
+            raise ValueError("只能在进行中或暂停的团里确认新的理智统计周期。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
         if not request.period_confirmed:
-            raise ValueError("请确认调查员已得到充分休息，或明确裁定新的游戏日边界。")
+            raise ValueError("没有保存，请再确认一次。")
         participant = self._get_participant(session, target_actor_id, language=language)
         if pending_san_check_prompts(session.authoritative_actions, target_actor_id=target_actor_id):
-            raise ValueError("该调查员还有待执行的 SAN 检定，请先完成或取消。")
+            raise ValueError("这位调查员还有理智检定没掷，先掷完或取消。")
         current_time = datetime.now(timezone.utc)
         state = self._ensure_character_state(
             session, actor_id=target_actor_id, current_time=current_time, language=language,
         )
         if state.current_sanity <= 0:
-            raise ValueError("SAN 已归零，请先由 Keeper 处理角色状态，不能开始新统计周期。")
+            raise ValueError("理智已归零，请先由主持人处理角色状态，不能开始新统计周期。")
         period = SanityLossPeriod(
             period_id=str(uuid4()), baseline_sanity=state.current_sanity,
             baseline_source="keeper_confirmed",
@@ -26727,9 +24556,7 @@ class SessionService:
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
             visible_to=[target_actor_id],
             text=(
-                f"Keeper 为 {participant.display_name} 开始新的理智统计周期，"
-                f"基准 SAN {state.current_sanity}。原因：{request.reason}。"
-                "只重置累计统计，不恢复 SAN、不结束已有状态或待裁定提醒。"
+                f"{participant.display_name}的理智损失从 {state.current_sanity} 重新开始累计。原因：{request.reason}。"
                 if language == LanguagePreference.ZH_CN else
                 f"The Keeper started a new SAN tracking period for {participant.display_name}, "
                 f"baseline {state.current_sanity}. Reason: {request.reason}. "
@@ -26771,11 +24598,11 @@ class SessionService:
         if update.actor_id is not None:
             session.investigator_track_values.setdefault(update.actor_id, {})[update.key] = update.after
             scope = VisibilityScope.INVESTIGATOR_PRIVATE
-            prefix = "Keeper 调整了你的"
+            prefix = "主持人调整了你的"
         else:
             session.shared_track_values[update.key] = update.after
             scope = VisibilityScope.PUBLIC if public else VisibilityScope.KP_ONLY
-            prefix = "全桌计量"
+            prefix = "全桌计数"
         event = SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
             visibility_scope=scope, visible_to=[update.actor_id] if update.actor_id else [],
@@ -26804,7 +24631,7 @@ class SessionService:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.confirmed:
-            raise ValueError("请在已开始的团里核对全桌计量，并确认登记。")
+            raise ValueError("开局之后才能改计数。")
         update = plan_track_update(
             session, actor_id=None, scope="public" if request.public else "keeper",
             key=request.track_key, value=request.value,
@@ -26823,7 +24650,7 @@ class SessionService:
             session, request.expected_state_version, language=language,
         )
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("本局尚未开始，不能调整个人计量。")
+            raise ValueError("本局还没开始，不能调整个人计数。")
         update = plan_track_update(
             session, actor_id=request.actor_id, scope="personal", key=request.track_key, value=request.value,
         )
@@ -27472,7 +25299,7 @@ class SessionService:
             session, request.expected_state_version, language=language,
         )
         if not request.transfer_confirmed:
-            raise ValueError("Keeper 必须确认双方的武器交接及原因。")
+            raise ValueError("没有保存，请再确认一次。")
         plan = plan_weapon_transfer(
             session, source_actor_id=source_actor_id,
             destination_actor_id=request.destination_actor_id,
@@ -27488,7 +25315,7 @@ class SessionService:
             session, request.expected_state_version, language=language,
         )
         if not request.transfer_confirmed:
-            raise ValueError("Keeper 必须确认双方的武器交接及原因。")
+            raise ValueError("没有保存，请再确认一次。")
         plan = plan_combat_weapon_transfer(
             session, source_actor_id=request.source_actor_id,
             destination_actor_id=request.destination_actor_id, weapon_kind=request.weapon_kind,
@@ -27555,7 +25382,7 @@ class SessionService:
                 "rules_reference": COMBAT_WEAPON_TRANSFER_REFERENCE,
             })
             acting_name = (plan.source if plan.combat_action_actor_id == source_actor_id else plan.destination).display_name
-            action_suffix = f" {acting_name} 已占用第 {plan.combat_round_number} 轮完整行动，等待 Keeper 推进顺序。"
+            action_suffix = f" {acting_name} 已占用第 {plan.combat_round_number} 轮完整行动，等待主持人推进顺序。"
         transfer_description = (
             f"{plan.destination.display_name} 从 {plan.source.display_name} 处取用{plan.weapon.name}"
             if plan.combat_action_actor_id == request.destination_actor_id else
@@ -27566,7 +25393,7 @@ class SessionService:
             actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.SHARED_SUBSET,
             visible_to=[source_actor_id, request.destination_actor_id],
-            text=f"Keeper 确认 {transfer_description}。原因：{request.reason}" + action_suffix,
+            text=f"{transfer_description}。原因：{request.reason}" + action_suffix,
             structured_action=payload, effects=ActionEffects(),
             effect_contract_origin=EffectContractOrigin.EXPLICIT, rules_grounding=None,
             review_summary="Keeper confirmed weapon custody; recipient skills and existing ammunition are preserved.",
@@ -27584,7 +25411,7 @@ class SessionService:
         session.updated_at = now
         self._save_session(session, expected_version=expected, reason="keeper_weapon_transferred", language=language)
         return KeeperWeaponTransferResponse(
-            message=f"已将{plan.weapon.name}交给 {plan.destination.display_name}；原持有者不再持有。" + action_suffix,
+            message=f"{plan.weapon.name}交给{plan.destination.display_name}了。" + action_suffix,
             session_id=session_id, state_version=session.state_version,
             source_actor_id=source_actor_id, destination_actor_id=request.destination_actor_id,
             weapon_kind=request.weapon_kind, source_weapon_id=request.weapon_id,
@@ -28286,9 +26113,9 @@ class SessionService:
     ) -> KeeperNpcStateResponse:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("请先开始或恢复会话，再带回前案人物。")
+            raise ValueError("请先开始或恢复本局，再带回上一场人物。")
         if not request.recall_confirmed:
-            raise ValueError("带回前案人物需要 Keeper 明确确认。")
+            raise ValueError("带回上一场人物需要主持人确认。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
@@ -28299,18 +26126,18 @@ class SessionService:
         definition = memory.keeper_npc_definition
         if not campaign_npc_can_be_recalled(memory):
             raise ValueError(
-                "前案缺少完整的人物设定，不能自动重建。" if definition is None else
-                "前案缺少原知情范围，不能猜测哪些调查员认识此人。"
+                "上一场没有留下他的完整资料，请重新写。" if definition is None else
+                "上一场没有记下谁认识他，请重新写。"
             )
         physical_state = campaign_npc_recall_physical_state(memory)
         if physical_state is not None and not request.physical_state_review_confirmed:
-            raise ValueError("请先复核前案伤势、弹药与故障，并确认原样保留；不会自动治疗或补弹。")
+            raise ValueError("请先看一遍上一场留下的伤势和弹药，再勾选确认。")
         if any(
             npc.npc_id == npc_id
             or " ".join(npc.name.split()).casefold() == " ".join(memory.name.split()).casefold()
             for npc in session.scenario.npcs
         ):
-            raise ValueError("当前案件已有同 ID 或同名 NPC，请使用现有人物状态控件。")
+            raise ValueError("已经有这个人物了，请直接改他的状态。")
         current_time = datetime.now(timezone.utc)
         npc = definition.model_copy(deep=True, update={
             "initial_attitude": memory.final_stance, "initial_scene_id": None,
@@ -28335,7 +26162,7 @@ class SessionService:
         runtime.present_in_scene = False
         runtime.active_scene_id = None
         runtime.state_tags = list(memory.state_tags)
-        message = "已带回前案人物设定与原知情范围；NPC 尚未登场。"
+        message = "上一场的人物带过来了，还没有登场。"
         if physical_state is not None:
             message += "已原样保留伤势、弹药与故障；未治疗、补弹或修复。"
         event = SessionEvent(
@@ -28387,18 +26214,18 @@ class SessionService:
     ) -> SessionEvent:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("请先开始或恢复会话，再登记 NPC 对话。")
+            raise ValueError("开局之后才能记对话。")
         if not request.record_confirmed:
-            raise ValueError("NPC 证言与约定需要 Keeper 明确确认。")
+            raise ValueError("人物证言与约定需要主持人确认。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
         npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)
         if npc is None or session.canonical_state is None:
-            raise ValueError("当前案件没有这个 NPC；前案人物需先由 Keeper 带回。")
+            raise ValueError("没有找到这个人物。")
         runtime = session.canonical_state.npc_runtime.get(npc_id)
         if runtime is None:
-            raise ValueError("NPC 运行状态缺失，不能猜测对话听众。")
+            raise ValueError("人物运行状态缺失，不能猜测对话听众。")
         scene_id = session.current_scene.scene_id
         encounter = None
         if request.encounter:
@@ -28417,7 +26244,7 @@ class SessionService:
                           and cue.plan.plan_id == request.approach_plan_id
                           and cue.listener_id == request.private_listener_id), None)
             if request.investigation_plan_id or request.kind != NpcConversationKind.STATEMENT or not ready:
-                raise ValueError("不能按这条提示主动搭话，请重新核对人物、听众、守约、材料、个人态度与游戏时间。")
+                raise ValueError("情况变了，不能这样搭话，请重新选。")
             scene_id = ready.plan.scene_id
         heard_by = request.encounter.witnesses if request.encounter else []
         if request.private_listener_id:
@@ -28449,7 +26276,7 @@ class SessionService:
         encounter: NpcEncounter | None = None,
     ) -> tuple[SessionEvent, NpcConversationRecord]:
         if len(session.npc_conversations) >= 512:
-            raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
+            raise ValueError("对话记录太多了，不能再加。")
         event = self._keeper_npc_conversation_event(
             request.operator_id, heard_by,
             text=f"{conversation_text(npc_name)} · {KIND_LABELS[request.kind]}：{request.text}",
@@ -28481,30 +26308,30 @@ class SessionService:
     ) -> SessionEvent:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("请先开始或恢复会话，再回应 NPC 提问。")
+            raise ValueError("请先开始或恢复本局，再回应人物提问。")
         self._require_no_active_development_phase(session, language)
         if not request.dialogue_confirmed:
-            raise ValueError("请由 Keeper 确认人物原话、提问和听众范围。")
+            raise ValueError("请由主持人确认人物原话、提问和听众范围。")
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         batch = inspect_player_turn(session)
         source = next((action for action in batch.source_actions
                        if action.action_id == request.source_player_action_id), None)
         if source is None:
-            raise ValueError("所选调查员声明不存在或已裁定；请刷新页面。")
+            raise ValueError("这条行动已经处理过了，请重新选。")
         if source.action_id in batch.pending_draft_source_ids:
-            raise ConflictError("这条提问已有待审 AI 草稿；请先审阅或退回，不能绕过审查。")
+            raise ConflictError("这个提问有一份草稿还没处理，先采用或退回。")
         if (any(prompt.structured_action.get("source_player_action_id") == source.action_id
                 for prompt in pending_check_prompts(session))
                 or pending_combined_skill_check_prompts(session.authoritative_actions, target_actor_id=source.actor_id)
                 or pending_opposed_check_prompts(session.authoritative_actions, target_actor_id=source.actor_id)):
-            raise ConflictError("仍有待执行的检定请求；请先执行或由 Keeper 取消。")
+            raise ConflictError("还有一次检定没掷，先掷完或取消。")
         receipts = [receipt for receipt in batch.rule_check_receipts
                     if receipt.structured_action.get("source_player_action_id") == source.action_id]
         for receipt in receipts:
             if self._rule_check_receipt_has_open_push_workflow(session, base_receipt_action_id=str(
                 receipt.structured_action.get("rule_check_receipt_action_id") or receipt.action_id,
             )):
-                raise ConflictError("孤注一掷尚未结束；不能先用对话关闭检定。")
+                raise ConflictError("孤注一掷还没处理完，先处理它。")
         heard_by = npc_dialogue_witnesses(session, source, npc_id)
         if (request.restore_recognition or request.reunite_npcs) and not self.has_role_isolation(session_id):
             raise PermissionError("私下相认需要独立的角色身份。")
@@ -28513,7 +26340,7 @@ class SessionService:
             pair = reunion_candidate(session, source, npc_id)
             if (not pair or request.restore_recognition or request.kind != NpcConversationKind.STATEMENT
                     or request.pledge_decision or request.investigation_plan_id or request.clue_seen):
-                raise ValueError("请让亲见两次碰面的人引用旧话，核对说话者和在场的两人，单独确认相认。")
+                raise ValueError("要由两次都在场的人提起旧话，才能相认。")
             encounter = pair[0].encounter
         recognition = recognition_reply(session, npc_id, source, request)
         briefed = confirmed_briefing(session, source, npc_id) if request.clue_seen else ()
@@ -28537,7 +26364,7 @@ class SessionService:
                                         kind=request.kind, witnesses=heard_by,
                                         invitation=answered_invitation(session, source, scene_id))
         if len(session.npc_conversations) >= 512:
-            raise ValueError("本团对话记录已达 512 条；不会静默丢弃旧记录。")
+            raise ValueError("对话记录太多了，不能再加。")
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
         now = datetime.now(timezone.utc)
         record_id = f"npc-conversation-{uuid4().hex}"
@@ -28547,7 +26374,7 @@ class SessionService:
         if request.pledge_stance:
             change = plan_personal_attitude(
                 session, npc_id=npc_id, investigator_id=source.actor_id,
-                stance=request.pledge_stance, reason="守秘人裁定本人私约时确认了交往变化。",
+                stance=request.pledge_stance, reason="主持人处理私下约定时，改了两人的关系。",
             )
             self._record_personal_npc_attitude(session, change, language=language, current_time=now)
         action = self._build_authoritative_action(
@@ -28607,20 +26434,20 @@ class SessionService:
     ) -> SessionEvent:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("请先开始或恢复会话，再跟进 NPC 对话。")
+            raise ValueError("请先开始或恢复本局，再跟进人物对话。")
         if not request.follow_up_confirmed:
-            raise ValueError("跟进结果与原听众范围需要 Keeper 明确确认。")
+            raise ValueError("跟进结果与原听众范围需要主持人确认。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
         index = next((index for index, item in enumerate(session.npc_conversations) if item.record_id == record_id), None)
         if index is None:
-            raise ValueError("找不到这个 NPC 对话记录。")
+            raise ValueError("没有找到这段对话。")
         original = session.npc_conversations[index]
         if original.recognition or original.encounter:
-            raise ValueError("相认经过不能改为证言核验。请保留原话，另行确认当下是否认得。")
+            raise ValueError("相认的经过不能当证言来查。请保留原话，再单独确认现在认不认得。")
         if original.is_pledge_exchange:
-            raise ValueError("个人约定须由本人引用原话、再由主持人当面裁定。")
+            raise ValueError("要由玩家自己提起原来的话，你再来决定。")
         current_time = datetime.now(timezone.utc)
         record = follow_up_npc_conversation(original, NpcConversationFollowUp(
             session_id=session_id, operator_id=request.operator_id, status=request.status,
@@ -28647,16 +26474,16 @@ class SessionService:
         # Work on stored state: a background edit must not commit unrelated read repairs.
         session = self.repository.get(session_id)
         if session is None:
-            raise LookupError("找不到这场跑团。")
+            raise LookupError("没有找到这个团。")
         language = session.language_preference
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if session.status not in {SessionStatus.PLANNED, SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("本场已结束，人物背景只读；请在下一场继续修订。")
+            raise ValueError("本局已经结束，请在下一场里改。")
         participant = self._get_participant(session, actor_id, language=language)
         state = session.character_states.get(actor_id)
         if participant.kind != ParticipantKind.HUMAN or state is None:
-            raise ValueError("当前调查员缺少可修订的人物状态，请先核对存档。")
+            raise ValueError("没有找到他的状态，请检查存档。")
         now = datetime.now(timezone.utc)
         dossier, revision, changed = amend_background(
             state.background_dossier, request, session_id=session_id,
@@ -28667,7 +26494,7 @@ class SessionService:
         session.timeline.append(SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],
-            text="Keeper 与玩家核对后修订了人物背景；详情仅限本人和 Keeper 查看。",
+            text="人物背景有改动。",
             structured_payload={"control_type": "character_background", "revision_id": revision.revision_id,
                                 "target_actor_id": actor_id, "changed_fields": changed},
             language_preference=language, created_at=now,
@@ -28692,7 +26519,7 @@ class SessionService:
         if participant.kind != ParticipantKind.HUMAN:
             raise PermissionError("只有真人调查员能保存自己的私人调查笔记。")
         if session.status not in {SessionStatus.PLANNED, SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("本场已结束，笔记只读；请在下一场继续修订。")
+            raise ValueError("本局已经结束，请在下一场里改。")
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         now = datetime.now(timezone.utc)
         entries, entry = revise_notebook(
@@ -28715,10 +26542,10 @@ class SessionService:
         # Mutate the stored state, not the canonical read projection or its legacy repairs.
         session = self.repository.get(session_id)
         if session is None:
-            raise LookupError("找不到这场跑团。")
+            raise LookupError("没有找到这个团。")
         self._resolve_mutation_expected_version(session, expected_version, language=session.language_preference)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("只有开场后、尚未结束的本场可以处理笔记交流。")
+            raise ValueError("只有开场后、还没结束的本场可以处理笔记交流。")
         return session
 
     def _save_notebook_share(self, session: SessionState, record: NotebookShareRecord, expected: int) -> None:
@@ -28740,7 +26567,7 @@ class SessionService:
             raise ValueError("请在本场继续进行时申请交流。")
         self._require_no_active_development_phase(session, language=session.language_preference)
         if len(session.notebook_share_requests) >= MAX_SHARE_REQUESTS:
-            raise ValueError("本场已达 128 条交流申请上限，不会丢弃旧记录。")
+            raise ValueError("交流太多了，不能再申请。")
         entry = next((item for item in session.investigator_notebooks.get(request.actor_id, []) if item.note_id == note_id), None)
         if entry is None:
             raise ValueError("找不到你自己的这条笔记。")
@@ -28758,13 +26585,13 @@ class SessionService:
         session = self._notebook_share_context(session_id, request.expected_state_version)
         self._authorize_operator(session, operator_id=request.operator_id, language=session.language_preference)
         if not request.decision_confirmed:
-            raise ValueError("请由 Keeper 明确确认这次交流决定。")
+            raise ValueError("请由主持人确认这次交流决定。")
         index = next((i for i, item in enumerate(session.notebook_share_requests) if item.share_id == share_id), None)
         if index is None:
             raise ValueError("找不到这条交流申请。")
         original = session.notebook_share_requests[index]
         if original.status != "pending":
-            raise ValueError("这条交流已处理或撤回，不能重复交付。")
+            raise ValueError("这次交流已经处理过了。")
         source_entry(original, session.investigator_notebooks.get(original.actor_id, []))
         now = datetime.now(timezone.utc)
         final = None
@@ -28774,7 +26601,7 @@ class SessionService:
                               self._npc_conversation_share_audience(session, original.actor_id))
             audience = [original.actor_id, *original.target_actor_ids]
             if any(len(session.notebook_communications.get(actor, [])) >= MAX_COMMUNICATIONS for actor in audience):
-                raise ValueError("有调查员已达 1024 条交流摘要上限，不会静默丢弃旧摘要。")
+                raise ValueError("有调查员已达 1024 条交流摘要上限，。")
             assert request.final is not None
             author = self._get_participant(session, original.actor_id, language=session.language_preference)
             final = SharedNotebookExcerpt(**request.final.model_dump(), share_id=share_id,
@@ -28784,7 +26611,7 @@ class SessionService:
                 session.notebook_communications.setdefault(actor, []).append(final.model_copy(deep=True))
             session.timeline.append(self._keeper_npc_conversation_event(request.operator_id, audience,
                 language=session.language_preference, current_time=now,
-                text=f"{author.display_name}交流了个人调查想法（未经证实）：{final.title}。{final.text}",
+                text=f"{author.display_name}说了自己的想法：{final.title}。{final.text}",
                 payload={"control_type": "notebook_communication", "content_kind": "player_opinion",
                          "share_id": share_id, "title": final.title, "text": final.text}))
         record = NotebookShareRecord.model_validate({**original.model_dump(),
@@ -28802,7 +26629,7 @@ class SessionService:
             raise PermissionError("只能撤回自己的待审交流。")
         original = session.notebook_share_requests[index]
         if not request.withdrawal_confirmed or original.status != "pending":
-            raise ValueError("请确认撤回；已交付或已处理的摘要不能撤回。")
+            raise ValueError("没有撤回。已经给出去的不能撤回。")
         record = NotebookShareRecord.model_validate({**original.model_dump(), "status": "cancelled",
             "decided_at": datetime.now(timezone.utc), "decided_by": request.actor_id})
         session.notebook_share_requests[index] = record
@@ -28816,24 +26643,24 @@ class SessionService:
         language = session.language_preference
         participant = self._get_participant(session, request.actor_id, language=language)
         if participant.kind != ParticipantKind.HUMAN:
-            raise PermissionError("只有真人调查员能主动申请转述；AI 不能替玩家决定。")
+            raise PermissionError("要由玩家自己申请转述。")
         if session.status != SessionStatus.ACTIVE:
-            raise ValueError("请在进行中的会话里申请转述。")
+            raise ValueError("请在进行中的团里申请转述。")
         self._require_no_active_development_phase(session, language)
         if not request.share_confirmed:
-            raise ValueError("请确认转述对象，并等待 Keeper 审阅。")
+            raise ValueError("请确认转述对象，并等待主持人审阅。")
         expected_version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         index = next((index for index, record in enumerate(session.npc_conversations)
                       if record.record_id == record_id), None)
         if index is None:
-            raise ValueError("无法转述未获知的 NPC 对话；请刷新并选择自己的已知记录。")
+            raise ValueError("你没有听到过这段话，请重新选。")
         record = session.npc_conversations[index]
         snapshot, knowledge_time = prepare_npc_conversation_share(
             record, actor_id=request.actor_id, target_actor_ids=request.target_actor_ids,
             colocated_actor_ids=self._npc_conversation_share_audience(session, request.actor_id),
         )
         if len(record.shares) >= 128:
-            raise ValueError("此对话转述记录已达上限；不会丢弃旧记录。")
+            raise ValueError("转述太多了，不能再加。")
         now = datetime.now(timezone.utc)
         share = NpcConversationShare(
             share_id=f"npc-share-{uuid4().hex}", session_id=session_id,
@@ -28847,7 +26674,7 @@ class SessionService:
         event = SessionEvent(
             event_type=EventType.PLAYER_ACTION, actor_id=request.actor_id, actor_type=ActorType.INVESTIGATOR,
             visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[request.actor_id],
-            text=f"已申请转述 {record.npc_name} 的{KIND_LABELS[record.kind]}，等待 Keeper 决定；尚未分享。",
+            text=f"已申请转述 {record.npc_name} 的{KIND_LABELS[record.kind]}，等主持人决定。",
             structured_payload={"control_type": "request_npc_conversation_share", "share_id": share.share_id,
                                 "record_id": record_id}, language_preference=language, created_at=now,
         )
@@ -28861,18 +26688,18 @@ class SessionService:
     ) -> SessionEvent:
         session, language, _ = self._load_keeper_live_control_context(session_id, request)
         if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-            raise ValueError("请在进行中或暂停的会话里决定转述请求。")
+            raise ValueError("请在进行中或暂停的团里决定转述请求。")
         if not request.decision_confirmed:
-            raise ValueError("请由 Keeper 明确确认转述决定与对象范围。")
+            raise ValueError("请由主持人确认转述决定与对象范围。")
         expected_version = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         index = next((index for index, record in enumerate(session.npc_conversations)
                       if record.record_id == record_id), None)
         if index is None:
-            raise ValueError("转述请求不存在或已处理；请刷新页面。")
+            raise ValueError("这次转述已经处理过了。")
         record = session.npc_conversations[index]
         share = next((item for item in record.shares if item.share_id == share_id), None)
         if share is None:
-            raise ValueError("转述请求不存在或已处理；请刷新页面。")
+            raise ValueError("这次转述已经处理过了。")
         now = datetime.now(timezone.utc)
         updated = decide_npc_conversation_share(
             record, share_id=share_id, approved=request.approved, operator_id=request.operator_id,
@@ -28881,8 +26708,8 @@ class SessionService:
         session.npc_conversations[index] = updated
         audience = [share.source_actor_id, *(share.target_actor_ids if request.approved else [])]
         text = (f"{share.source_actor_name} 转述 {share.snapshot.npc_name} 的{KIND_LABELS[share.snapshot.kind]}："
-                f"{share.snapshot.text}（队友转述，非亲耳证言；不自动核实为事实）"
-                if request.approved else "Keeper 未批准这次转述；对象没有获得该记录。")
+                f"{share.snapshot.text}（队友转述）"
+                if request.approved else "主持人没有同意这次转述。")
         event = self._keeper_npc_conversation_event(request.operator_id, audience, text=text,
             payload={"control_type": "decide_npc_conversation_share", "share_id": share_id,
                      "record_id": record_id, "approved": request.approved}, language=language, current_time=now)
@@ -28934,11 +26761,11 @@ class SessionService:
             session, operator_id=request.operator_id, language=language
         )
         if session.status == SessionStatus.COMPLETED:
-            raise ValueError("已结束的会话不能登记 NPC。")
+            raise ValueError("本局已经结束，不能再加人物。")
         if session.status == SessionStatus.PLANNED and request.introduce_now:
-            raise ValueError("尚未开场，请先隐藏准备 NPC；开场后再向所在地的调查员介绍。")
+            raise ValueError("还没开局，先不要公开，开局后再介绍。")
         if not request.registration_confirmed:
-            raise ValueError("请先确认由 Keeper 登记这个 NPC。")
+            raise ValueError("没有保存，请再确认一次。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language
         )
@@ -28946,28 +26773,28 @@ class SessionService:
         # Read-time repairs are not evidence that existing wounds/ammo were reset.
         session = self.repository.get(session_id)
         if session is None or session.state_version != expected_version:
-            raise ConflictError("桌面状态已变化，请刷新后重新核对。")
+            raise ConflictError("桌面刚刚变了，这次没有保存。看一眼最新情况再试。")
         if session.canonical_state is None:
-            raise ValueError("原存档缺少桌面状态，不能在登记人物时猜测并补写旧伤势或装备。")
+            raise ValueError("这份存档不完整，不能加人物。")
         if any(
             " ".join(npc.name.split()).casefold() == normalized_name
             for npc in session.scenario.npcs
         ):
-            raise ValueError("同名 NPC 已存在；请更新其状态或更换名称。")
+            raise ValueError("已经有同名的人物了，请换个名字。")
         scene = self._find_scenario_scene(
             session.scenario.scenes,
             scene_id=request.target_scene_id or session.current_scene.scene_id,
             scene_title=None,
         )
         if scene is None:
-            raise ValueError("目标地点未登记，不能为其添加 NPC。")
+            raise ValueError("没有这个地点，请重新选。")
         event_audience = (
             scene_event_audience(session, scene_id=scene.scene_id)
             if request.introduce_now
             else {"visibility_scope": VisibilityScope.KP_ONLY, "visible_to": []}
         )
         if request.introduce_now and event_audience["visibility_scope"] == VisibilityScope.KP_ONLY:
-            raise ValueError("所选地点没有调查员，不能介绍 NPC；可先隐藏准备。")
+            raise ValueError("那里没有调查员，不能介绍。可以先加进来，以后再公开。")
 
         current_time = datetime.now(timezone.utc)
         npc = ScenarioNPC(
@@ -28997,9 +26824,7 @@ class SessionService:
         )
         runtime.visible_to = list(event_audience["visible_to"])
         message = (
-            "NPC 已登记并向调查员介绍。"
-            if request.introduce_now
-            else "NPC 已登记，仅 Keeper 可见。"
+            "人物加好了，调查员已经认识他。" if request.introduce_now else "人物加好了，调查员还不知道。"
         )
         message += f"所在地点：{scene.title}。"
         session.timeline.append(
@@ -29104,7 +26929,7 @@ class SessionService:
     ) -> tuple[str, NpcRuntimeState]:
         """Apply a confirmed move in memory so a meeting and its report can commit together."""
         if not request.relocation_confirmed:
-            raise ValueError("请确认由 Keeper 安排 NPC 地点，不会移动调查员。")
+            raise ValueError("没有保存，请再确认一次。")
         plan = plan_npc_relocation(
             session, npc_id=npc_id, target_scene_id=request.target_scene_id,
             departure_note=request.departure_note, arrival_note=request.arrival_note,
@@ -29119,10 +26944,10 @@ class SessionService:
         if listener:
             self._require_no_active_development_phase(session, language)
             if not self.has_role_isolation(session.session_id):
-                raise PermissionError("请在启用了独立角色身份的团里进行到场单独交谈。")
+                raise PermissionError("给每人发了加入码的团才能单独交谈。")
             if not schedule or listener not in arrival_listeners(session, schedule):
-                raise ValueError("无法单独搭话。请核对人物状态、查访和目的地听众；本次没有移动人物。")
-        message = f"已安排{npc.name}在{target.title}；调查员位置与主持视角未改变。"
+                raise ValueError("现在不能单独谈，人物没有移动。请检查地点和听众。")
+        message = f"{npc.name}到{target.title}了，调查员没有动。"
         session.canonical_state.npc_runtime[npc_id] = plan.runtime
         pause_departed_npc_searches(self, session, language=language, at=current_time, moved={npc_id})
         relocation_event = SessionEvent(
@@ -29196,7 +27021,7 @@ class SessionService:
             event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
             visibility_scope=VisibilityScope.KP_ONLY, personal_npc_attitude=change,
             structured_payload={"type": "keeper_personal_npc_attitude"},
-            text=f"{npc.name} 对 {actor.display_name}：{change.stance or '恢复一般态度'}。",
+            text=f"{npc.name}对{actor.display_name}的态度：{change.stance or '和对大家一样'}。",
             language_preference=language, created_at=current_time,
         ))
         self._append_audit_log(
@@ -29213,14 +27038,14 @@ class SessionService:
         expected = self._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
         if isinstance(request, KeeperCarryNpcAttitudeRequest):
             if not request.carry_confirmed:
-                raise ValueError("请先核对双方身份，确认沿用此人的前案交情。")
+                raise ValueError("没有保存，请再确认一次。")
             change = plan_prior_attitude(
                 session, npc_id=npc_id, investigator_id=request.investigator_id,
                 source_session_id=request.source_session_id,
             )
         else:
             if not request.confirmed:
-                raise ValueError("请确认只调整此人对所选调查员的态度。")
+                raise ValueError("没有保存，请再确认一次。")
             change = plan_personal_attitude(
                 session, npc_id=npc_id, investigator_id=request.investigator_id,
                 stance=request.stance, reason=request.reason,
@@ -29239,7 +27064,7 @@ class SessionService:
         language = self._resolve_language(request.language_preference, session.language_preference)
         self._authorize_operator(session, operator_id=request.operator_id, language=language)
         if not request.adjustment_confirmed:
-            raise ValueError("请确认只调整 NPC 态度，保留其所在地与身份可见范围。")
+            raise ValueError("请确认只调整人物态度，保留其所在地与身份可见范围。")
         expected_version = self._resolve_mutation_expected_version(
             session, request.expected_state_version, language=language,
         )
@@ -29249,13 +27074,13 @@ class SessionService:
         npc = next(npc for npc in session.scenario.npcs if npc.npc_id == npc_id)
         previous_stance = session.canonical_state.npc_runtime[npc_id].stance
         current_time = datetime.now(timezone.utc)
-        message = f"已调整{npc.name}的态度；所在地、身份范围与人物健康未改变。"
+        message = f"{npc.name}的态度改好了。"
         session.canonical_state.npc_runtime[npc_id] = plan.runtime
         session.progress_state.npc_attitudes[npc_id] = request.stance
         session.timeline.append(SessionEvent(
             event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
             actor_type=ActorType.KEEPER, visibility_scope=VisibilityScope.KP_ONLY,
-            text=f"{message} 原态度：{previous_stance}；新态度：{request.stance}；幕后原因：{request.reason}",
+            text=f"{npc.name}的态度：{npc_attitude_text(previous_stance)} → {npc_attitude_text(request.stance)}。原因：{request.reason}",
             is_authoritative=True,
             structured_payload={"type": "keeper_npc_attitude", "npc_id": npc_id,
                                 "previous_stance": previous_stance, "stance": request.stance,
@@ -29375,7 +27200,7 @@ class SessionService:
                         )
                     )
                 if (
-                    request.stance != campaign_memory.final_stance
+                    not same_attitude(request.stance, campaign_memory.final_stance)
                     or request.known_to_investigators
                     != bool(campaign_npc_known_actor_ids(
                         campaign_memory, [participant.actor_id for participant in session.participants]
@@ -29420,7 +27245,7 @@ class SessionService:
                     actor_id for actor_id in participant_ids if actor_id in previously_known
                 ]
                 if not known_actor_ids:
-                    raise ValueError("当前场景没有调查员，不能介绍 NPC。")
+                    raise ValueError("这里没有调查员，不能介绍。")
             visibility_changed = bool(
                 known_actor_ids is not None
                 and (
@@ -29437,7 +27262,7 @@ class SessionService:
                 )
             )
             unchanged = (
-                npc_runtime.stance == request.stance
+                same_attitude(npc_runtime.stance, request.stance)
                 and npc_runtime.known_to_investigators
                 == request.known_to_investigators
                 and npc_runtime.present_in_scene == request.present_in_current_scene
@@ -29467,7 +27292,7 @@ class SessionService:
                 message_key,
                 effective_language,
                 name=npc.name,
-                stance=request.stance,
+                stance=npc_attitude_text(request.stance),
             )
             authoritative_action = self._build_authoritative_action(
                 source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
@@ -29663,7 +27488,7 @@ class SessionService:
                 message_key,
                 effective_language,
                 name=npc.name,
-                stance=updated_runtime.stance,
+                stance=npc_attitude_text(updated_runtime.stance),
             ),
             session_id=session.session_id,
             state_version=session.state_version,
@@ -29768,7 +27593,7 @@ class SessionService:
             receipt_payload = task_resolution_payload(receipt)
             if npc_id in {(receipt_payload.get("companion_result") or {}).get("npc_id"),
                           receipt_payload.get("initial_companion_id")}:
-                raise ValueError("同伴不能同时作为本次交涉的对象。")
+                raise ValueError("同伴不能帮忙对付他自己。")
             if receipt_payload.get("check_kind") != "skill":
                 raise ValueError(
                     self._message("keeper_npc_social_skill_required", effective_language)
@@ -29835,16 +27660,16 @@ class SessionService:
             # Legacy table-wide forms may still set the general stance. Never promote a private exchange.
             restricted = audience["visibility_scope"] != VisibilityScope.PUBLIC or personal is not None
             if restricted and request.stance_scope == "general":
-                raise ValueError("这次交涉只能记录对本人的态度。请在人物状态中单独确认一般态度。")
+                raise ValueError("这里只能改他对这位调查员的态度。")
             individual = restricted or request.stance_scope == "personal"
             previous_stance = personal or npc_runtime.stance
-            if check_mode == NpcSocialCheckMode.INSIGHT and request.stance != previous_stance:
+            if check_mode == NpcSocialCheckMode.INSIGHT and not same_attitude(request.stance, previous_stance):
                 raise ValueError(
                     self._message("keeper_npc_social_insight_stance_change", effective_language)
                 )
             if (
                 request.outcome == NpcSocialOutcomeKind.NO_CHANGE
-                and request.stance != previous_stance
+                and not same_attitude(request.stance, previous_stance)
             ):
                 raise ValueError(
                     self._message("keeper_npc_social_no_change_stance_change", effective_language)
@@ -29871,7 +27696,7 @@ class SessionService:
                     self._message("keeper_npc_social_receipt_invalid", effective_language)
                 )
             success = bool(receipt_payload.get("success"))
-            if individual and request.stance != previous_stance:
+            if individual and not same_attitude(request.stance, previous_stance):
                 change = plan_personal_attitude(
                     session, npc_id=npc_id, investigator_id=source_action.actor_id,
                     stance=request.stance, reason=request.public_response,
@@ -29881,8 +27706,7 @@ class SessionService:
                 )
             stance_scope = "personal" if individual else "general"
             event_text = (
-                f"{participant.display_name} 与 {npc.name} 的互动由 Keeper 裁定："
-                f"{request.public_response}"
+                f"{participant.display_name}和{npc.name}：{request.public_response}"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper resolved {participant.display_name}'s interaction with "
@@ -30090,292 +27914,6 @@ class SessionService:
             for item in open_items
         )
 
-    def reveal_keeper_scene(
-        self,
-        session_id: str,
-        scene_id: str,
-        request: KeeperLiveControlRequest,
-    ) -> KeeperLiveControlResponse:
-        session, effective_language, error_context = self._load_keeper_live_control_context(
-            session_id,
-            request,
-        )
-        error_context["scene_id"] = scene_id
-        try:
-            scene = self._find_scenario_scene(
-                session.scenario.scenes,
-                scene_id=scene_id,
-                scene_title=None,
-            )
-            if scene is None:
-                raise LookupError(
-                    self._message(
-                        "scene_not_found",
-                        effective_language,
-                        scene_id=scene_id,
-                    )
-                )
-            if scene.revealed:
-                raise ValueError(
-                    self._message(
-                        "scene_already_revealed",
-                        effective_language,
-                        title=scene.title,
-                    )
-                )
-            current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            source_action_id = f"keeper-control-{uuid4().hex}"
-            self._reveal_scene_registry_entry(
-                session=session,
-                scene=scene,
-                source_action_id=source_action_id,
-                trigger_reason=self._message(
-                    "scene_revealed_by_keeper",
-                    effective_language,
-                ),
-                current_time=current_time,
-            )
-            event_text = self._message(
-                "keeper_live_control_scene_revealed",
-                effective_language,
-                title=scene.title,
-            )
-            self._append_keeper_live_control_record(
-                session=session,
-                operator_id=request.operator_id,
-                current_time=current_time,
-                language=effective_language,
-                target_id=scene.scene_id,
-                control_type="reveal_scene",
-                event_text=event_text,
-                details={
-                    "scene_id": scene.scene_id,
-                    "scene_title": scene.title,
-                    "result": "revealed",
-                },
-            )
-            session.state_version += 1
-            session.updated_at = current_time
-            self._save_session(
-                session,
-                expected_version=expected_version,
-                reason="keeper_live_control",
-                language=effective_language,
-            )
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "scene_not_found",
-                effective_language,
-                scene_id=scene_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="keeper_live_control_scene_not_found",
-                    message=message,
-                    scope="keeper_live_control_scene",
-                    **error_context,
-                )
-            ) from exc
-        except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
-                effective_language,
-            )
-            raise ConflictError(
-                build_session_action_error_detail(
-                    code="keeper_live_control_state_conflict",
-                    message=message,
-                    scope="keeper_live_control_state",
-                    **error_context,
-                )
-            ) from exc
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "scene_already_revealed",
-                effective_language,
-                title=scene_id,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="keeper_live_control_invalid",
-                    message=message,
-                    scope="keeper_live_control_scene",
-                    **error_context,
-                )
-            ) from exc
-        return KeeperLiveControlResponse(
-            message=self._message(
-                "keeper_live_control_scene_revealed",
-                effective_language,
-                title=scene.title,
-            ),
-            session_id=session.session_id,
-            state_version=session.state_version,
-            language_preference=effective_language,
-            target_id=scene.scene_id,
-            target_type="scene",
-        )
-
-    def advance_keeper_beat(
-        self,
-        session_id: str,
-        beat_id: str,
-        request: KeeperLiveControlRequest,
-    ) -> KeeperLiveControlResponse:
-        session, effective_language, error_context = self._load_keeper_live_control_context(
-            session_id,
-            request,
-        )
-        error_context["beat_id"] = beat_id
-        try:
-            current_beat_id = session.progress_state.current_beat
-            if current_beat_id is None:
-                raise ValueError(
-                    self._message("beat_progression_not_available", effective_language)
-                )
-            current_beat = self._find_beat(session.scenario.beats, current_beat_id)
-            target_beat = self._find_beat(session.scenario.beats, beat_id)
-            if target_beat.beat_id == current_beat.beat_id:
-                raise ValueError(
-                    self._message(
-                        "beat_already_current",
-                        effective_language,
-                        title=target_beat.title,
-                    )
-                )
-            next_beat_ids = {
-                candidate.beat_id for candidate in self._list_keeper_next_beats(session)
-            }
-            if target_beat.beat_id not in next_beat_ids:
-                raise ValueError(
-                    self._message(
-                        "keeper_live_control_beat_not_reachable",
-                        effective_language,
-                        title=target_beat.title,
-                    )
-                )
-            current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            trigger_action_id = f"keeper-control-{uuid4().hex}"
-            if target_beat.beat_id not in session.progress_state.unlocked_beats:
-                session.progress_state.unlocked_beats.append(target_beat.beat_id)
-            session.progress_state.current_beat = target_beat.beat_id
-            self._sync_beat_statuses(session)
-            self._register_beat_objective(
-                session=session,
-                beat=target_beat,
-                source_action_id=trigger_action_id,
-                trigger_reason=self._message(
-                    "beat_reason_keeper_selected_next",
-                    effective_language,
-                ),
-            )
-            session.progress_state.transition_history.append(
-                self._build_beat_transition_record(
-                    beat=target_beat,
-                    transition=ScenarioBeatTransitionType.CURRENT,
-                    summary=self._message(
-                        "beat_current",
-                        effective_language,
-                        title=target_beat.title,
-                    ),
-                    trigger_action_id=trigger_action_id,
-                    reason=self._message(
-                        "beat_reason_keeper_selected_next",
-                        effective_language,
-                    ),
-                    consequence_refs=[
-                        f"next_beat:{current_beat.beat_id}->{target_beat.beat_id}"
-                    ],
-                )
-            )
-            event_text = self._message(
-                "keeper_live_control_beat_advanced",
-                effective_language,
-                title=target_beat.title,
-            )
-            self._append_keeper_live_control_record(
-                session=session,
-                operator_id=request.operator_id,
-                current_time=current_time,
-                language=effective_language,
-                target_id=target_beat.beat_id,
-                control_type="advance_beat",
-                event_text=event_text,
-                details={
-                    "source_beat_id": current_beat.beat_id,
-                    "source_beat_title": current_beat.title,
-                    "target_beat_id": target_beat.beat_id,
-                    "target_beat_title": target_beat.title,
-                    "result": "current",
-                },
-            )
-            self.canonical_state_service.synchronize_session_state(
-                session=session,
-                current_time=current_time,
-            )
-            session.state_version += 1
-            session.updated_at = current_time
-            self._save_session(
-                session,
-                expected_version=expected_version,
-                reason="keeper_live_control",
-                language=effective_language,
-            )
-        except LookupError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "beat_not_found",
-                effective_language,
-                beat_id=beat_id,
-            )
-            raise LookupError(
-                build_session_action_error_detail(
-                    code="keeper_live_control_beat_not_found",
-                    message=message,
-                    scope="keeper_live_control_beat",
-                    **error_context,
-                )
-            ) from exc
-        except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
-                effective_language,
-            )
-            raise ConflictError(
-                build_session_action_error_detail(
-                    code="keeper_live_control_state_conflict",
-                    message=message,
-                    scope="keeper_live_control_state",
-                    **error_context,
-                )
-            ) from exc
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "beat_progression_not_available",
-                effective_language,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="keeper_live_control_invalid",
-                    message=message,
-                    scope="keeper_live_control_beat",
-                    **error_context,
-                )
-            ) from exc
-        return KeeperLiveControlResponse(
-            message=self._message(
-                "keeper_live_control_beat_advanced",
-                effective_language,
-                title=target_beat.title,
-            ),
-            session_id=session.session_id,
-            state_version=session.state_version,
-            language_preference=effective_language,
-            target_id=target_beat.beat_id,
-            target_type="beat",
-        )
-
     def resolve_keeper_scenario(
         self,
         session_id: str,
@@ -30397,7 +27935,7 @@ class SessionService:
         try:
             if not request.resolution_confirmed:
                 raise ValueError(
-                    "Keeper must explicitly confirm the scenario resolution"
+                    "请勾选确认，再保存结局。"
                 )
             expected_version = self._resolve_mutation_expected_version(
                 session,
@@ -30410,21 +27948,18 @@ class SessionService:
                 raise ConflictError(self._message("keeper_clock_plan_in_progress", effective_language))
             runtime_blockers = collect_scenario_resolution_runtime_blockers(session)
             if runtime_blockers:
-                raise ConflictError(
-                    "scenario resolution is blocked by unresolved runtime work: "
-                    + ", ".join(runtime_blockers)
-                )
+                raise ConflictError(blocked_message(runtime_blockers))
 
             conclusion = find_scenario_conclusion(session, request.conclusion_id)
             assessment = assess_scenario_conclusion(session, conclusion)
             if assessment.missing_simultaneous_outcomes:
-                raise ValueError("各地结果必须经分队同时揭晓，不能合并分次裁定或事后补记。请按实际情况选择其他结局。")
+                raise ValueError("这个结局要几处同时揭晓，不能分开处理。请选别的结局。")
             if assessment.missing_scene_player_consensus:
-                raise ValueError("此结局尚未取得必要的现场小组声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
+                raise ValueError("这个结局要在场的人都同意，现在还没有。请继续玩，或选别的结局。")
             if assessment.missing_required_player_consensus:
-                raise ValueError("此结局尚未取得全队共同声明，不能用 Keeper override 代签。可以继续本案或选择其他合适的结局。")
+                raise ValueError("这个结局要全队都同意，现在还没有。请继续玩，或选别的结局。")
             if assessment.incomplete_fronts:
-                raise ValueError("多线结局尚未核实，不能用人工改写代替同时在岗或检定结果。请核对战线或选择其他结局。")
+                raise ValueError("几条线的结果还没定下来，请先处理，或选别的结局。")
             if assessment.eligible:
                 if request.override_confirmed or request.override_reason is not None:
                     raise ValueError(
@@ -30440,7 +27975,7 @@ class SessionService:
 
             if request.personal_epilogues:
                 if not self.can_deliver_personal_epilogues(session_id):
-                    raise ValueError("旧团未启用角色隔离，不能保存个人尾声。可先创建受保护副本，或只写公开尾声。")
+                    raise ValueError("这个团没有给玩家发加入码，不能用私人内容。")
                 validate_personal_epilogue_recipients(request.personal_epilogues, {
                     person.actor_id for person in session.participants
                     if person.kind == ParticipantKind.HUMAN and person.actor_id != session.keeper_id
@@ -30577,7 +28112,7 @@ class SessionService:
             ) from exc
         return KeeperScenarioResolutionResponse(
             message=(
-                f"Keeper 已确认结局：{resolution.conclusion_title}。"
+                f"本局结束，结局是“{resolution.conclusion_title}”。"
                 if effective_language == LanguagePreference.ZH_CN
                 else f"Keeper confirmed conclusion: {resolution.conclusion_title}."
             ),
@@ -30599,9 +28134,9 @@ class SessionService:
             raise ValueError("只有进行中或暂停的团可以报到。")
         if (participant.kind != ParticipantKind.HUMAN or attendance is None
                 or attendance.status != ParticipantAttendanceStatus.ABSENT):
-            raise ValueError("你的角色当前没有需要恢复的缺席状态。")
+            raise ValueError("你的角色现在没有需要恢复的缺席状态。")
         if attendance.updated_at != absence_updated_at:
-            raise ConflictError("出席状态已经变化；请返回并核对最新状态后再报到。")
+            raise ConflictError("出席的情况变了，请返回看一眼再报到。")
         if attendance.return_requested_at is not None:
             return
         expected_version = session.state_version
@@ -30633,7 +28168,7 @@ class SessionService:
             language=effective_language,
         )
         if session.status == SessionStatus.COMPLETED:
-            raise ValueError("已完成的会话不能再修改调查员出席状态。")
+            raise ValueError("已完成的团不能再修改调查员出席状态。")
         expected_version = self._resolve_mutation_expected_version(
             session,
             request.expected_state_version,
@@ -30669,11 +28204,10 @@ class SessionService:
         )
         if attendance.status == ParticipantAttendanceStatus.ABSENT:
             event_text = (
-                f"Keeper 已将 {participant.display_name} 标记为暂时缺席；"
-                f"NPC 多目标扫射防御代管{proxy_label}。"
+                f"{participant.display_name}暂时缺席。被扫射时由主持人代为防御：{proxy_label}。"
             )
         else:
-            event_text = f"Keeper 已将 {participant.display_name} 标记为在场；临时代管已关闭。"
+            event_text = f"{participant.display_name}回来了。"
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -30764,7 +28298,7 @@ class SessionService:
                 and session.scenario.conclusions
             ):
                 raise ValueError(
-                    "structured scenario conclusions require Keeper resolution confirmation"
+                    "这个剧本有写好的结局，请到“上一场和后续”里选一个结局来结束。"
                 )
             current_time = datetime.now(timezone.utc)
             expected_version = self._resolve_mutation_expected_version(
@@ -30779,7 +28313,7 @@ class SessionService:
             humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
             if current_status == SessionStatus.PLANNED and humans and source and source.case_ties:
                 if request.opening_ties is None or request.expected_state_version is None:
-                    raise ValueError("请在主持台核对本案开场关系，再开始本局。")
+                    raise ValueError("请先分好开场关系，再开始。")
                 assigned = request.opening_ties.resolve(source.case_ties, humans, session.investigator_track_values)
                 session.case_tie_keys = {actor: tie.key for actor, tie in assigned.items()}
                 for actor, tie in assigned.items():
@@ -30787,7 +28321,7 @@ class SessionService:
                         session.investigator_track_values.setdefault(actor, {})[tie.track_key] = tie.initial
                 opening_receipt = {"case_tie_keys": dict(session.case_tie_keys)}
             elif request.opening_ties is not None:
-                raise ValueError("只能在首次开始有开场关系的剧本时分配，不能重新交付。")
+                raise ValueError("开场关系只能在第一次开局时分。")
             session.status = request.target_status
             if request.target_status == SessionStatus.COMPLETED:
                 session.combat_context = None
@@ -30869,7 +28403,6 @@ class SessionService:
         session_id: str,
         draft_id: str,
         request: ReviewDraftRequest,
-        *, review_copy: KeeperReviewCopyExpectation | None = None,
     ) -> ReviewDraftResponse:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -30995,7 +28528,6 @@ class SessionService:
                     expected_version=expected_version,
                     reason=f"draft_review_{reviewed_action.review_status.value}",
                     language=effective_language,
-                    review_copy=review_copy,
                     observe_npcs=bool(
                         authoritative_action.effects.npc_state_effects
                         or authoritative_action.effects.scene_transitions
@@ -31041,7 +28573,6 @@ class SessionService:
                     expected_version=expected_version,
                     reason="draft_review_rejected",
                     language=effective_language,
-                    review_copy=review_copy,
                 )
                 return ReviewDraftResponse(
                     message=self._message("draft_rejected", effective_language),
@@ -31451,13 +28982,13 @@ class SessionService:
             runtime = session.canonical_state.npc_runtime.get(npc_id)
             if npc is None or runtime is None:
                 raise ValueError(
-                    f"场景中不存在 NPC：{npc_id}"
+                    f"场景中不存在人物：{npc_id}"
                     if language == LanguagePreference.ZH_CN
                     else f"Scenario NPC was not found: {npc_id}"
                 )
             if npc.combat_profile is None or not runtime.combat_capable:
                 raise ValueError(
-                    f"{npc.name} 没有经过 Keeper 复核的战斗资料。"
+                    f"{npc.name}没有战斗资料，请先填好。"
                     if language == LanguagePreference.ZH_CN
                     else f"{npc.name} has no Keeper-reviewed combat profile."
                 )
@@ -31467,7 +28998,7 @@ class SessionService:
                 or runtime.active_scene_id != session.current_scene.scene_id
             ):
                 raise ValueError(
-                    f"{npc.name} 必须先由 Keeper 公开并登记在当前场景。"
+                    f"玩家还不认识{npc.name}，或他不在这里。"
                     if language == LanguagePreference.ZH_CN
                     else (
                         f"{npc.name} must be revealed and marked present in the "
@@ -31651,13 +29182,13 @@ class SessionService:
                 remaining_forfeits,
                 skipped_actor_ids,
             )
-        raise ValueError("战斗中没有仍可行动的角色。")
+        raise ValueError("没有能行动的人了，请结束战斗。")
 
     @staticmethod
     def _require_active_combat_context(session: SessionState) -> CombatContext:
         combat = session.combat_context
         if combat is None or combat.status != CombatStatus.ACTIVE:
-            raise ValueError("当前没有进行中的战斗顺序。")
+            raise ValueError("现在没有进行中的战斗顺序。")
         return combat
 
     @staticmethod
@@ -31669,13 +29200,13 @@ class SessionService:
     ) -> CombatTurnEntry:
         combat = SessionService._require_active_combat_context(session)
         if combat.current_actor_id != actor_id:
-            raise PermissionError("现在不是该角色的行动位。")
+            raise PermissionError("还没轮到他。")
         entry = next(
             (item for item in combat.turn_order if item.actor_id == actor_id),
             None,
         )
         if entry is None or entry.actor_kind != actor_kind:
-            raise PermissionError("当前行动者类型与请求不匹配。")
+            raise PermissionError("现在轮到别人了，请刷新再试。")
         if actor_kind == CombatActorKind.INVESTIGATOR:
             require_active_investigator_action(session, actor_id)
         return entry
@@ -31687,14 +29218,14 @@ class SessionService:
     ) -> tuple[ScenarioNPC, ScenarioNpcCombatProfile, NpcRuntimeState]:
         npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)
         if npc is None or npc.combat_profile is None:
-            raise ValueError("目标 NPC 没有可用的战斗资料。")
+            raise ValueError("目标人物没有可用的战斗资料。")
         runtime = (
             session.canonical_state.npc_runtime.get(npc_id)
             if session.canonical_state is not None
             else None
         )
         if runtime is None or not runtime.combat_capable:
-            raise ValueError("目标 NPC 没有可用的运行时战斗状态。")
+            raise ValueError("目标人物没有可用的运行时战斗状态。")
         return npc, npc.combat_profile, runtime
 
     @classmethod
@@ -31733,7 +29264,7 @@ class SessionService:
                 None,
             )
             if selected_weapon is None:
-                raise ValueError("所选近战武器不属于当前调查员的人物卡。")
+                raise ValueError("人物卡上没有这件武器。")
         if selected_weapon is None:
             weapon_name = "徒手"
             attack_label = "格斗（斗殴）"
@@ -31967,14 +29498,14 @@ class SessionService:
             None,
         )
         if weapon is None:
-            raise ValueError("人物卡上没有登记这件武器。")
+            raise ValueError("人物卡上没有这件武器。")
         if character_state is None:
-            raise ValueError("调查员战斗状态尚未初始化。")
+            raise ValueError("调查员战斗状态还没初始化。")
         weapon_state = character_state.weapon_states.get(weapon.weapon_id)
         if weapon_state is None:
-            raise ValueError("这件武器没有可用的会话弹药状态。")
+            raise ValueError("这件武器没有可用的团弹药状态。")
         if weapon_state.loaded_ammo > weapon.magazine_capacity:
-            raise ValueError("武器弹药状态超过人物卡装弹量，必须由 Keeper 复核。")
+            raise ValueError("装的子弹比弹仓还多，请检查人物卡。")
         return weapon, weapon_state
 
     @staticmethod
@@ -32102,16 +29633,16 @@ class SessionService:
             NpcCombatStatus.READY: "仍可战斗",
             NpcCombatStatus.WOUNDED: "已受伤",
             NpcCombatStatus.DEFEATED: "失去战斗能力",
-        }.get(status, "状态待 Keeper 确认")
+        }.get(status, "状态待主持人确认")
 
     @staticmethod
     def _attack_resolution_public_label(resolution: AttackResolution) -> str:
         return {
-            AttackResolution.HIT: "攻击命中",
-            AttackResolution.MISS: "双方失败，未造成伤害",
-            AttackResolution.DODGE_SUCCESS: "目标闪避成功",
+            AttackResolution.HIT: "打中了",
+            AttackResolution.MISS: "没打中",
+            AttackResolution.DODGE_SUCCESS: "闪开了",
             AttackResolution.COUNTERATTACK_SUCCESS: "反击成功",
-            AttackResolution.KP_REVIEW: "等待 Keeper 复核",
+            AttackResolution.KP_REVIEW: "平手，等主持人决定",
         }[resolution]
 
     @staticmethod
@@ -32240,16 +29771,16 @@ class SessionService:
         current_time: datetime,
     ) -> None:
         location_label = (
-            "KP 跳过命中部位"
+            "主持人跳过命中部位"
             if hit_location_status == HitLocationStatus.KP_OVERRIDE
             else self._render_hit_location_label(hit_location)
         )
         session.progress_state.queued_kp_prompts.append(
             QueuedKPPrompt(
                 prompt_text=(
-                    f"{target_actor_name}处于濒死状态，等待 KP 确认后续处理"
+                    f"{target_actor_name}处于濒死状态，等待主持人确认后续处理"
                     if dying
-                    else f"{target_actor_name}受到重伤，需要 KP 进一步裁定"
+                    else f"{target_actor_name}受到重伤，等主持人决定后续"
                 ),
                 category="combat_follow_up",
                 priority=(
@@ -32263,7 +29794,7 @@ class SessionService:
                 wound_consciousness_pending=hp_after > 0 and not session.character_states[target_actor_id].is_unconscious,
                 trigger_reason=(
                     f"{pending_context.attack_label}命中{location_label}，造成 {final_damage} 点伤害，"
-                    f"HP {hp_before} -> {hp_after}，重伤阈值 {threshold}。"
+                    f"生命 {hp_before} -> {hp_after}，重伤阈值 {threshold}。"
                 ),
                 created_at=current_time,
                 updated_at=current_time,
@@ -32608,8 +30139,7 @@ class SessionService:
             build_session_action_error_detail(
                 code="stale_ai_provenance",
                 message=(
-                    "AI 草稿基于过期或不一致的状态版本，普通 approve 已被阻止；"
-                    "请 reject/regenerate 后重新进入审核。"
+                    "桌面已经变了，这份草稿用不了。请退回后重写。"
                 ),
                 scope="draft_review_ai_provenance",
                 session_id=session.session_id,
@@ -32637,7 +30167,7 @@ class SessionService:
             raise ConflictError(
                 build_session_action_error_detail(
                     code="stale_ai_override_reason_required",
-                    message="覆盖过期 AI 草稿必须提供非空 human override reason。",
+                    message="这份草稿写完以后桌面变过，要用它请写下理由。",
                     scope="draft_review_ai_provenance_override",
                     session_id=session.session_id,
                     actor_id=draft_action.actor_id,
@@ -32653,8 +30183,7 @@ class SessionService:
                 build_session_action_error_detail(
                     code="stale_ai_override_reason_too_long",
                     message=(
-                        "覆盖过期 AI 草稿的 human override reason 过长；"
-                        f"最多 {self.MAX_STALE_AI_OVERRIDE_REASON_LENGTH} 个字符。"
+                        f"理由太长了，最多 {self.MAX_STALE_AI_OVERRIDE_REASON_LENGTH} 个字。"
                     ),
                     scope="draft_review_ai_provenance_override",
                     session_id=session.session_id,
@@ -32817,17 +30346,6 @@ class SessionService:
         return summary
 
     @staticmethod
-    def _build_event_payload(
-        *,
-        structured_action: dict[str, Any],
-        rules_grounding: RuleGroundingSummary | None,
-    ) -> dict[str, Any]:
-        payload = dict(structured_action)
-        if rules_grounding is not None:
-            payload["rules_grounding"] = rules_grounding.model_dump(mode="json")
-        return payload
-
-    @staticmethod
     def _merge_rationale_with_grounding(
         rationale_summary: str,
         *,
@@ -32848,12 +30366,12 @@ class SessionService:
             summary_parts.append(f"规则依据：{rules_grounding.chinese_answer_draft}")
         if rules_grounding.deterministic_handoff_topic:
             summary_parts.append(
-                f"确定性交接主题：{rules_grounding.deterministic_handoff_topic}。"
+                f"交接主题：{rules_grounding.deterministic_handoff_topic}。"
             )
         if rules_grounding.conflict_explanation:
             summary_parts.append(f"冲突提示：{rules_grounding.conflict_explanation}")
         if rules_grounding.human_review_reason:
-            summary_parts.append(f"复核建议：{rules_grounding.human_review_reason}")
+            summary_parts.append(f"规则建议：{rules_grounding.human_review_reason}")
         if rules_grounding.citations:
             summary_parts.append(f"引用：{'；'.join(rules_grounding.citations)}。")
         if not summary_parts:
@@ -32977,7 +30495,7 @@ class SessionService:
             (*extract_source_player_action_ids(draft_action.structured_action),
              *extract_source_player_action_ids(final_structured_action))
         ):
-            raise ConflictError("原行动声明已由玩家撤回，不能再批准关联结果；请退回草稿并依据新声明裁定。")
+            raise ConflictError("玩家收回了这条行动，请退回草稿。")
 
         source_ids = set(extract_source_player_action_ids(draft_action.structured_action))
         source_ids.update(extract_source_player_action_ids(final_structured_action))
@@ -33004,7 +30522,7 @@ class SessionService:
             clues=session.scenario.clues,
         )
         if expands_audience and not request.audience_expansion_confirmed:
-            raise ValueError("批准后的叙事或效果会扩大原声明接收范围；请单独明确确认跨组传达，或退回并准备保留原接收范围的草稿。")
+            raise ValueError("这样会让原本不知情的人看到结果。确定的话请勾选同意，否则退回重写。")
         if expands_audience:
             final_structured_action["audience_expansion_confirmed"] = True
         authoritative_action.structured_action = final_structured_action
@@ -33135,7 +30653,7 @@ class SessionService:
         if source_action is None:
             raise ValueError("rule_check_receipt_source_not_found")
         if source_player_action_id in withdrawn_player_action_ids(session):
-            raise ConflictError("行动声明已撤回，不能再为旧声明掷骰；请刷新后使用新的声明。")
+            raise ConflictError("这条行动已经收回，不能再掷骰。")
         if (
             source_action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
             or source_action.actor_id != actor_id
@@ -33192,14 +30710,14 @@ class SessionService:
             own = f"{dice_result.roll.total}/{target_value} ({outcome_label})"
             if receipt_action_type == COMPANION_RELIEF_RECEIPT:
                 day = structured_action_updates["relief_day"]
-                receipt_text = (f"{check_label} · 第 {day} 天同伴补位：{partner}。今日次数已用，后果由 Keeper 裁定。"
+                receipt_text = (f"{check_label} · 第 {day} 天同伴帮忙：{partner}。今天的机会用掉了，结果由主持人决定。"
                                 if language == LanguagePreference.ZH_CN else
                                 f"{check_label} · Day {day} fallback: {partner}. Daily use spent. Keeper reviews consequences.")
             elif language == LanguagePreference.ZH_CN:
-                receipt_text = (f"{check_label} · 同伴代掷：{partner}。调查员未掷骰。"
+                receipt_text = (f"{check_label} · 同伴代掷：{partner}。"
                                 if companion["investigator_met"] is None else
-                                f"{check_label} · 一起掷：本人 {own}，同伴 {partner}，同伴阈值 {companion['required_target']}。")
-                receipt_text += "每颗骰的特殊后果分别交给 Keeper 裁定。"
+                                f"{check_label} · 一起掷：自己 {own}，同伴 {partner}（要 {companion['required_target']} 或更低）。")
+                receipt_text += "结果由主持人决定。"
             else:
                 receipt_text = (f"{check_label} · Delegated: {partner}. Investigator did not roll. "
                                 if companion["investigator_met"] is None else
@@ -33211,7 +30729,6 @@ class SessionService:
             receipt_text = (
                 f"{pushed_label}{check_label}检定："
                 f"{dice_result.roll.total}/{target_value}，{outcome_label}。"
-                "规则结果已记录；叙事后果仍待 Keeper 审查。"
             )
         else:
             receipt_text = (
@@ -33254,12 +30771,15 @@ class SessionService:
         if "difficulty" in structured_action and "required_target" in structured_action:
             label = difficulty_label(structured_action["difficulty"], language.value)
             threshold = structured_action["required_target"]
-            task_result = ("达到要求" if dice_result.success else "未达到要求") if language == LanguagePreference.ZH_CN else ("met" if dice_result.success else "not met")
+            task_result = ("过了" if dice_result.success else "没过") if language == LanguagePreference.ZH_CN else ("met" if dice_result.success else "not met")
             if companion and companion["investigator_met"] is not None:
-                receipt_text += (f" [{label} · 本人阈值 {threshold}；本次调查{task_result}]" if language == LanguagePreference.ZH_CN
+                receipt_text += (f" {label}要求 {threshold}，{task_result}。" if language == LanguagePreference.ZH_CN
                                  else f" [{label} · personal threshold {threshold}; joint task {task_result}]")
             else:
-                receipt_text += f" [{label}: {threshold}; {task_result}]"
+                if language != LanguagePreference.ZH_CN:
+                    receipt_text += f" [{label}: {threshold}; {task_result}]"
+                elif structured_action["difficulty"] != CheckDifficulty.REGULAR:
+                    receipt_text += f"{label}要求 {threshold}，{task_result}。"
         if source_player_action_id is not None:
             structured_action["source_player_action_id"] = source_player_action_id
         if rule_check_receipt_action_id is not None:
@@ -35240,7 +32760,7 @@ class SessionService:
             ClueProgressState.DISCOVERED: "已发现",
             ClueProgressState.PARTIALLY_UNDERSTOOD: "部分理解",
             ClueProgressState.SHARED_WITH_PARTY: "已共享给全队",
-            ClueProgressState.PRIVATE_TO_ACTOR: "仅对特定角色可见",
+            ClueProgressState.PRIVATE_TO_ACTOR: "只有部分人看得到",
         }[status]
 
     @staticmethod
@@ -35520,8 +33040,12 @@ class SessionService:
         if clue.status == ClueProgressState.SHARED_WITH_PARTY:
             clue.visibility_scope = VisibilityScope.PUBLIC
             clue.visible_to = []
-        if clue.status == ClueProgressState.PRIVATE_TO_ACTOR and not clue.visible_to:
-            clue.visible_to = list(clue.owner_actor_ids or clue.discovered_by)
+        if clue.status == ClueProgressState.PRIVATE_TO_ACTOR and (
+            not clue.visible_to
+            or (effect.visibility_scope is None and clue.visibility_scope == VisibilityScope.KP_ONLY)
+        ):
+            # Naming who holds a clue is what lets them read it.
+            clue.visible_to = clue.visible_to or list(clue.owner_actor_ids or clue.discovered_by)
             if clue.visible_to:
                 clue.visibility_scope = (
                     VisibilityScope.INVESTIGATOR_PRIVATE
@@ -35729,8 +33253,7 @@ class SessionService:
             effect_type="investigator_finance",
             target_ref=effect.actor_id,
             summary=(
-                f"{participant.display_name} 的购买已由 Keeper 裁定："
-                f"{purchase.item_name}（{format_usd_cents(purchase.price_cents)}）。"
+                f"{participant.display_name}买了{purchase.item_name}（{format_usd_cents(purchase.price_cents)}）。"
             ),
         )
 
@@ -36111,12 +33634,12 @@ class SessionService:
             report.skipped_fields.append("participant.character.melee_weapons")
         if conflicting_weapon_ids:
             report.warnings.append(
-                "合并导入保留了会话中已有的同 ID 武器配置，避免覆盖当前弹药状态："
+                "团里已经有这些武器，保留了现在的弹药："
                 + "、".join(conflicting_weapon_ids)
             )
         if conflicting_melee_weapon_ids:
             report.warnings.append(
-                "合并导入保留了会话中已有的同 ID 近战武器配置："
+                "合并导入保留了团中已有的同 ID 近战武器配置："
                 + "、".join(conflicting_melee_weapon_ids)
             )
         character_state.core_stat_baseline = dict(extraction.core_stats)
@@ -36142,7 +33665,7 @@ class SessionService:
                     key: "" if value is None else value for key, value in fields.items()
                 })
             except (ValueError, TypeError, AttributeError):
-                report.warnings.append("结构化背景无法核对；保留原卡文本，未推断或覆盖人物背景档案。")
+                report.warnings.append("人物背景读不懂，保留了卡上的原文。")
             else:
                 character_state.background_dossier = BackgroundDossier(initial=background)
                 report.applied_fields.append("character_state.background_dossier")
@@ -36533,12 +34056,6 @@ class SessionService:
     def _resolve_imported_luck_value(value: Any, default: int) -> int:
         return min(99, SessionService._resolve_imported_stat_value(value, default))
 
-    @staticmethod
-    def _character_import_requires_manual_review(
-        extraction: CharacterSheetExtraction,
-    ) -> bool:
-        return bool(extraction.template_profile or extraction.ambiguous_fields)
-
     def _find_clue_by_ref(
         self,
         session: SessionState,
@@ -36697,7 +34214,6 @@ class SessionService:
         reason: str,
         language: LanguagePreference,
         observe_npcs: bool = False,
-        review_copy: KeeperReviewCopyExpectation | None = None,
     ) -> None:
         if observe_npcs and session.canonical_state is not None:
             session.canonical_state.npc_last_seen_by_actor = observe_known_npcs(session)
@@ -36714,13 +34230,11 @@ class SessionService:
                 session,
                 reason=reason,
                 expected_version=expected_version,
-                **({'review_copy': review_copy} if review_copy is not None else {}),
             )
         except ConflictError as exc:
             message_key = (
                 str(exc)
-                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only", "follow_up_lineage_unavailable",
-                                "keeper_review_copy_changed"}
+                if str(exc) in {"database_temporarily_busy", "follow_up_source_read_only", "follow_up_lineage_unavailable"}
                 else "state_conflict"
             )
             raise ConflictError(self._message(message_key, language)) from exc
@@ -36850,1186 +34364,7 @@ class SessionService:
 
     @staticmethod
     def _message(key: str, language: LanguagePreference, **values: object) -> str:
-        zh_messages = {
-            "opening_scene_title": "开场",
-            "session_created": "会话已创建",
-            "session_created_detail": "会话已创建：{title}",
-            "session_start_invalid": "会话初始化校验失败",
-            "player_action_recorded": "已记录玩家行动",
-            "gameplay_session_completed": "本局已结束，不能再追加行动、草稿或审查结果；请使用结团成长或新场次交接。",
-            "player_action_server_managed_type": "该结构化行动类型只能由确定性规则服务创建。",
-            "skill_check_recorded": "已完成技能检定",
-            "skill_check_session_completed": "本局已结束，当前页面不再进行新的技能检定。",
-            "skill_check_no_skills": "当前角色没有可用于快速检定的技能。",
-            "skill_check_skill_not_found": "技能“{skill_name}”不在当前角色的可用技能列表中。",
-            "combined_skill_check_recorded": "已完成一次组合技能检定",
-            "combined_skill_check_session_completed": "本局已结束，当前页面不再进行新的组合技能检定。",
-            "combined_skill_check_no_skills": "当前角色没有可用于组合检定的技能。",
-            "combined_skill_check_skill_not_found": "组合检定技能“{skill_name}”不在当前角色的可用技能列表中。",
-            "combined_skill_check_skill_positive_required": "组合检定技能“{skill_name}”的当前值必须大于 0。",
-            "combined_skill_check_keeper_instruction_required": "组合技能检定必须先由 Keeper 指定所用技能，以及任一成功或全部成功的聚合方式。",
-            "combined_skill_check_state_conflict": "组合技能检定页面已过期，请刷新后重试。",
-            "combined_skill_check_invalid": "组合技能检定请求无效，未进行掷骰或状态变更。",
-            "development_phase_active": "当前正在进行幕间成长；请先完成或由 Keeper 关闭成长阶段。",
-            "development_phase_opened": "Keeper 已为“{interval_label}”开启幕间成长，共 {actor_count} 位调查员可处理成长勾；可选幸运恢复={luck_recovery_status}。",
-            "development_phase_closed": "Keeper 已关闭幕间成长；跳过剩余项目={skipped}。",
-            "development_phase_requires_interval": "只有已暂停或已完成的会话才能开启幕间成长。",
-            "development_phase_interval_unconfirmed": "Keeper 必须确认本次确为一段游戏、章节或剧本结束后的成长时点。",
-            "development_phase_already_open": "当前已有一个幕间成长阶段正在进行。",
-            "development_phase_combat_active": "战斗尚未结束，不能开启幕间成长。",
-            "development_phase_chase_active": "追逐尚未结束或等待裁定，不能开启幕间成长。",
-            "development_phase_pending_damage": "仍有待结算伤害，不能开启幕间成长。",
-            "development_phase_pending_review": "仍有 AI 草稿等待 Keeper 审查，不能开启幕间成长。",
-            "development_phase_pending_san_check": "仍有待执行的理智检定，不能开启幕间成长。",
-            "development_phase_pending_combined_skill_check": "仍有待执行的组合技能检定，不能开启幕间成长。",
-            "development_phase_pending_opposed_check": "仍有待执行的对抗检定，不能开启幕间成长。",
-            "development_phase_pending_push_check": "仍有未完成的孤注一掷流程，不能开启幕间成长。",
-            "development_phase_not_open": "当前没有对该调查员开放的幕间成长阶段。",
-            "development_phase_unresolved": "仍有 {mark_count} 个成长勾和 {luck_count} 位调查员尚未处理幸运恢复；如需放弃，必须由 Keeper 明确确认跳过。",
-            "development_phase_invalid": "幕间成长请求无效，状态没有改变。",
-            "development_human_investigator_required": "只有当前人类调查员本人可以执行自己的幕间成长检定。",
-            "development_mark_not_found": "未找到该调查员对应技能的唯一成长勾。",
-            "development_skill_not_found": "成长勾对应的技能已不在当前人物卡技能列表中。",
-            "skill_development_recorded": "{actor_name} 的{skill_name}成长检定为 {roll}/{skill_before}，技能 {skill_before} → {skill_after}，理智奖励 +{sanity_recovered}。",
-            "luck_recovery_recorded": "{actor_name} 的幸运恢复检定为 {roll}/{luck_before}，幸运 {luck_before} → {luck_after}。",
-            "luck_recovery_already_completed": "该调查员在本次幕间成长中已经处理过幸运恢复。",
-            "luck_recovery_not_enabled": "Keeper 未确认本次为游戏聚会结束，当前幕间阶段未启用可选幸运恢复。",
-            "attribute_check_recorded": "已完成属性检定",
-            "attribute_check_session_completed": "本局已结束，当前页面不再进行新的属性检定。",
-            "attribute_check_attribute_not_found": "属性“{attribute_name}”不在当前角色的基础属性列表中。",
-            "luck_spend_recorded": "已精确消耗幸运并记录确定性检定结果",
-            "luck_spend_receipt_actor_mismatch": "这条失败检定回执不属于当前调查员。",
-            "luck_spend_already_resolved": "这条失败检定已经选择过幸运或孤注一掷，不能重复结算。",
-            "luck_spend_state_conflict": "幸运消费页面已过期，请刷新后重试。",
-            "rule_check_consequence_already_finalized": "Keeper 已正式裁定这条行动；不能再改写旧检定，请声明新的行动。",
-            "rule_check_evidence_under_review": "检定已有待审草稿。请先由 Keeper 拒绝旧草稿，再消耗幸运或申请孤注一掷。",
-            "luck_spend_receipt_not_found": "未找到原始失败检定回执。",
-            "luck_spend_receipt_not_eligible": "只有尚未选择孤注一掷的普通失败技能或属性检定可以消耗幸运。",
-            "luck_spend_insufficient_luck": "当前幸运不足以把这次失败调整为普通成功。",
-            "luck_spend_session_completed": "本局已结束，当前页面不再接受幸运消费。",
-            "luck_spend_invalid": "幸运消费请求参数无效。",
-            "push_check_requested": "已提交孤注一掷请求，等待 Keeper 锁定失败后果",
-            "push_check_authorized": "Keeper 已批准孤注一掷请求并锁定失败后果",
-            "push_check_authorization_cancelled": "Keeper 已撤销孤注一掷授权，未进行重掷",
-            "push_check_rejected": "Keeper 已拒绝孤注一掷请求，未进行重掷",
-            "push_check_recorded": "已完成一次性孤注一掷重掷",
-            "push_check_operator_not_authorized": "只有本局 Keeper 可以批准或拒绝孤注一掷请求。",
-            "push_check_receipt_actor_mismatch": "这条失败检定回执不属于当前调查员。",
-            "push_check_authorization_actor_mismatch": "这条孤注一掷授权不属于当前调查员。",
-            "push_check_already_requested": "这条失败检定已经提交过孤注一掷请求。",
-            "push_check_request_already_decided": "这条孤注一掷请求已经由 Keeper 决定。",
-            "push_check_authorization_already_consumed": "这条孤注一掷授权已经执行。",
-            "push_check_receipt_not_found": "未找到原始失败检定回执。",
-            "push_check_receipt_not_eligible": "只有尚未重试的失败技能或属性检定可以孤注一掷。",
-            "push_check_request_not_found": "未找到孤注一掷请求。",
-            "push_check_authorization_not_found": "未找到 Keeper 的孤注一掷授权。",
-            "push_check_expected_version_required": "孤注一掷授权缺少页面状态版本，请刷新后重试。",
-            "push_check_state_conflict": "孤注一掷页面已过期，请刷新后重试。",
-            "push_check_session_completed": "本局已结束，当前页面不再接受孤注一掷请求或重掷。",
-            "push_check_invalid": "孤注一掷请求参数无效。",
-            "clue_share_requested": "线索分享请求已提交；可见范围尚未改变，等待 Keeper 决定。",
-            "clue_share_approved": "Keeper 已批准定向分享，线索可见范围已更新。",
-            "clue_share_rejected": "Keeper 已拒绝线索分享请求，可见范围没有改变。",
-            "clue_share_operator_not_authorized": "只有本局 Keeper 可以批准或拒绝线索分享请求。",
-            "clue_share_human_investigator_required": "只有当前人类调查员本人可以请求分享自己已知的线索。",
-            "clue_share_clue_not_visible": "该线索当前不属于这名调查员的可见信息，不能请求分享。",
-            "clue_share_permission_denied": "当前角色无权执行这次线索分享操作。",
-            "clue_share_duplicate_pending": "同一线索和目标已有等待 Keeper 决定的分享请求。",
-            "clue_share_request_not_found": "未找到对应的线索分享请求。",
-            "clue_share_request_already_decided": "这条线索分享请求已经由 Keeper 决定。",
-            "clue_share_target_already_visible": "至少一名分享目标已经能看到该线索，请刷新后重新选择。",
-            "clue_share_scene_introduction_request_not_known": "只能提请介绍你已知且可转述的地点；线索与地点均未改变。",
-            "clue_share_scene_introduction_not_requested": "只能一并介绍本次申请中选定的地点；线索与地点均未改变。",
-            "clue_share_remote_contact_required": "至少一名接收者在不同地点。请选择联络方式并确认完整内容已经送达；也可暂留待办，等实际联系后再批准。",
-            "clue_share_remote_contact_not_needed": "当前接收者均在分享者同一地点。请刷新后按现场情况重新核对；未转交线索。",
-            "clue_share_self_target": "不能把自己列为线索分享目标。",
-            "clue_share_state_conflict": "线索分享页面已过期，请刷新后重试。",
-            "clue_share_original_missing": "请先找回这份原件，再分享完整资料。",
-            "clue_share_session_completed": "本局已结束，当前页面不再接受线索分享请求。",
-            "clue_share_session_not_active": "只有进行中的会话可以请求或裁定线索分享。",
-            "clue_share_invalid": "线索分享请求参数无效，状态没有改变。",
-            "opposed_check_recorded": "已完成对抗检定",
-            "opposed_check_session_completed": "本局已结束，当前页面不再进行新的对抗检定。",
-            "opposed_check_state_conflict": "对抗检定页面已过期，请刷新后重试。",
-            "opposed_check_invalid": "对抗检定请求无效，未记录规则回执或状态后果。",
-            "melee_attack_recorded": "已完成近战攻击判定",
-            "melee_attack_session_completed": "本局已结束，当前页面不再进行新的近战攻击判定。",
-            "melee_attack_invalid": "近战攻击参数无效",
-            "ranged_attack_recorded": "已完成远程攻击判定",
-            "ranged_attack_session_completed": "本局已结束，当前页面不再进行新的远程攻击判定。",
-            "ranged_attack_invalid": "远程攻击参数无效",
-            "combat_context_started": "已建立战斗顺序",
-            "combat_turn_advanced": "已推进到下一位行动者",
-            "combat_context_ended": "战斗已结束：{reason}",
-            "combat_context_session_completed": "本局已结束，当前页面不再建立新的战斗顺序。",
-            "combat_context_session_not_active": "只有进行中的会话才能建立战斗顺序。",
-            "combat_context_invalid": "战斗流程参数无效",
-            "combat_context_missing": "当前还没有建立战斗顺序。",
-            "combat_context_already_active": "当前战斗仍在进行，不能重复开始。",
-            "combat_context_already_resolved": "这场战斗已经结束，不能重复推进或收尾。",
-            "combat_context_pending_damage": "仍有待结算伤害（{actor_ids}），请先完成确定性伤害结算。",
-            "combat_context_no_participants": "当前没有可加入战斗顺序的参与者。",
-            "combat_context_starting_actor_not_found": "起始行动者 {actor_id} 不在当前战斗参与者中。",
-            "combat_chase_active": "当前追逐尚未结束，不能同时建立战斗顺序。",
-            "chase_started": "已建立 Keeper 监督的追逐",
-            "chase_action_recorded": "追逐检定与距离变化已记录，叙事结果仍由 Keeper 确认",
-            "chase_speed_check_recorded": "追逐速度检定与调整 MOV 已记录",
-            "chase_movement_recorded": "追逐位置、行动点与障碍结果已记录",
-            "chase_turn_ended": "已结束本轮追逐行动并记录放弃的剩余行动点",
-            "chase_decision_recorded": "Keeper 已记录追逐决定",
-            "chase_session_completed": "本局已结束，当前页面不再建立追逐。",
-            "chase_session_not_active": "只有进行中的会话才能建立或推进追逐。",
-            "chase_combat_active": "当前战斗顺序尚未结束，不能同时建立追逐。",
-            "chase_already_active": "当前已有一场追逐正在进行或等待 Keeper 决定。",
-            "chase_quarry_not_found": "追逐目标不属于当前场景 NPC 或会话参与者。",
-            "chase_quarry_is_pursuer": "追逐目标不能同时列为追逐者。",
-            "chase_pursuer_not_found": "追逐者 {actor_id} 不属于当前会话。",
-            "chase_pursuer_must_be_human": "追逐者 {actor_id} 必须由真人调查员控制，系统不会替 AI 角色行动。",
-            "chase_missing": "当前没有可推进的追逐。",
-            "chase_waiting_for_keeper": "追逐已到达边界，正在等待 Keeper 确认、继续或中止。",
-            "chase_actor_not_pursuer": "当前调查员不是这场追逐的追逐者。",
-            "chase_actor_already_acted": "当前调查员本轮已经完成追逐动作。",
-            "chase_action_human_only": "追逐动作必须由真人调查员主动提交。",
-            "chase_speed_check_required": "位置式追逐尚在准备阶段，请先完成体质速度检定。",
-            "chase_speed_check_already_recorded": "当前调查员已经完成追逐速度检定。",
-            "chase_move_action_required": "追逐已经开始，请提交位置移动或结束本轮动作。",
-            "chase_actor_not_qualified": "当前调查员调整后的 MOV 低于目标，未进入位置式追逐。",
-            "chase_not_actor_turn": "当前轮到 {actor_id} 行动，请等待 DEX 顺序推进。",
-            "chase_cautious_requires_obstacle": "只有本次移动会遭遇险境或障碍时，才能花费行动点谨慎通过。",
-            "chase_cautious_hazard_only": "谨慎投入的奖励骰仅用于穿越险境；障碍必须先通过技能检定或被移除。",
-            "chase_insufficient_actions": "当前剩余行动点不足以完成所选移动与谨慎投入。",
-            "chase_one_obstacle_per_action": "一次位置移动最多处理一个险境或障碍，请缩短移动距离。",
-            "chase_obstacle_skill_required": "穿越当前险境或障碍必须选择一项可用技能。",
-            "chase_skill_unusable": "该技能当前数值为 0，不能用于确定性追逐检定。",
-            "chase_no_candidate": "当前没有需要 Keeper 裁定的追上或逃脱候选。",
-            "chase_decision_mismatch": "Keeper 决定与当前确定性追逐候选不一致。",
-            "chase_already_resolved": "这场追逐已经结束，不能重复决定。",
-            "chase_max_rounds_reached": "追逐已达到 20 轮安全上限，不能继续延长。",
-            "chase_speed_gap_cannot_continue": "所有追逐者调整后的 MOV 都速度不足；只能确认逃脱或中止追逐。",
-            "chase_dex_tie_unresolved": "同 DEX 追逐参与者连续 20 次对抗仍未分出顺序；本次动作已回滚，请由 Keeper 重新尝试或手动裁定。",
-            "chase_invalid": "追逐启动参数无效。",
-            "chase_action_invalid": "追逐动作参数无效。",
-            "chase_decision_invalid": "追逐决定参数无效。",
-            "damage_resolution_recorded": "已完成伤害结算，目标 HP 已更新",
-            "damage_resolution_session_completed": "本局已结束，当前页面不再进行新的伤害结算。",
-            "damage_resolution_invalid": "伤害结算参数无效",
-            "damage_resolution_requires_hit": "需要先完成一次命中的攻击判定，才能继续结算伤害。",
-            "damage_resolution_target_mismatch": "当前待结算伤害的目标与本次提交的目标不一致。",
-            "first_aid_recorded": "已完成紧急急救检定",
-            "first_aid_event": "{healer_name} 对 {target_name} 使用{skill_name}：{total}/{skill_value}；{before} → {after}。伤势后续仍需 Keeper 裁定。",
-            "first_aid_session_not_active": "只有进行中的会话可以进行紧急急救。",
-            "first_aid_healer_unavailable": "救助者缺席、昏迷或无法行动，不能执行紧急急救；请联系 Keeper。",
-            "first_aid_self_rescue_invalid": "紧急急救需要能行动的另一名调查员施救。",
-            "first_aid_same_scene_required": "紧急急救要求救助者与目标在同一地点；请先汇合。",
-            "first_aid_target_already_stable": "目标已经稳定，不会再次进行紧急急救；后续治疗请交由 Keeper 裁定。",
-            "first_aid_dying_requires_first_aid": "濒死目标必须先用急救稳定伤势；医学不能替代这次抢救。",
-            "first_aid_session_completed": "本局已结束，当前页面不再进行新的紧急急救。",
-            "first_aid_invalid": "紧急急救参数无效",
-            "first_aid_skill_not_found": "技能“{skill_name}”不在当前角色的急救/医学列表中。",
-            "first_aid_target_not_in_danger": "目标当前不处于需要紧急急救的危险状态。",
-            "first_aid_target_deceased": "目标已被确认为死亡，当前不能继续紧急急救。",
-            "first_aid_prompt_note_success": "{healer_name} 使用{skill_name}成功，将其稳定为昏迷状态。",
-            "first_aid_prompt_note_failure": "{healer_name} 使用{skill_name}失败，目标仍处于危险状态，短时抢救窗口保持开启。",
-            "keeper_wound_resolution_invalid": "伤势后续裁定参数无效",
-            "keeper_wound_resolution_not_required": "当前角色没有需要 KP 继续裁定的危急伤势。",
-            "keeper_wound_resolution_rescue_window_kept": "已继续保留{actor_name}的短时抢救窗口",
-            "keeper_wound_resolution_stabilized": "已将{actor_name}稳定为昏迷状态",
-            "keeper_wound_resolution_death_confirmed": "已确认{actor_name}死亡",
-            "keeper_wound_prompt_note_rescue_window_kept": "KP 已继续保留其短时抢救窗口。",
-            "keeper_wound_prompt_note_stabilized": "KP 已将其稳定为昏迷状态。",
-            "keeper_wound_prompt_note_death_confirmed": "KP 已确认其死亡。",
-            "keeper_wound_recovery_recorded": "Keeper 确认{actor_name}经过 {elapsed_days} 天休养，恢复 {hp_recovered} HP（{hp_before} → {hp_after}）；{wound_status}。",
-            "keeper_wound_recovery_still_major": "重伤仍在",
-            "keeper_wound_recovery_not_major": "当前不再是重伤",
-            "keeper_wound_recovery_invalid": "伤势恢复记录参数无效",
-            "keeper_wound_recovery_session_unavailable": "只有进行中或已暂停的会话才能记录伤势恢复。",
-            "keeper_wound_recovery_combat_active": "当前战斗尚未结束，不能记录长期伤势恢复。",
-            "keeper_wound_recovery_chase_active": "当前追逐尚未结束，不能记录长期伤势恢复。",
-            "keeper_wound_recovery_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
-            "keeper_wound_recovery_interval_unconfirmed": "必须由 Keeper 明确确认游戏内休养时间已经经过。",
-            "keeper_wound_recovery_target_deceased": "目标已被确认为死亡，不能记录伤势恢复。",
-            "keeper_wound_recovery_target_dying": "目标仍处于濒死或抢救窗口，必须先完成急救与伤势裁定。",
-            "keeper_wound_recovery_target_unstable": "目标仍处于未稳定昏迷状态，必须先由 Keeper 完成伤势裁定。",
-            "keeper_wound_recovery_target_full_hp": "目标当前 HP 已满，不需要记录伤势恢复。",
-            "keeper_wound_recovery_regular_options": "一般伤势按每天 1 HP 恢复，不使用休养环境或医学奖励骰。",
-            "keeper_wound_recovery_major_requires_week": "重伤恢复必须由 Keeper 按完整 7 天为一个周期记录。",
-            "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name}没有可用于本次照护的医学技能。",
-            "keeper_wound_recovery_world_clock_required": "游戏内时钟已设置，伤势恢复必须使用尚未结算的时钟时间。",
-            "keeper_wound_recovery_world_clock_insufficient": "请求结算 {requested_days} 天伤势恢复，但时钟中只有 {available_days} 个尚未结算的完整日。",
-            "keeper_wound_recovery_world_clock_unconfigured": "游戏内时钟尚未设置，不能使用时钟约束的伤势恢复。",
-            "keeper_mp_recovery_recorded": "Keeper 确认{actor_name}经过 {elapsed_hours} 个游戏内小时，按每小时 {recovery_rate} MP 自然恢复 {mp_recovered} MP（{mp_before} → {mp_after}）。",
-            "keeper_mp_recovery_invalid": "魔法值恢复记录参数无效",
-            "keeper_mp_recovery_session_unavailable": "只有进行中或已暂停的会话才能记录魔法值自然恢复。",
-            "keeper_mp_recovery_combat_active": "当前战斗尚未结束，不能确认小时级自然恢复。",
-            "keeper_mp_recovery_chase_active": "当前追逐尚未结束，不能确认小时级自然恢复。",
-            "keeper_mp_recovery_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
-            "keeper_mp_recovery_interval_unconfirmed": "必须由 Keeper 明确确认游戏内时间已经经过。",
-            "keeper_mp_recovery_target_deceased": "目标已被确认为死亡，不能自然恢复魔法值。",
-            "keeper_mp_recovery_target_dying": "目标仍处于濒死或抢救窗口，必须先完成急救与伤势裁定。",
-            "keeper_mp_recovery_target_unstable": "目标仍处于未稳定昏迷状态，必须先由 Keeper 完成伤势裁定。",
-            "keeper_mp_recovery_target_at_cap": "目标当前 MP 已达到或超过 POW/5 的自然恢复上限。",
-            "keeper_mp_recovery_world_clock_required": "游戏内时钟已启用，魔法值恢复必须使用尚未结算的时钟区间。",
-            "keeper_mp_recovery_world_clock_unconfigured": "游戏内时钟尚未设置，不能使用时钟结算恢复。",
-            "keeper_mp_recovery_world_clock_insufficient": "请求结算 {requested_hours} 小时，但时钟中只有 {available_hours} 个尚未结算的完整小时。",
-            "keeper_world_time_initialized": "Keeper 将游戏内时钟设为{clock_label}（{reason}）。",
-            "keeper_world_time_advanced": "Keeper 确认经过 {elapsed_label}：{before_label} → {after_label}（{reason}）。",
-            "keeper_world_time_session_unavailable": "只有进行中或已暂停的会话才能设置或推进游戏内时钟。",
-            "keeper_world_time_combat_active": "当前战斗尚未结束，不能推进场景级游戏时间。",
-            "keeper_world_time_chase_active": "当前追逐尚未结束，不能推进场景级游戏时间。",
-            "keeper_world_time_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
-            "keeper_world_time_position_unconfirmed": "必须由 Keeper 明确确认初始游戏日和时间。",
-            "keeper_world_time_interval_unconfirmed": "必须由 Keeper 明确确认该段游戏内时间已经经过。",
-            "keeper_world_time_already_configured": "游戏内时钟已经设置；如需纠正，请回滚到设置前的版本。",
-            "keeper_world_time_not_configured": "请先设置游戏内时钟，再推进时间。",
-            "keeper_world_time_checkpoint_ahead": "不能越过剧情停点 {checkpoint_label}。请先推进到该时点。",
-            "keeper_world_time_checkpoint_due": "剧情停点 {checkpoint_label} 尚未处理。请先发布或跳过该时点的停点事件。",
-            "keeper_clock_plan_in_progress": "还有一段时间计划未处理，请先继续或放弃剩余时长。",
-            "keeper_clock_plan_missing": "没有待继续的时间计划，请刷新后核对当前时钟。",
-            "keeper_clock_plan_elapsed": "已确认经过的调查时间",
-            "keeper_campaign_world_time_adopted": "Keeper 采纳前案结案时间为{clock_label}（{reason}）。本场恢复计时从 0 重新开始。",
-            "keeper_campaign_world_time_unconfirmed": "必须由 Keeper 明确确认采纳最新前案的结案时间。",
-            "keeper_campaign_world_time_missing": "当前会话没有可采纳的前案世界时间归档。",
-            "keeper_campaign_world_time_stale_source": "请求的前案不是当前最新归档；请刷新 Keeper 工作区后重试。",
-            "keeper_campaign_world_time_unconfigured": "最新前案没有设置游戏内时钟，不能据此采纳时间。",
-            "keeper_scene_transition_recorded": "Keeper 将当前场景从“{previous_title}”切换到“{current_title}”（{reason}）。",
-            "keeper_scene_transition_session_unavailable": "只有进行中或已暂停的会话才能切换当前场景。",
-            "keeper_scene_transition_combat_active": "当前战斗尚未结束，必须先结束战斗再切换场景。",
-            "keeper_scene_transition_chase_active": "当前追逐尚未结束，必须先结束追逐再切换场景。",
-            "keeper_scene_transition_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
-            "keeper_scene_transition_unresolved_sources": "全队切换会移动仍有未裁定声明的调查员：请先处理待办，或明确勾选随本次移动收束；只移动部分调查员请使用分队移动。",
-            "keeper_scene_transition_unconfirmed": "必须由 Keeper 明确确认场景切换。",
-            "keeper_scene_transition_same_scene": "目标场景已经是当前场景。",
-            "keeper_scene_transition_gate_locked": "场景“{title}”尚未开放；如需绕过模组门槛，必须由 Keeper 明确确认 override。",
-            "keeper_scene_transition_private_framing_required": "目标场景包含非公开信息；必须填写公开标题和公开描述后才能切换。",
-            "keeper_scene_transition_source_not_pending": "所选调查员移动声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_scene_transition_source_not_public": "公开场景切换只能绑定公开的调查员声明。",
-            "keeper_scene_transition_draft_pending": "所选声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
-            "keeper_scene_transition_push_pending": "所选声明仍有待处理的推动检定；请先完成或取消该规则流程。",
-            "keeper_group_skill_check_session_unavailable": "只有进行中或已暂停的会话才能裁定多人检定。",
-            "keeper_group_skill_check_unconfirmed": "必须由 Keeper 明确确认多人检定的聚合方式与公开结果。",
-            "keeper_group_skill_check_receipt_not_current": "所选检定回执不存在、已失效，或不属于当前待处理回合。",
-            "keeper_group_skill_check_skill_required": "多人技能检定只能聚合技能检定回执；属性合力需走单独的人体极限规则。",
-            "keeper_group_skill_check_source_not_pending": "所选回执没有对应的当前待裁定调查员声明。",
-            "keeper_group_skill_check_source_not_public": "多人检定只能绑定公开或同地点小组可见的调查员声明。",
-            "keeper_group_skill_check_local_result_requires_participants_only": "同地点小组声明的多人检定结果必须仅参与者可见。",
-            "keeper_group_skill_check_draft_pending": "所选声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
-            "keeper_group_skill_check_push_pending": "所选检定仍有待处理的孤注一掷流程；请先完成或取消。",
-            "keeper_group_skill_check_receipt_invalid": "所选多人检定回执缺少有效技能、目标值或最终骰点。",
-            "keeper_group_skill_check_duplicate_source": "每条调查员声明在一次多人检定中只能使用一次。",
-            "keeper_group_skill_check_duplicate_actor": "每名调查员在一次多人检定中只能贡献一份检定回执。",
-            "keeper_group_skill_check_shared_skill_required": "同技能协作只能聚合同一项技能的回执；如需组合不同技能，请明确选择互补技能配合。",
-            "keeper_group_skill_check_complementary_skills_required": "互补技能配合至少需要两种不同技能；同一技能请使用同技能协作。",
-            "keeper_group_skill_check_same_scene_required": "多人技能检定只能聚合同一地点、能共同接触该目标的调查员回执；请按分队地点分别裁定。",
-            "keeper_group_skill_check_current_focus_required": "所选调查员不在 Keeper 当前主持地点；请先切换主持分组再裁定。",
-            "keeper_group_skill_check_resolved": "Keeper 已记录多人技能检定结果并关闭所选调查员声明。",
-            "keeper_narration_recorded": "Keeper 已将确认后的叙事写入本局正式历史。",
-            "keeper_narration_session_unavailable": "只有进行中或已暂停的会话才能记录 Keeper 正式叙事。",
-            "keeper_narration_unconfirmed": "必须由 Keeper 明确确认这段文字立即进入正式历史。",
-            "keeper_narration_audience_expansion_unconfirmed": "裁定将局部声明传给原接收范围以外的调查员；请明确确认跨组传达。",
-            "keeper_narration_recipient_invalid": "私密叙事目标 {actor_id} 不是本局调查员。",
-            "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
-            "combined_skill_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消组合技能检定请求。",
-            "combined_skill_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 组合技能检定请求。",
-            "combined_skill_prompt_source_not_pending": "这条玩家行动已不再等待规则检定，未进行掷骰或状态变更。",
-            "combined_skill_prompt_source_mismatch": "组合技能检定必须绑定目标调查员当前未解决的公开行动。",
-            "combined_skill_prompt_draft_pending": "这条行动已有 AI 草稿等待审查，不能同时发起组合技能检定。",
-            "combined_skill_prompt_receipt_exists": "这条行动已经有确定性规则检定回执。",
-            "combined_skill_prompt_already_pending": "该调查员已有一条待执行的组合技能检定请求。",
-            "combined_skill_prompt_competing_rule_prompt": "该调查员已有待执行的对抗检定请求；请先执行或取消现有规则请求。",
-            "combined_skill_prompt_skill_not_found": "Keeper 选择的技能不在目标调查员当前人物卡中。",
-            "combined_skill_prompt_skill_positive_required": "Keeper 选择的组合检定技能当前值必须大于 0。",
-            "combined_skill_prompt_already_closed": "这条组合技能检定请求已经执行或取消。",
-            "combined_skill_prompt_not_found": "未找到指定的组合技能检定请求。",
-            "combined_skill_prompt_target_mismatch": "这条组合技能检定请求不属于当前调查员。",
-            "combined_skill_prompt_expected_version_required": "组合技能检定请求缺少页面状态版本，请刷新后重试。",
-            "combined_skill_prompt_state_conflict": "组合技能检定请求页面已过期或源行动已关闭，请刷新后重试。",
-            "combined_skill_prompt_recorded": "已为目标调查员创建一次性组合技能检定请求",
-            "combined_skill_prompt_cancelled": "已取消组合技能检定请求，未进行掷骰或状态变更",
-            "combined_skill_prompt_invalid": "Keeper 组合技能检定请求无效，未进行掷骰或状态变更",
-            "opposed_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消对抗检定请求。",
-            "opposed_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 对抗检定请求。",
-            "opposed_check_prompt_human_investigator_required": "Keeper 对抗检定请求只能发给当前真人调查员。",
-            "opposed_check_prompt_source_not_pending": "这条玩家行动已不再等待规则检定，未进行掷骰或状态变更。",
-            "opposed_check_prompt_source_mismatch": "对抗检定必须绑定目标调查员当前未解决的公开行动。",
-            "opposed_check_prompt_draft_pending": "这条行动已有 AI 草稿等待审查，不能同时发起对抗检定。",
-            "opposed_check_prompt_receipt_exists": "这条行动已经有确定性规则检定回执。",
-            "opposed_check_prompt_already_pending": "该调查员已有一条待执行的对抗检定请求。",
-            "opposed_check_prompt_competing_rule_prompt": "该调查员已有待执行的组合技能检定请求；请先执行或取消现有规则请求。",
-            "opposed_check_prompt_skill_not_found": "Keeper 选择的技能不在目标调查员当前人物卡中。",
-            "opposed_check_prompt_skill_positive_required": "Keeper 选择的对抗技能当前值必须大于 0。",
-            "opposed_check_prompt_attribute_not_found": "Keeper 选择的属性不在目标调查员当前人物卡中。",
-            "opposed_check_prompt_already_closed": "这条对抗检定请求已经执行或取消。",
-            "opposed_check_prompt_not_found": "未找到指定的对抗检定请求。",
-            "opposed_check_prompt_target_mismatch": "这条对抗检定请求不属于当前调查员。",
-            "opposed_check_prompt_state_conflict": "对抗检定请求页面已过期或源行动已关闭，请刷新后重试。",
-            "opposed_check_prompt_recorded": "已为目标调查员创建一次性对抗检定请求",
-            "opposed_check_prompt_cancelled": "已取消对抗检定请求，未进行掷骰或状态变更",
-            "opposed_check_prompt_invalid": "Keeper 对抗检定请求无效，未进行掷骰或状态变更",
-            "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
-            "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
-            "san_check_prompt_already_pending": "该调查员已有一条待执行的理智检定请求。",
-            "san_check_prompt_already_closed": "这条理智检定请求已经执行或取消。",
-            "san_check_prompt_not_found": "未找到指定的理智检定请求。",
-            "san_check_prompt_target_mismatch": "这条理智检定请求不属于当前调查员。",
-            "san_check_prompt_expected_version_required": "理智检定请求缺少页面状态版本，请刷新后重试。",
-            "san_check_prompt_state_conflict": "理智检定请求页面已过期，请刷新后重试。",
-            "san_check_state_conflict": "理智检定页面已过期，请刷新后重试。",
-            "san_check_prompt_recorded": "已为目标调查员创建一次性理智检定请求",
-            "san_check_prompt_cancelled": "已取消理智检定请求，未进行掷骰或状态变更",
-            "san_check_prompt_invalid": "Keeper 理智检定请求无效",
-            "san_check_recorded": "已完成理智检定，当前 SAN 已更新",
-            "san_aftermath_prompt_text": "理智后续待裁定：{actor_name}：{source_label}",
-            "san_aftermath_prompt_reason": "SAN {previous_sanity} -> {current_sanity}（损失 {loss_applied}）",
-            "character_hook_material_saved": "角色钩子素材已保存",
-            "scene_hook_material_saved": "场景钩子素材已保存",
-            "character_hook_material_seeded": "已从当前角色上下文生成初始钩子",
-            "scene_hook_material_seeded": "已从当前场景上下文生成初始钩子",
-            "character_hook_material_imported": "已导入外部角色 hook seed",
-            "character_hook_material_imported_from_template_card": "已从固定模板卡解析结果导入角色 hook",
-            "scene_hook_material_imported": "已导入外部场景 hook seed",
-            "san_check_session_completed": "本局已结束，当前页面不再进行新的理智检定。",
-            "san_check_invalid": "理智检定参数无效",
-            "san_check_loss_invalid": "理智损失表达式“{expression}”无效；当前只支持整数或 NdM，例如 0、1、1d3、1d6。",
-            "san_check_no_sanity_remaining": "当前 SAN 已为 0，不能再进行新的理智检定。",
-            "san_aftermath_cleared": "已由 Keeper 结束理智后续状态",
-            "san_aftermath_already_cleared": "这条理智后续状态已经结束，没有重复修改角色状态。",
-            "san_aftermath_state_conflict": "理智后续页面已过期，请刷新后重试。",
-            "san_aftermath_resolution_not_found": "未找到对应的理智后续裁定记录。",
-            "san_aftermath_session_completed": "本局已结束，不能再修改理智后续状态。",
-            "san_aftermath_invalid": "理智后续状态请求无效。",
-            "san_aftermath_resolution_invalid": "这条理智后续缺少关联调查员或人工裁定字段，未修改角色状态。",
-            "manual_action_recorded": "已记录手动权威行动",
-            "manual_action_reserved_resolution": "玩家声明的正式裁定必须通过对应的 Keeper 专用流程提交。",
-            "draft_recorded": "已记录待审核行动草稿",
-            "kp_draft_recorded": "已记录 KP 待审核草稿",
-            "draft_rationale": "AI 调查员行动草稿，等待人工审核",
-            "kp_draft_rationale": "KP 草稿，等待人工最终确认",
-            "character_import_applied": "角色导入结果已同步到会话状态",
-            "character_import_source_not_found": "未找到角色导入源 {source_id}",
-            "character_import_missing_extraction": "知识源 {source_id} 尚未生成人物卡提取结果",
-            "character_import_not_supported": "当前会话服务未启用角色导入知识仓库",
-            "character_import_force_review_required": "该导入仍需人工复核；如需强制覆盖会话状态，请显式启用 force_apply_manual_review",
-            "character_import_operator_not_authorized": "只有本局 KP 可以应用角色导入结果",
-            "session_import_invalid_snapshot": "导入快照校验失败",
-            "session_import_missing_participant_source_warning": "导入已保留调查员 {actor_id} 的角色来源 {source_id}，但当前环境未找到该知识源；后续角色再同步可能降级。",
-            "session_import_missing_character_state_source_warning": "导入已保留角色状态 {actor_id} 的 import_source_id={source_id}，但当前环境未找到该知识源；导入来源追溯与刷新可能降级。",
-            "session_import_missing_secret_source_warning": "导入已保留角色状态 {actor_id} 的秘密来源引用 {ref}，但当前环境未找到知识源 {source_id}；相关来源说明可能不可用。",
-            "checkpoint_created": "检查点已创建",
-            "checkpoint_imported": "检查点已导入",
-            "checkpoint_updated": "检查点已更新",
-            "checkpoint_deleted": "检查点已删除",
-            "checkpoint_not_found": "未找到检查点 {checkpoint_id}",
-            "checkpoint_import_invalid_payload": "检查点导入载荷校验失败",
-            "checkpoint_update_invalid": "检查点更新请求至少要提供 label 或 note。",
-            "draft_approved": "已批准草稿行动并写入权威历史",
-            "draft_edited": "已编辑并批准草稿行动，最终版本已写入权威历史",
-            "draft_rejected": "已拒绝草稿行动，未写入权威历史",
-            "draft_regenerated": "已标记原草稿为重生成，并创建新草稿",
-            "session_rolled_back": "会话已回滚到版本 {version}",
-            "rollback_event_detail": "会话已从版本 {from_version} 回滚到版本 {to_version}",
-            "session_not_found": "未找到会话 {session_id}",
-            "snapshot_not_found": "未找到版本 {version} 的会话快照",
-            "viewer_id_required": "调查员视图必须提供 viewer_id",
-            "viewer_not_participant": "viewer_id {viewer_id} 不属于当前会话",
-            "actor_not_participant": "actor_id {actor_id} 不属于当前会话",
-            "draft_not_found": "未找到草稿 {draft_id}",
-            "draft_not_pending": "草稿 {draft_id} 当前不是待审核状态",
-            "reviewer_not_authorized": "只有本局 KP 可以审核该草稿",
-            "operator_not_authorized": "只有本局 KP 可以提交手动权威行动",
-            "session_lifecycle_operator_not_authorized": "只有本局 KP 可以切换会话状态",
-            "keeper_prompt_operator_not_authorized": "只有本局 KP 可以更新 KP 提示状态",
-            "keeper_prompt_not_found": "未找到 KP 提示 {prompt_id}",
-            "keeper_prompt_updated": "KP 提示已更新",
-            "keeper_prompt_status_updated": "KP 提示状态已更新为 {status}",
-            "keeper_prompt_status_invalid": "KP 提示不能从 {from_status} 变更为 {to_status}",
-            "keeper_prompt_terminal": "KP 提示 {prompt_id} 已结束，不能再次变更状态",
-            "keeper_prompt_aftermath_fields_unsupported": "当前 KP 提示不支持理智后续裁定字段。",
-            "san_aftermath_completion_requires_resolution": "理智后续裁定在标记完成前必须填写后续标签和持续回合。",
-            "objective_not_found": "未找到目标 {objective_id}",
-            "objective_already_completed": "目标“{objective}”已经完成",
-            "objective_not_completed": "目标“{objective}”当前尚未完成",
-            "beat_not_found": "未找到剧情节点 {beat_id}",
-            "beat_progression_not_available": "当前 beat 没有可手动推进的合法下一节点。",
-            "beat_already_current": "剧情节点“{title}”已经是当前推进节点",
-            "scene_not_found": "未找到场景 {scene_id}",
-            "scene_already_revealed": "场景“{title}”已公开",
-            "clue_already_revealed": "线索“{title}”已公开",
-            "keeper_clue_reveal_unconfirmed": "请先明确确认将这条线索公开给全桌。",
-            "keeper_clue_discovery_session_unavailable": "只有进行中或已暂停的会话才能裁定调查结果。",
-            "keeper_clue_discovery_unconfirmed": "请先明确确认这次线索发现裁定。",
-            "keeper_clue_discovery_already_resolved": "这条调查员声明已经完成线索裁定，不能重复应用。",
-            "keeper_clue_discovery_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_clue_discovery_source_not_public": "线索裁定只能绑定调查员的公开、小组或本人私密声明。",
-            "keeper_clue_discovery_original_group_required": "本次声明没有包含行动者的多人原小组；请选择仅行动者发现，或单独确认公开给全桌。",
-            "keeper_clue_discovery_recipients_invalid": "请明确选择本团 2–4 名不重复的调查员，并包含本次行动者；不会按当前地点猜测接收者。",
-            "keeper_clue_discovery_audience_expansion_unconfirmed": "本次结果超出原声明可见范围；请单独明确确认把审阅后的结果与检定摘要交给新增接收者或全桌，不自动公开原声明全文。",
-            "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
-            "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
-            "keeper_clue_discovery_check_required": "线索裁定必须绑定技能、组合技能或属性检定回执。",
-            "keeper_clue_discovery_push_pending": "这条检定仍有孤注一掷请求或授权待处理；完成或取消后才能裁定线索。",
-            "keeper_clue_discovery_clue_unavailable": "线索“{title}”已经完整发现；请使用现有线索公开或分享控件继续处理。",
-            "keeper_clue_discovery_wrong_scene": "这条线索不属于当前场景，不能绑定为本次调查结果。",
-            "keeper_clue_discovery_core_fail_forward_required": "失败的核心线索检定不能裁定为完全没有新信息；请选择部分 fail-forward、仅行动者发现或全桌公开。",
-            "keeper_clue_discovery_partial_unsupported": "这条线索没有 fail-forward 或替代发现路径，不能裁定为部分 fail-forward。",
-            "keeper_clue_discovery_receipt_invalid": "检定回执缺少可验证的最终掷骰结果。",
-            "keeper_clue_discovery_recorded": "已由 Keeper 裁定线索发现结果；玩家声明现已完成。",
-            "keeper_clue_discovery_invalid": "线索发现裁定无效。",
-            "keeper_character_state_session_unavailable": "只有进行中或已暂停的会话才能修正调查员当前状态。",
-            "keeper_character_state_unconfirmed": "请先明确确认这次人物当前状态修正。",
-            "keeper_character_state_target_not_found": "找不到调查员：{actor_id}。",
-            "keeper_character_state_human_target_required": "当前入口只允许修正真人调查员；AI 测试角色请使用隔离测试工具。",
-            "keeper_character_state_hp_above_max": "HP 不能高于人物卡上限 {maximum}。",
-            "keeper_character_state_mp_above_max": "MP 不能高于人物卡上限 {maximum}。",
-            "keeper_character_state_san_above_max": "SAN 不能高于当前克苏鲁神话技能限定的上限 {maximum}。",
-            "keeper_character_state_pending_damage": "该调查员仍有一次命中后的伤害待结算；请先完成或撤销伤害流程。",
-            "keeper_character_state_wound_workflow_active": "该调查员正处于重伤、昏迷、濒死、稳定或死亡流程；HP 变化必须使用专用伤势/恢复控件。",
-            "keeper_character_state_zero_hp_requires_wound_workflow": "将 HP 调整为 0 会触发伤势后续，必须使用专用伤害与伤势裁定流程。",
-            "keeper_character_state_pending_san": "该调查员仍有待执行的 SAN 检定；请先完成或取消该检定。",
-            "keeper_character_state_reserved_label": "“{label}”由伤势或 SAN 后续专用流程管理，不能从通用状态修正入口增删。",
-            "keeper_character_state_same_status_operation": "同一个常驻状态不能在一次修正中同时添加和移除。",
-            "keeper_character_state_same_condition_operation": "同一个临时状态不能在一次修正中同时添加和移除。",
-            "keeper_character_state_status_exists": "常驻状态“{label}”已经存在。",
-            "keeper_character_state_status_missing": "找不到要移除的常驻状态“{label}”。",
-            "keeper_character_state_condition_exists": "临时状态“{label}”已经存在。",
-            "keeper_character_state_condition_missing": "找不到要移除的临时状态“{label}”。",
-            "keeper_character_state_unchanged": "{name} 的人物当前状态没有变化。",
-            "keeper_character_state_event": "Keeper 已修正 {name} 的人物当前状态：{summary}。原因：{reason}",
-            "keeper_character_state_recorded": "已由 Keeper 修正 {name} 的人物当前状态。",
-            "keeper_character_state_invalid": "人物当前状态修正无效。",
-            "keeper_inventory_unconfirmed": "请先明确确认这次随身物品变更。",
-            "keeper_inventory_actor_not_found": "找不到调查员：{actor_id}。",
-            "keeper_inventory_human_target_required": "当前入口只允许调整真人调查员的随身物品。",
-            "keeper_inventory_human_destination_required": "随身物品只能转交给真人调查员。",
-            "keeper_inventory_item_blank": "物品名称不能为空。",
-            "keeper_inventory_item_too_long": "物品名称不能超过 {maximum} 个字符。",
-            "keeper_inventory_destination_not_allowed": "只有转交物品时才能选择接收调查员。",
-            "keeper_inventory_item_exists": "随身物品“{item_name}”已经存在；请用包含数量或状态的明确名称区分。",
-            "keeper_inventory_item_missing": "随身物品中找不到“{item_name}”。",
-            "keeper_inventory_item_ambiguous": "随身物品中有多个名称等价的“{item_name}”，请先由 Keeper 清理重复记录。",
-            "keeper_inventory_inventory_full": "该调查员的随身物品已达到开发安全上限 {maximum} 项。",
-            "keeper_inventory_destination_required": "转交物品时必须选择接收调查员。",
-            "keeper_inventory_same_actor_transfer": "不能把物品转交给同一名调查员。",
-            "keeper_inventory_same_scene_required": "当面转交物品要求两名调查员处于同一地点；请先让他们汇合。",
-            "keeper_inventory_destination_missing": "找不到转交物品的接收调查员。",
-            "keeper_inventory_destination_item_exists": "接收调查员已经持有“{item_name}”；请先用明确数量或状态名称区分。",
-            "keeper_inventory_destination_inventory_full": "接收调查员的随身物品已达到开发安全上限 {maximum} 项。",
-            "keeper_inventory_event_add": "Keeper 已将“{item_name}”加入 {name} 的随身物品。原因：{reason}",
-            "keeper_inventory_event_remove": "Keeper 已从 {name} 的随身物品移除“{item_name}”。原因：{reason}",
-            "keeper_inventory_event_transfer": "Keeper 已确认 {source_name} 将“{item_name}”转交给 {destination_name}。原因：{reason}",
-            "keeper_inventory_recorded": "已由 Keeper 记录随身物品“{item_name}”的保管变化。",
-            "keeper_inventory_invalid": "随身物品变更无效。",
-            "keeper_npc_state_session_unavailable": "只有进行中或已暂停的会话才能更新 NPC 状态。",
-            "keeper_npc_state_unconfirmed": "请先明确确认这次 NPC 状态更新。",
-            "keeper_npc_state_not_found": "找不到 NPC：{npc_id}。",
-            "keeper_npc_state_visibility_cannot_revoke": "已向调查员公开的 NPC 不能直接重新隐藏；如属误公开，请回滚到公开前版本。",
-            "keeper_npc_state_unchanged": "{name} 的 NPC 状态没有变化；如需追加叙事，请使用 Keeper 正式叙事。",
-            "keeper_npc_state_recorded": "已记录 {name} 的 NPC 状态：{stance}。",
-            "keeper_npc_state_public_event": "{name}：{note}",
-            "keeper_npc_state_invalid": "NPC 状态更新无效。",
-            "keeper_campaign_npc_memory_missing": "前案交接中找不到 NPC：{npc_id}。",
-            "keeper_campaign_npc_memory_not_latest": "只能采用 {npc_id} 最新一场前案交接中的状态。",
-            "keeper_campaign_npc_identity_conflict": "当前模组中的 {npc_id} 与前案姓名不一致；为避免把不同人物合并，不能一键采用。",
-            "keeper_campaign_npc_combat_review_required": "{name} 的前案记录包含受伤、失能或其他战斗遗留；请由 Keeper 使用专用状态流程逐项处理。",
-            "keeper_campaign_npc_already_present": "{name} 已在当前场景；请使用当前 NPC 状态控件裁定，不要重新套用前案基线。",
-            "keeper_campaign_npc_already_placed": "{name} 已在其他地点；请保留本场位置和状态，不要重新套用前案基线。",
-            "keeper_campaign_npc_payload_mismatch": "{name} 的回归采用参数与冻结归档不一致；请刷新页面后重试。",
-            "keeper_campaign_npc_memory_adopted": "已采用 {name} 的最新前案基线：{stance}；NPC 不会自动出现在当前场景。",
-            "keeper_location_state_session_unavailable": "只有进行中或已暂停的会话才能记录地点状况。",
-            "keeper_location_state_unconfirmed": "必须由 Keeper 明确确认地点状况更新。",
-            "keeper_location_state_not_found": "当前模组中找不到地点：{scene_id}。",
-            "keeper_location_state_identity_conflict": "地点 {scene_id} 的标题与来源不一致；为避免合并不同地点，更新已阻止。",
-            "keeper_location_state_public_scene_required": "{title} 尚未作为公开场景揭示；不能用地点状况更新绕过场景 reveal。",
-            "keeper_location_state_visibility_cannot_revoke": "已公开的地点状况不能直接重新隐藏；如需撤回，请回滚到公开前版本。",
-            "keeper_location_state_unchanged": "{title} 的地点状况没有变化。",
-            "keeper_location_state_recorded": "已记录 {title} 的地点状况：{access_state}；没有切换场景或修改人物卡。",
-            "keeper_location_state_public_event": "Keeper 更新了地点“{title}”：{note}",
-            "keeper_location_state_invalid": "地点状况更新请求无效。",
-            "keeper_campaign_location_memory_missing": "前案交接中找不到地点：{scene_id}。",
-            "keeper_campaign_location_memory_not_latest": "只能采用 {scene_id} 最新一场前案交接中的地点状况。",
-            "keeper_campaign_location_memory_unstructured": "{scene_id} 的前案记录只有旧式到访摘要，没有可安全采用的结构化地点状况。",
-            "keeper_campaign_location_already_tracked": "{title} 已有本案地点状况；请使用当前地点控件编辑，不要重新套用前案基线。",
-            "keeper_campaign_location_payload_mismatch": "{title} 的采用参数与冻结的结构化地点状况不一致；请刷新页面后重试。",
-            "keeper_campaign_location_memory_adopted": "已采用 {title} 的最新前案地点状况：{access_state}；没有复制旧备注、进入次数或场景状态。",
-            "execution_location_state_updated": "已更新地点 {title} 的 Keeper 主持状况。",
-            "keeper_campaign_thread_memory_missing": "前案交接中找不到未解事项：{objective_id}。",
-            "keeper_campaign_thread_memory_not_latest": "只能续接 {objective_id} 最新一场前案交接中的记录。",
-            "keeper_campaign_thread_session_unavailable": "只有进行中或已暂停的会话才能续接前案未解事项。",
-            "keeper_campaign_thread_unconfirmed": "必须由 Keeper 明确确认把该未解事项加入本案追踪。",
-            "keeper_campaign_thread_already_continued": "该前案未解事项已在本案续接，不能重复创建追踪项。",
-            "keeper_campaign_thread_public_note_required": "公开未解事项续接时必须填写调查员可见的安全说明。",
-            "keeper_campaign_thread_private_note_forbidden": "Keeper-only 未解事项不能附带公开说明。",
-            "keeper_campaign_thread_continued": "已将最新前案未解事项续接为本案 Keeper 追踪项；没有切换场景、揭示线索或修改人物卡。",
-            "keeper_campaign_thread_public_event": "Keeper 确认本案继续追查一条前案线索：{note}",
-            "keeper_campaign_thread_invalid": "前案未解事项续接请求无效。",
-            "keeper_npc_social_session_unavailable": "只有进行中或已暂停的会话才能裁定 NPC 互动。",
-            "keeper_npc_social_unconfirmed": "请先明确确认这次 NPC 互动裁定。",
-            "keeper_npc_social_already_resolved": "这条调查员声明已经完成 NPC 互动裁定，不能重复应用。",
-            "keeper_npc_social_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
-            "keeper_npc_social_source_not_public": "NPC 互动裁定只能绑定调查员的公开、小组或本人私密声明；回复不可扩大原可见范围。",
-            "keeper_npc_social_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
-            "keeper_npc_social_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
-            "keeper_npc_social_skill_required": "NPC 互动裁定必须绑定技能检定，不能绑定属性检定。",
-            "keeper_npc_social_skill_not_supported": "技能“{skill_name}”不是受支持的社交影响或心理学检定。",
-            "keeper_npc_social_push_pending": "这条检定仍有孤注一掷请求或授权待处理；完成或取消后才能裁定 NPC 反应。",
-            "keeper_npc_social_outcome_invalid": "所选裁定类型不适用于这项技能；心理学只记录洞察，不改变他人态度。",
-            "keeper_npc_social_npc_hidden": "请先由 Keeper 公开该 NPC，再记录全桌可见的互动结果。",
-            "keeper_npc_social_npc_absent": "该 NPC 当前不在本场景，不能作为这条现场互动的目标。",
-            "keeper_npc_social_focus_required": "请先切换主持视角到这名调查员所在地点，再裁定 NPC 互动；不会移动调查员或 NPC。",
-            "keeper_npc_social_insight_stance_change": "心理学用于洞察或对抗，不能直接改变 NPC 态度。",
-            "keeper_npc_social_no_change_stance_change": "裁定为“不改变态度”时，NPC stance 必须保持原值。",
-            "keeper_npc_social_receipt_invalid": "检定回执缺少可验证的最终掷骰结果。",
-            "keeper_npc_social_recorded": "已由 Keeper 裁定与 {name} 的互动；玩家声明现已完成。",
-            "keeper_npc_social_invalid": "NPC 互动裁定无效。",
-            "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
-            "state_conflict": "会话状态版本冲突，请重新加载后再试",
-            "keeper_review_copy_changed": "私人审稿副本已更新，未执行审稿；请核对下方最新副本后再提交。",
-            "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
-            "follow_up_source_read_only": "下一场已创建，旧场次保持只读，不能再修改人物状态或回滚。请进入下一场继续；如需重开旧案，请从命名存档恢复独立副本。",
-            "follow_up_lineage_unavailable": "有存档损坏，无法安全核对连续团归属；本次操作没有保存。请从启动器核对或恢复团备份。",
-            "draft_stale": "草稿 {draft_id} 已过期，当前版本 {current_version} 与草稿版本 {created_at_version} 差距过大",
-            "draft_superseded": "草稿 {draft_id} 已被后续草稿取代，不能再生成权威结果",
-            "execution_handoff_mismatch": "执行要求的确定性交接主题 {expected_topic} 与当前规则主题 {actual_topic} 不一致",
-            "invalid_scene_transition": "场景切换数据无效",
-            "invalid_clue_update": "线索状态更新数据无效",
-            "invalid_character_update": "角色状态更新数据无效",
-            "invalid_visibility_effect": "可见性效果数据无效",
-            "invalid_actor_list": "角色列表数据无效",
-            "clue_not_found": "未找到线索 {clue_ref}",
-            "execution_scene_transition": "场景已切换到 {title}",
-            "scene_transition_precondition_failed": "场景切换前提不满足，当前阶段 {current_phase}，需要阶段 {required_phase}",
-            "scene_transition_missing_clue": "场景切换缺少前置线索 {clue_id}",
-            "scene_transition_consequences": "后果标签：{tags}",
-            "execution_clue_updated": "线索“{title}”已更新为{status}",
-            "execution_character_updated": "角色“{actor_name}”的会话状态已更新",
-            "execution_inventory_updated": "角色“{actor_name}”的物品状态已更新",
-            "execution_status_updated": "角色“{actor_name}”的状态效果已更新",
-            "execution_npc_state_updated": "已更新 {name} 的 NPC 状态。",
-            "execution_visibility_updated": "线索“{title}”的可见范围已更新",
-            "execution_scene_revealed": "新场景线索“{scene_ref}”已加入推进状态",
-            "execution_npc_attitude_updated": "NPC“{npc_id}”态度已更新为“{attitude}”",
-            "execution_kp_prompt_queued": "已为剧情节点“{title}”加入 KP 提示",
-            "execution_scene_objective_completed": "场景目标“{objective}”已标记完成",
-            "keeper_live_control_objective_completed": "已手动标记目标完成：{objective}",
-            "keeper_live_control_objective_reopened": "已取消目标完成状态：{objective}",
-            "keeper_live_control_beat_advanced": "已推进到下一 beat：{title}",
-            "keeper_live_control_beat_not_reachable": "当前 beat 不能直接推进到“{title}”",
-            "keeper_live_control_clue_revealed": "已公开线索：{title}",
-            "keeper_live_control_scene_revealed": "已公开场景：{title}",
-            "session_status_updated": "会话状态已切换为{status}",
-            "session_status_transition_invalid": "会话状态不能从{from_status}切换为{to_status}",
-            "scene_objective_completed_by_beat": "由剧情节点“{title}”推进完成",
-            "scene_objective_completed_by_keeper": "由 KP 手动推进完成",
-            "scene_revealed_initial": "初始场景已公开",
-            "scene_revealed_by_transition": "因场景切换公开场景“{title}”",
-            "scene_revealed_by_beat": "因剧情节点“{title}”推进公开新场景",
-            "scene_revealed_by_keeper": "由 KP 手动公开场景",
-            "kp_prompt_triggered_by_beat": "由剧情节点“{title}”触发",
-            "beat_unlocked": "剧情节点“{title}”已解锁",
-            "beat_blocked": "剧情节点“{title}”已阻塞",
-            "beat_completed": "剧情节点“{title}”已完成",
-            "beat_current": "当前推进节点已切换为“{title}”",
-            "beat_fail_forward_activated": "剧情节点“{title}”已启用失手前进路径：{clue_title}",
-            "beat_reason_unlock_conditions_met": "满足解锁条件",
-            "beat_reason_block_conditions_met": "满足阻塞条件",
-            "beat_reason_complete_conditions_met": "满足完成条件",
-            "beat_reason_followup_unlocked": "由剧情节点“{title}”的后续结果解锁",
-            "beat_reason_followup_blocked": "由剧情节点“{title}”的后续结果阻塞",
-            "beat_reason_current_selected": "已切换到当前可推进节点",
-            "beat_reason_keeper_selected_next": "由 KP 手动推进到下一个合法节点",
-            "beat_reason_fail_forward_non_blocking": "核心线索触发失手前进，避免单点卡死",
-            "unsupported_review_decision": "不支持的审核决定：{decision}",
-        }
-
-        en_messages = {
-            "opening_scene_title": "Opening",
-            "session_created": "Session created",
-            "session_created_detail": "Session created: {title}",
-            "session_start_invalid": "Session bootstrap validation failed",
-            "player_action_recorded": "Player action recorded",
-            "gameplay_session_completed": "This session is completed and cannot accept more actions, drafts, or review decisions; use development or a follow-up session instead.",
-            "player_action_server_managed_type": "This structured action type may only be created by the deterministic rules service.",
-            "skill_check_recorded": "Skill check completed",
-            "skill_check_session_completed": "This session is completed and no longer accepts new skill checks.",
-            "skill_check_no_skills": "This character has no skills available for quick checks.",
-            "skill_check_skill_not_found": "Skill {skill_name} is not available on this character.",
-            "combined_skill_check_recorded": "Combined skill check completed",
-            "combined_skill_check_session_completed": "This session is completed and no longer accepts new combined skill checks.",
-            "combined_skill_check_no_skills": "This character has no skills available for a combined check.",
-            "combined_skill_check_skill_not_found": "Combined-check skill {skill_name} is not available on this character.",
-            "combined_skill_check_skill_positive_required": "Combined-check skill {skill_name} must currently be greater than zero.",
-            "combined_skill_check_keeper_instruction_required": "A combined skill check requires the Keeper to specify both the selected skills and whether any or all must succeed.",
-            "combined_skill_check_state_conflict": "The combined skill check page is stale; reload and try again.",
-            "combined_skill_check_invalid": "The combined skill check request is invalid; no roll or state change occurred.",
-            "development_phase_active": "Inter-session development is active; finish it or have the Keeper close it before resuming play.",
-            "development_phase_opened": "Keeper opened inter-session development for {interval_label}; {actor_count} investigators may process marks; optional Luck recovery={luck_recovery_status}.",
-            "development_phase_closed": "Keeper closed inter-session development; skipped remaining items={skipped}.",
-            "development_phase_requires_interval": "Inter-session development may only open while a session is paused or completed.",
-            "development_phase_interval_unconfirmed": "Keeper must confirm that this is an end-of-session, chapter, or scenario development interval.",
-            "development_phase_already_open": "An inter-session development phase is already open.",
-            "development_phase_combat_active": "Combat must end before inter-session development can open.",
-            "development_phase_chase_active": "The chase must be resolved before inter-session development can open.",
-            "development_phase_pending_damage": "Pending damage must be resolved before inter-session development can open.",
-            "development_phase_pending_review": "Pending AI drafts require Keeper review before inter-session development can open.",
-            "development_phase_pending_san_check": "Pending SAN checks must be resolved before inter-session development can open.",
-            "development_phase_pending_combined_skill_check": "Pending combined skill checks must be resolved before inter-session development can open.",
-            "development_phase_pending_opposed_check": "Pending opposed checks must be resolved before inter-session development can open.",
-            "development_phase_pending_push_check": "Open pushed-check workflows must be resolved before inter-session development can open.",
-            "development_phase_not_open": "No inter-session development phase is open for this investigator.",
-            "development_phase_unresolved": "There are {mark_count} development marks and {luck_count} Luck recoveries unresolved; Keeper must explicitly confirm skipping them.",
-            "development_phase_invalid": "The development request is invalid and state was not changed.",
-            "development_human_investigator_required": "Only the current human investigator may execute their own development checks.",
-            "development_mark_not_found": "A unique development mark for that skill was not found.",
-            "development_skill_not_found": "The marked skill is no longer present on the current character sheet.",
-            "skill_development_recorded": "{actor_name}'s {skill_name} development roll was {roll}/{skill_before}; skill {skill_before} -> {skill_after}, SAN award +{sanity_recovered}.",
-            "luck_recovery_recorded": "{actor_name}'s Luck recovery roll was {roll}/{luck_before}; Luck {luck_before} -> {luck_after}.",
-            "luck_recovery_already_completed": "This investigator already processed Luck recovery in the current development phase.",
-            "luck_recovery_not_enabled": "The Keeper did not confirm an end-of-play-session interval, so optional Luck recovery is not enabled for this development phase.",
-            "attribute_check_recorded": "Attribute check completed",
-            "attribute_check_session_completed": "This session is completed and no longer accepts new attribute checks.",
-            "attribute_check_attribute_not_found": "Attribute {attribute_name} is not available on this character.",
-            "luck_spend_recorded": "Luck was spent exactly and the deterministic check result was recorded",
-            "luck_spend_receipt_actor_mismatch": "This failed check receipt does not belong to the current investigator.",
-            "luck_spend_already_resolved": "This failed check already chose Luck or a pushed check and cannot be resolved again.",
-            "luck_spend_state_conflict": "The Luck-spend page is stale; reload and try again.",
-            "rule_check_consequence_already_finalized": "The Keeper has finalized this action. Its check cannot be adjusted; declare a new action instead.",
-            "rule_check_evidence_under_review": "This check has a pending draft. Ask the Keeper to reject it before spending Luck or requesting a pushed check.",
-            "luck_spend_receipt_not_found": "The original failed check receipt was not found.",
-            "luck_spend_receipt_not_eligible": "Only a regular failed skill or attribute check that has not entered a pushed-check flow may spend Luck.",
-            "luck_spend_insufficient_luck": "The investigator does not have enough Luck to turn this failure into a regular success.",
-            "luck_spend_session_completed": "This session is completed and no longer accepts Luck spending.",
-            "luck_spend_invalid": "The Luck-spend request is invalid.",
-            "push_check_requested": "Pushed-check request submitted; waiting for Keeper stakes",
-            "push_check_authorized": "Keeper approved the pushed check and locked its failure consequence",
-            "push_check_authorization_cancelled": "Keeper withdrew the pushed-check authorization without a reroll",
-            "push_check_rejected": "Keeper rejected the pushed check without a reroll",
-            "push_check_recorded": "One-time pushed check completed",
-            "push_check_operator_not_authorized": "Only the session Keeper may approve or reject pushed checks.",
-            "push_check_receipt_actor_mismatch": "This failed check receipt does not belong to the current investigator.",
-            "push_check_authorization_actor_mismatch": "This pushed-check authorization does not belong to the current investigator.",
-            "push_check_already_requested": "This failed check already has a pushed-check request.",
-            "push_check_request_already_decided": "Keeper already decided this pushed-check request.",
-            "push_check_authorization_already_consumed": "This pushed-check authorization was already consumed.",
-            "push_check_receipt_not_found": "The original failed check receipt was not found.",
-            "push_check_receipt_not_eligible": "Only an unpushed failed skill or attribute check may be pushed.",
-            "push_check_request_not_found": "The pushed-check request was not found.",
-            "push_check_authorization_not_found": "The Keeper pushed-check authorization was not found.",
-            "push_check_expected_version_required": "The pushed-check authorization is missing its page state version; reload and try again.",
-            "push_check_state_conflict": "The pushed-check page is stale; reload and try again.",
-            "push_check_session_completed": "This session is completed and no longer accepts pushed-check requests or rerolls.",
-            "push_check_invalid": "Pushed-check request is invalid.",
-            "clue_share_requested": "Clue-share request submitted; visibility is unchanged pending Keeper decision.",
-            "clue_share_approved": "The Keeper approved targeted sharing and updated clue visibility.",
-            "clue_share_rejected": "The Keeper rejected the clue-share request; visibility is unchanged.",
-            "clue_share_operator_not_authorized": "Only the session Keeper may approve or reject clue-share requests.",
-            "clue_share_human_investigator_required": "Only the current human investigator may request sharing of a clue they know.",
-            "clue_share_clue_not_visible": "This clue is not currently visible to that investigator and cannot be shared.",
-            "clue_share_permission_denied": "The current actor is not allowed to perform this clue-share operation.",
-            "clue_share_duplicate_pending": "A clue-share request for the same clue and targets is already pending Keeper decision.",
-            "clue_share_request_not_found": "The clue-share request was not found.",
-            "clue_share_request_already_decided": "The Keeper already decided this clue-share request.",
-            "clue_share_target_already_visible": "At least one target can already see this clue; reload and select again.",
-            "clue_share_scene_introduction_request_not_known": "Only locations you already know and can describe may be requested; nothing was shared.",
-            "clue_share_scene_introduction_not_requested": "A combined approval may only include requested locations; nothing was shared.",
-            "clue_share_remote_contact_required": "At least one recipient is elsewhere. Select a channel and confirm that all material was delivered, or leave the request pending.",
-            "clue_share_remote_contact_not_needed": "All recipients are in the same place. Reload and confirm the actual delivery; nothing was shared.",
-            "clue_share_self_target": "The requesting investigator cannot be a clue-share target.",
-            "clue_share_state_conflict": "The clue-share page is stale; reload and try again.",
-            "clue_share_original_missing": "Recover the original before sharing the full document.",
-            "clue_share_session_completed": "This session is completed and no longer accepts clue-share requests.",
-            "clue_share_session_not_active": "Clue-share requests and decisions require an active session.",
-            "clue_share_invalid": "The clue-share request is invalid; state was not changed.",
-            "opposed_check_recorded": "Opposed check completed",
-            "opposed_check_session_completed": "This session is completed and no longer accepts new opposed checks.",
-            "opposed_check_state_conflict": "The opposed check page is stale; reload and try again.",
-            "opposed_check_invalid": "The opposed check request is invalid; no rule receipt or state consequence was recorded.",
-            "melee_attack_recorded": "Melee attack check completed",
-            "melee_attack_session_completed": "This session is completed and no longer accepts new melee attack checks.",
-            "melee_attack_invalid": "Melee attack request is invalid",
-            "ranged_attack_recorded": "Ranged attack check completed",
-            "ranged_attack_session_completed": "This session is completed and no longer accepts new ranged attack checks.",
-            "ranged_attack_invalid": "Ranged attack request is invalid",
-            "combat_context_started": "Combat order was initialized",
-            "combat_turn_advanced": "Advanced to the next acting combatant",
-            "combat_context_ended": "Combat ended: {reason}",
-            "combat_context_session_completed": "This session is completed and does not allow starting a new combat order.",
-            "combat_context_session_not_active": "Only active sessions may initialize a combat order.",
-            "combat_context_invalid": "Combat flow request is invalid",
-            "combat_context_missing": "No combat order has been initialized yet.",
-            "combat_context_already_active": "Combat is already active and cannot be started again.",
-            "combat_context_already_resolved": "This combat has already ended and cannot be advanced or ended again.",
-            "combat_context_pending_damage": "Pending deterministic damage remains for {actor_ids}; resolve it before ending combat.",
-            "combat_context_no_participants": "There are no participants available for the combat order.",
-            "combat_context_starting_actor_not_found": "Starting actor {actor_id} is not part of the current combat order.",
-            "combat_chase_active": "An unresolved chase is active, so combat order cannot start at the same time.",
-            "chase_started": "Keeper-supervised chase initialized",
-            "chase_action_recorded": "The chase check and gap change were recorded; Keeper still confirms the narrative outcome",
-            "chase_speed_check_recorded": "The chase speed check and adjusted MOV were recorded",
-            "chase_movement_recorded": "Chase position, action points, and obstacle outcome were recorded",
-            "chase_turn_ended": "Chase turn ended and forfeited action points recorded",
-            "chase_decision_recorded": "Keeper chase decision recorded",
-            "chase_session_completed": "This session is completed and no longer accepts a new chase.",
-            "chase_session_not_active": "Only active sessions may start or advance a chase.",
-            "chase_combat_active": "Combat order is active, so a chase cannot start at the same time.",
-            "chase_already_active": "A chase is already active or awaiting a Keeper decision.",
-            "chase_quarry_not_found": "The quarry is not a scenario NPC or session participant.",
-            "chase_quarry_is_pursuer": "The quarry cannot also be listed as a pursuer.",
-            "chase_pursuer_not_found": "Pursuer {actor_id} is not part of this session.",
-            "chase_pursuer_must_be_human": "Pursuer {actor_id} must be controlled by a human investigator; the system will not act for an AI role.",
-            "chase_missing": "There is no chase available to advance.",
-            "chase_waiting_for_keeper": "The chase reached a boundary and is waiting for Keeper confirmation, continuation, or abort.",
-            "chase_actor_not_pursuer": "The current investigator is not a pursuer in this chase.",
-            "chase_actor_already_acted": "The current investigator already completed a chase action this round.",
-            "chase_action_human_only": "A chase action must be submitted by a human investigator.",
-            "chase_speed_check_required": "The positioned chase is still in setup; complete the CON speed check first.",
-            "chase_speed_check_already_recorded": "The current investigator already completed the chase speed check.",
-            "chase_move_action_required": "The chase is active; submit a positioned movement or end-turn action.",
-            "chase_actor_not_qualified": "The investigator's adjusted MOV is below the quarry and did not enter the positioned chase.",
-            "chase_not_actor_turn": "It is currently {actor_id}'s turn; wait for DEX order to advance.",
-            "chase_cautious_requires_obstacle": "Cautious action points may only be spent when this move reaches a hazard or barrier.",
-            "chase_cautious_hazard_only": "Cautious bonus dice apply only to hazards; a barrier must first be passed or removed.",
-            "chase_insufficient_actions": "The remaining action points cannot cover the selected movement and cautious approach.",
-            "chase_one_obstacle_per_action": "A positioned move may resolve at most one hazard or barrier; shorten the move.",
-            "chase_obstacle_skill_required": "Select an available skill to cross the current hazard or barrier.",
-            "chase_skill_unusable": "This skill currently has value 0 and cannot be used for a deterministic chase check.",
-            "chase_no_candidate": "There is no caught or escaped candidate awaiting Keeper adjudication.",
-            "chase_decision_mismatch": "The Keeper decision does not match the current deterministic chase candidate.",
-            "chase_already_resolved": "This chase is already resolved and cannot be decided again.",
-            "chase_max_rounds_reached": "The chase reached the 20-round safety cap and cannot be extended.",
-            "chase_speed_gap_cannot_continue": "Every pursuer's adjusted MOV is too low; confirm escape or abort the chase.",
-            "chase_dex_tie_unresolved": "Equal-DEX chase participants remained tied after 20 opposed checks; the action was rolled back for Keeper retry or manual adjudication.",
-            "chase_invalid": "Chase start request is invalid.",
-            "chase_action_invalid": "Chase action request is invalid.",
-            "chase_decision_invalid": "Chase decision request is invalid.",
-            "damage_resolution_recorded": "Damage resolution completed and target HP was updated",
-            "damage_resolution_session_completed": "This session is completed and no longer accepts new damage resolutions.",
-            "damage_resolution_invalid": "Damage resolution request is invalid",
-            "damage_resolution_requires_hit": "A successful hit is required before damage can be resolved.",
-            "damage_resolution_target_mismatch": "The pending damage target does not match this damage resolution request.",
-            "first_aid_recorded": "Emergency first aid check completed",
-            "first_aid_event": "{healer_name} used {skill_name} on {target_name}: {total}/{skill_value}; {before} -> {after}. Later wound consequences require Keeper adjudication.",
-            "first_aid_session_not_active": "Emergency first aid requires an active session.",
-            "first_aid_healer_unavailable": "The rescuer is absent, unconscious or unable to act; contact the Keeper.",
-            "first_aid_self_rescue_invalid": "Emergency rescue requires another investigator who can act.",
-            "first_aid_same_scene_required": "The rescuer and target must be in the same location; reunite first.",
-            "first_aid_target_already_stable": "The target is already stable. Further treatment requires Keeper adjudication, not another emergency rescue.",
-            "first_aid_dying_requires_first_aid": "A dying target must first be stabilized with First Aid, not Medicine.",
-            "first_aid_session_completed": "This session is completed and no longer accepts new emergency first aid actions.",
-            "first_aid_invalid": "Emergency first aid request is invalid",
-            "first_aid_skill_not_found": "Skill {skill_name} is not available as emergency first aid on this character.",
-            "first_aid_target_not_in_danger": "The target is not currently in a danger state that needs emergency first aid.",
-            "first_aid_target_deceased": "The target has already been confirmed dead and can no longer receive emergency first aid.",
-            "first_aid_prompt_note_success": "{healer_name} used {skill_name} successfully and stabilized the target into unconsciousness.",
-            "first_aid_prompt_note_failure": "{healer_name} failed with {skill_name}; the target remains in danger and the short rescue window stays open.",
-            "keeper_wound_resolution_invalid": "Combat wound follow-up request is invalid",
-            "keeper_wound_resolution_not_required": "This actor does not currently require a KP wound follow-up decision.",
-            "keeper_wound_resolution_rescue_window_kept": "Kept {actor_name}'s short rescue window open",
-            "keeper_wound_resolution_stabilized": "{actor_name} was stabilized into unconsciousness",
-            "keeper_wound_resolution_death_confirmed": "{actor_name} was confirmed dead",
-            "keeper_wound_prompt_note_rescue_window_kept": "KP kept the actor's short rescue window open.",
-            "keeper_wound_prompt_note_stabilized": "KP stabilized the actor into unconsciousness.",
-            "keeper_wound_prompt_note_death_confirmed": "KP confirmed the actor's death.",
-            "keeper_wound_recovery_recorded": "The Keeper confirmed {elapsed_days} days of recovery for {actor_name}, restoring {hp_recovered} HP ({hp_before} -> {hp_after}); {wound_status}.",
-            "keeper_wound_recovery_still_major": "the major wound remains",
-            "keeper_wound_recovery_not_major": "the character is no longer major-wounded",
-            "keeper_wound_recovery_invalid": "Wound recovery record is invalid",
-            "keeper_wound_recovery_session_unavailable": "Wound recovery can only be recorded for active or paused sessions.",
-            "keeper_wound_recovery_combat_active": "Long-term wound recovery cannot be recorded while combat is active.",
-            "keeper_wound_recovery_chase_active": "Long-term wound recovery cannot be recorded while a chase is active.",
-            "keeper_wound_recovery_pending_damage": "Pending damage must be resolved before wound recovery.",
-            "keeper_wound_recovery_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game recovery interval elapsed.",
-            "keeper_wound_recovery_target_deceased": "The target was confirmed dead and cannot recover wounds.",
-            "keeper_wound_recovery_target_dying": "The target is still dying or inside a rescue window; resolve emergency care first.",
-            "keeper_wound_recovery_target_unstable": "The target is unconscious and unstable; Keeper wound adjudication is required first.",
-            "keeper_wound_recovery_target_full_hp": "The target is already at full HP.",
-            "keeper_wound_recovery_regular_options": "Regular damage recovers at 1 HP per day and does not use rest or Medicine modifiers.",
-            "keeper_wound_recovery_major_requires_week": "Major wound recovery must be recorded one complete seven-day interval at a time.",
-            "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name} has no Medicine skill available for this care.",
-            "keeper_wound_recovery_world_clock_required": "The in-game clock is configured, so wound recovery must use unaccounted clock time.",
-            "keeper_wound_recovery_world_clock_insufficient": "The request needs {requested_days} recovery days, but only {available_days} complete unaccounted days are available on the clock.",
-            "keeper_wound_recovery_world_clock_unconfigured": "The in-game clock is not configured for clock-bound wound recovery.",
-            "keeper_mp_recovery_recorded": "The Keeper confirmed {elapsed_hours} in-game hours for {actor_name}, naturally restoring {mp_recovered} MP at {recovery_rate} MP/hour ({mp_before} -> {mp_after}).",
-            "keeper_mp_recovery_invalid": "Magic point recovery record is invalid",
-            "keeper_mp_recovery_session_unavailable": "Magic point recovery can only be recorded for active or paused sessions.",
-            "keeper_mp_recovery_combat_active": "Hourly natural recovery cannot be confirmed while combat is active.",
-            "keeper_mp_recovery_chase_active": "Hourly natural recovery cannot be confirmed while a chase is active.",
-            "keeper_mp_recovery_pending_damage": "Pending damage must be resolved before magic point recovery.",
-            "keeper_mp_recovery_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
-            "keeper_mp_recovery_target_deceased": "The target was confirmed dead and cannot naturally recover magic points.",
-            "keeper_mp_recovery_target_dying": "The target is still dying or inside a rescue window; resolve emergency care first.",
-            "keeper_mp_recovery_target_unstable": "The target is unconscious and unstable; Keeper wound adjudication is required first.",
-            "keeper_mp_recovery_target_at_cap": "The target is already at or above the POW/5 natural recovery cap.",
-            "keeper_mp_recovery_world_clock_required": "The in-game clock is enabled, so MP recovery must use an unaccounted clock interval.",
-            "keeper_mp_recovery_world_clock_unconfigured": "The in-game clock is not configured and cannot account for recovery.",
-            "keeper_mp_recovery_world_clock_insufficient": "The request needs {requested_hours} hours, but only {available_hours} complete unaccounted hours are available.",
-            "keeper_world_time_initialized": "The Keeper set the in-game clock to {clock_label} ({reason}).",
-            "keeper_world_time_advanced": "The Keeper confirmed {elapsed_label}: {before_label} -> {after_label} ({reason}).",
-            "keeper_world_time_session_unavailable": "The in-game clock can only be set or advanced for active or paused sessions.",
-            "keeper_world_time_combat_active": "Scene-scale in-game time cannot advance while combat is active.",
-            "keeper_world_time_chase_active": "Scene-scale in-game time cannot advance while a chase is active.",
-            "keeper_world_time_pending_damage": "Pending damage must be resolved before in-game time advances.",
-            "keeper_world_time_position_unconfirmed": "The Keeper must explicitly confirm the initial game day and time.",
-            "keeper_world_time_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
-            "keeper_world_time_already_configured": "The in-game clock is already configured; roll back to a version before initialization to correct it.",
-            "keeper_world_time_not_configured": "Set the in-game clock before advancing it.",
-            "keeper_world_time_checkpoint_ahead": "You cannot advance past the plot checkpoint at {checkpoint_label}. Advance to it first.",
-            "keeper_world_time_checkpoint_due": "The plot checkpoint at {checkpoint_label} is unresolved. Publish or skip its checkpoint events first.",
-            "keeper_clock_plan_in_progress": "A clock plan is pending. Resume it or discard its remaining time first.",
-            "keeper_clock_plan_missing": "There is no pending clock plan. Refresh and check the current clock.",
-            "keeper_clock_plan_elapsed": "Confirmed investigation time",
-            "keeper_campaign_world_time_adopted": "The Keeper adopted the prior session's closing time as {clock_label} ({reason}). Recovery accounting restarts from zero for this session.",
-            "keeper_campaign_world_time_unconfirmed": "The Keeper must explicitly confirm adoption of the latest archived closing time.",
-            "keeper_campaign_world_time_missing": "This session has no archived campaign world time to adopt.",
-            "keeper_campaign_world_time_stale_source": "The requested source is not the latest archive; refresh the Keeper workspace and try again.",
-            "keeper_campaign_world_time_unconfigured": "The latest archived session did not configure an in-game clock, so its time cannot be adopted.",
-            "keeper_scene_transition_recorded": "The Keeper changed the current scene from {previous_title} to {current_title} ({reason}).",
-            "keeper_scene_transition_session_unavailable": "The current scene can only change while the session is active or paused.",
-            "keeper_scene_transition_combat_active": "End the active combat before changing scenes.",
-            "keeper_scene_transition_chase_active": "End the active chase before changing scenes.",
-            "keeper_scene_transition_pending_damage": "Resolve pending damage before changing scenes.",
-            "keeper_scene_transition_unresolved_sources": "Resolve moving investigators' pending declarations first, or explicitly include them in this transition. Use split-party movement to move only selected investigators.",
-            "keeper_scene_transition_unconfirmed": "The Keeper must explicitly confirm the scene transition.",
-            "keeper_scene_transition_same_scene": "The target scene is already current.",
-            "keeper_scene_transition_gate_locked": "Scene {title} is locked; the Keeper must explicitly confirm an override to bypass the scenario gate.",
-            "keeper_scene_transition_private_framing_required": "The target scene contains non-public information; provide a public title and summary before changing scenes.",
-            "keeper_scene_transition_source_not_pending": "A selected investigator travel declaration is missing, already resolved, or outside the current turn.",
-            "keeper_scene_transition_source_not_public": "A public scene transition may only resolve public investigator declarations.",
-            "keeper_scene_transition_draft_pending": "A selected declaration already has a pending AI draft; review or return that draft first.",
-            "keeper_scene_transition_push_pending": "A selected declaration still has an open pushed-check workflow; resolve or cancel it first.",
-            "keeper_group_skill_check_session_unavailable": "Group checks can only be resolved while the session is active or paused.",
-            "keeper_group_skill_check_unconfirmed": "The Keeper must explicitly confirm the group aggregation mode and public result.",
-            "keeper_group_skill_check_receipt_not_current": "A selected check receipt is missing, superseded, or outside the current turn.",
-            "keeper_group_skill_check_skill_required": "Group skill checks only aggregate skill receipts; combined attributes require the separate human-limits rule.",
-            "keeper_group_skill_check_source_not_pending": "A selected receipt has no matching pending investigator declaration.",
-            "keeper_group_skill_check_source_not_public": "A group check may only resolve public or local-group investigator declarations.",
-            "keeper_group_skill_check_local_result_requires_participants_only": "A group check tied to a local declaration must be visible only to its participants.",
-            "keeper_group_skill_check_draft_pending": "A selected declaration already has a pending AI draft; review or return it first.",
-            "keeper_group_skill_check_push_pending": "A selected check still has an open pushed-roll workflow; resolve or cancel it first.",
-            "keeper_group_skill_check_receipt_invalid": "A selected group-check receipt lacks a valid skill, target, or final roll.",
-            "keeper_group_skill_check_duplicate_source": "Each investigator declaration may appear only once in a group check.",
-            "keeper_group_skill_check_duplicate_actor": "Each investigator may contribute only one receipt to a group check.",
-            "keeper_group_skill_check_shared_skill_required": "Shared-skill collaboration requires one common skill; explicitly choose complementary skills to combine different checks.",
-            "keeper_group_skill_check_complementary_skills_required": "Complementary collaboration requires at least two different skills; use shared-skill mode for one common skill.",
-            "keeper_group_skill_check_same_scene_required": "A group check may only combine investigators in the same scene who can jointly engage the objective; resolve split groups separately.",
-            "keeper_group_skill_check_current_focus_required": "The selected investigators are outside the Keeper's current scene focus; switch focus before resolving them.",
-            "keeper_group_skill_check_resolved": "The Keeper recorded the group skill check and resolved the selected declarations.",
-            "keeper_narration_recorded": "The confirmed Keeper narration was added to authoritative session history.",
-            "keeper_narration_session_unavailable": "Keeper narration can only be recorded while the session is active or paused.",
-            "keeper_narration_unconfirmed": "The Keeper must explicitly confirm that this narration enters authoritative history now.",
-            "keeper_narration_audience_expansion_unconfirmed": "This ruling would relay a local declaration beyond its original audience; explicitly confirm cross-group sharing.",
-            "keeper_narration_recipient_invalid": "Private narration recipient {actor_id} is not an investigator in this session.",
-            "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
-            "combined_skill_prompt_operator_not_authorized": "Only the session Keeper may create or cancel combined skill check requests.",
-            "combined_skill_prompt_session_not_active": "Keeper combined skill check requests may only be created or resolved while the session is active.",
-            "combined_skill_prompt_source_not_pending": "That player action is no longer awaiting a rule check; no roll or state change occurred.",
-            "combined_skill_prompt_source_mismatch": "A combined skill check must target the investigator's current unresolved public action.",
-            "combined_skill_prompt_draft_pending": "That action already has an AI draft awaiting review and cannot also receive a combined skill check.",
-            "combined_skill_prompt_receipt_exists": "That action already has a deterministic rule-check receipt.",
-            "combined_skill_prompt_already_pending": "This investigator already has a pending combined skill check request.",
-            "combined_skill_prompt_competing_rule_prompt": "This investigator already has a pending opposed check request; resolve or cancel it first.",
-            "combined_skill_prompt_skill_not_found": "A Keeper-selected skill is not present on the target investigator's current sheet.",
-            "combined_skill_prompt_skill_positive_required": "A Keeper-selected combined-check skill must currently be greater than zero.",
-            "combined_skill_prompt_already_closed": "This combined skill check request was already resolved or cancelled.",
-            "combined_skill_prompt_not_found": "The requested combined skill check was not found.",
-            "combined_skill_prompt_target_mismatch": "This combined skill check request does not belong to the current investigator.",
-            "combined_skill_prompt_expected_version_required": "The combined skill check request is missing its page state version; reload and try again.",
-            "combined_skill_prompt_state_conflict": "The combined skill check request is stale or its source action is closed; reload and try again.",
-            "combined_skill_prompt_recorded": "A one-time combined skill check request was created for the target investigator",
-            "combined_skill_prompt_cancelled": "The combined skill check request was cancelled without rolling dice or changing state",
-            "combined_skill_prompt_invalid": "The Keeper combined skill check request is invalid; no roll or state change occurred",
-            "opposed_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel opposed check requests.",
-            "opposed_check_prompt_session_not_active": "Keeper opposed check requests may only be created or resolved while the session is active.",
-            "opposed_check_prompt_human_investigator_required": "Keeper opposed check requests may only target a current human investigator.",
-            "opposed_check_prompt_source_not_pending": "That player action is no longer awaiting a rule check; no roll or state change occurred.",
-            "opposed_check_prompt_source_mismatch": "An opposed check must target the investigator's current unresolved public action.",
-            "opposed_check_prompt_draft_pending": "That action already has an AI draft awaiting review and cannot also receive an opposed check.",
-            "opposed_check_prompt_receipt_exists": "That action already has a deterministic rule-check receipt.",
-            "opposed_check_prompt_already_pending": "This investigator already has a pending opposed check request.",
-            "opposed_check_prompt_competing_rule_prompt": "This investigator already has a pending combined skill check request; resolve or cancel it first.",
-            "opposed_check_prompt_skill_not_found": "The Keeper-selected skill is not present on the target investigator's current sheet.",
-            "opposed_check_prompt_skill_positive_required": "The Keeper-selected opposed skill must currently be greater than zero.",
-            "opposed_check_prompt_attribute_not_found": "The Keeper-selected characteristic is not present on the target investigator's current sheet.",
-            "opposed_check_prompt_already_closed": "This opposed check request was already resolved or cancelled.",
-            "opposed_check_prompt_not_found": "The requested opposed check was not found.",
-            "opposed_check_prompt_target_mismatch": "This opposed check request does not belong to the current investigator.",
-            "opposed_check_prompt_state_conflict": "The opposed check request is stale or its source action is closed; reload and try again.",
-            "opposed_check_prompt_recorded": "A one-time opposed check request was created for the target investigator",
-            "opposed_check_prompt_cancelled": "The opposed check request was cancelled without rolling dice or changing state",
-            "opposed_check_prompt_invalid": "The Keeper opposed check request is invalid; no roll or state change occurred",
-            "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
-            "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",
-            "san_check_prompt_already_pending": "This investigator already has a pending SAN check request.",
-            "san_check_prompt_already_closed": "This SAN check request was already resolved or cancelled.",
-            "san_check_prompt_not_found": "The requested SAN check was not found.",
-            "san_check_prompt_target_mismatch": "This SAN check request does not belong to the current investigator.",
-            "san_check_prompt_expected_version_required": "The SAN check request is missing its page state version; reload and try again.",
-            "san_check_prompt_state_conflict": "The SAN check request page is stale; reload and try again.",
-            "san_check_state_conflict": "The SAN check page is stale; reload and try again.",
-            "san_check_prompt_recorded": "A one-time SAN check request was created for the target investigator",
-            "san_check_prompt_cancelled": "The SAN check request was cancelled without rolling dice or changing state",
-            "san_check_prompt_invalid": "Keeper SAN check request is invalid",
-            "san_check_recorded": "SAN check completed and current SAN was updated",
-            "san_aftermath_prompt_text": "SAN aftermath pending: {actor_name}: {source_label}",
-            "san_aftermath_prompt_reason": "SAN {previous_sanity} -> {current_sanity} (loss {loss_applied})",
-            "character_hook_material_saved": "Character hook material saved",
-            "scene_hook_material_saved": "Scene hook material saved",
-            "character_hook_material_seeded": "Seeded an initial character hook from current role context",
-            "scene_hook_material_seeded": "Seeded an initial scene hook from current scene context",
-            "character_hook_material_imported": "Imported an external character hook seed",
-            "character_hook_material_imported_from_template_card": "Imported a character hook from fixed template-card extraction",
-            "scene_hook_material_imported": "Imported an external scene hook seed",
-            "san_check_session_completed": "This session is completed and no longer accepts new SAN checks.",
-            "san_check_invalid": "SAN check request is invalid",
-            "san_check_loss_invalid": "SAN loss expression {expression} is invalid; only integers or NdM such as 0, 1, 1d3, or 1d6 are supported.",
-            "san_check_no_sanity_remaining": "Current SAN is already 0 and cannot take a new SAN check.",
-            "san_aftermath_cleared": "The Keeper ended the SAN aftermath condition",
-            "san_aftermath_already_cleared": "This SAN aftermath condition already ended; character state was not changed again.",
-            "san_aftermath_state_conflict": "The SAN aftermath page is stale; reload and try again.",
-            "san_aftermath_resolution_not_found": "The SAN aftermath resolution record was not found.",
-            "san_aftermath_session_completed": "This session is completed and SAN aftermath conditions can no longer be changed.",
-            "san_aftermath_invalid": "The SAN aftermath request is invalid.",
-            "san_aftermath_resolution_invalid": "This SAN aftermath is missing its investigator or adjudication fields; character state was not changed.",
-            "manual_action_recorded": "Manual authoritative action recorded",
-            "manual_action_reserved_resolution": "Resolve player declarations through the dedicated Keeper workflow.",
-            "draft_recorded": "Reviewable AI draft recorded",
-            "kp_draft_recorded": "Reviewable KP draft recorded",
-            "draft_rationale": "AI investigator draft pending human review",
-            "kp_draft_rationale": "KP draft pending final confirmation",
-            "character_import_applied": "Character import applied to session state",
-            "character_import_source_not_found": "Character import source {source_id} was not found",
-            "character_import_missing_extraction": "Knowledge source {source_id} does not have a character-sheet extraction yet",
-            "character_import_not_supported": "Character import support is not configured for this session service",
-            "character_import_force_review_required": "This import still requires manual review; set force_apply_manual_review explicitly before force replacing session state",
-            "character_import_operator_not_authorized": "Only the session keeper may apply character import results",
-            "session_import_invalid_snapshot": "Imported snapshot validation failed",
-            "session_import_missing_participant_source_warning": "Import kept participant {actor_id} source {source_id}, but that knowledge source is missing in the current environment; future character resync may degrade.",
-            "session_import_missing_character_state_source_warning": "Import kept character state {actor_id} import_source_id={source_id}, but that knowledge source is missing in the current environment; source tracing and refresh may degrade.",
-            "session_import_missing_secret_source_warning": "Import kept character state {actor_id} secret source ref {ref}, but knowledge source {source_id} is missing in the current environment; related provenance details may be unavailable.",
-            "checkpoint_created": "Checkpoint created",
-            "checkpoint_imported": "Checkpoint imported",
-            "checkpoint_updated": "Checkpoint updated",
-            "checkpoint_deleted": "Checkpoint deleted",
-            "checkpoint_not_found": "Checkpoint {checkpoint_id} was not found",
-            "checkpoint_import_invalid_payload": "Checkpoint import payload validation failed",
-            "checkpoint_update_invalid": "Checkpoint updates must provide at least one of label or note.",
-            "draft_approved": "Draft action approved and written to canonical history",
-            "draft_edited": "Draft action edited, approved, and written to canonical history",
-            "draft_rejected": "Draft action rejected and not written to canonical history",
-            "draft_regenerated": "Original draft marked regenerated and a replacement draft was created",
-            "session_rolled_back": "Session rolled back to version {version}",
-            "rollback_event_detail": "Session rolled back from version {from_version} to version {to_version}",
-            "session_not_found": "Session {session_id} was not found",
-            "snapshot_not_found": "Snapshot version {version} was not found",
-            "viewer_id_required": "viewer_id is required for investigator views",
-            "viewer_not_participant": "viewer_id {viewer_id} is not a session participant",
-            "actor_not_participant": "actor_id {actor_id} is not a session participant",
-            "draft_not_found": "Draft {draft_id} was not found",
-            "draft_not_pending": "Draft {draft_id} is not pending review",
-            "reviewer_not_authorized": "Only the session keeper may review this draft",
-            "operator_not_authorized": "Only the session keeper may submit manual authoritative actions",
-            "session_lifecycle_operator_not_authorized": "Only the session keeper may change the session lifecycle status",
-            "keeper_prompt_operator_not_authorized": "Only the session keeper may update KP prompt status",
-            "keeper_prompt_not_found": "KP prompt {prompt_id} was not found",
-            "keeper_prompt_updated": "KP prompt updated",
-            "keeper_prompt_status_updated": "KP prompt status updated to {status}",
-            "keeper_prompt_status_invalid": "KP prompt cannot transition from {from_status} to {to_status}",
-            "keeper_prompt_terminal": "KP prompt {prompt_id} is terminal and cannot change again",
-            "keeper_prompt_aftermath_fields_unsupported": "This KP prompt does not support SAN aftermath adjudication fields.",
-            "san_aftermath_completion_requires_resolution": "SAN aftermath resolution requires both an aftermath label and duration before completion.",
-            "objective_not_found": "Objective {objective_id} was not found",
-            "objective_already_completed": "Objective {objective} is already completed",
-            "objective_not_completed": "Objective {objective} is not completed",
-            "beat_not_found": "Scenario beat {beat_id} was not found",
-            "beat_progression_not_available": "There is no legal next beat available for manual progression.",
-            "beat_already_current": "Scenario beat {title} is already current",
-            "scene_not_found": "Scene {scene_id} was not found",
-            "scene_already_revealed": "Scene {title} is already revealed",
-            "clue_already_revealed": "Clue {title} is already revealed",
-            "keeper_clue_reveal_unconfirmed": "Explicitly confirm before revealing this clue to the table.",
-            "keeper_clue_discovery_session_unavailable": "Only active or paused sessions accept investigation rulings.",
-            "keeper_clue_discovery_unconfirmed": "Explicitly confirm this clue discovery ruling first.",
-            "keeper_clue_discovery_already_resolved": "This investigator declaration already has a clue ruling and cannot be applied twice.",
-            "keeper_clue_discovery_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
-            "keeper_clue_discovery_source_not_public": "Clue rulings require public, group or self-private investigator declarations.",
-            "keeper_clue_discovery_original_group_required": "This declaration has no original multi-investigator group including its author; choose private discovery or explicitly publish to the party.",
-            "keeper_clue_discovery_recipients_invalid": "Select 2-4 unique investigators in this session, including the acting investigator. Recipients are never inferred from current locations.",
-            "keeper_clue_discovery_audience_expansion_unconfirmed": "Separately confirm sharing the reviewed result and check summary beyond the declaration's original audience. The original declaration text is not published.",
-            "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
-            "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
-            "keeper_clue_discovery_check_required": "Clue rulings require a skill, combined-skill, or attribute check receipt.",
-            "keeper_clue_discovery_push_pending": "This check still has a pending pushed-check request or authorization; finish or cancel it before ruling on the clue.",
-            "keeper_clue_discovery_clue_unavailable": "Clue {title} is already fully discovered; continue with the existing clue reveal or sharing controls.",
-            "keeper_clue_discovery_wrong_scene": "This clue does not belong to the current scene and cannot be bound to this investigation result.",
-            "keeper_clue_discovery_core_fail_forward_required": "A failed core-clue check cannot result in no new information; choose partial fail-forward, private discovery, or party discovery.",
-            "keeper_clue_discovery_partial_unsupported": "This clue has no fail-forward or alternate discovery path and cannot use a partial fail-forward ruling.",
-            "keeper_clue_discovery_receipt_invalid": "The rule receipt lacks a verifiable effective roll result.",
-            "keeper_clue_discovery_recorded": "The Keeper resolved the clue discovery; the player declaration is complete.",
-            "keeper_clue_discovery_invalid": "The clue discovery ruling is invalid.",
-            "keeper_character_state_session_unavailable": "Only active or paused sessions accept investigator state corrections.",
-            "keeper_character_state_unconfirmed": "Explicitly confirm this character-state correction first.",
-            "keeper_character_state_target_not_found": "Investigator {actor_id} was not found.",
-            "keeper_character_state_human_target_required": "This control only adjusts human investigators; use isolated test tooling for AI test actors.",
-            "keeper_character_state_hp_above_max": "HP cannot exceed the character-sheet maximum of {maximum}.",
-            "keeper_character_state_mp_above_max": "MP cannot exceed the character-sheet maximum of {maximum}.",
-            "keeper_character_state_san_above_max": "SAN cannot exceed the current Cthulhu Mythos-adjusted maximum of {maximum}.",
-            "keeper_character_state_pending_damage": "This investigator still has damage pending after a hit; resolve or cancel that damage workflow first.",
-            "keeper_character_state_wound_workflow_active": "This investigator is in a major-wound, unconscious, dying, stable, or death workflow; change HP through the dedicated wound controls.",
-            "keeper_character_state_zero_hp_requires_wound_workflow": "Setting HP to zero requires the dedicated damage and wound-ruling workflow.",
-            "keeper_character_state_pending_san": "This investigator still has a pending SAN check; resolve or cancel it first.",
-            "keeper_character_state_reserved_label": "{label} is managed by the dedicated wound or SAN-aftermath workflow and cannot be changed here.",
-            "keeper_character_state_same_status_operation": "The same persistent status cannot be added and removed in one correction.",
-            "keeper_character_state_same_condition_operation": "The same temporary condition cannot be added and removed in one correction.",
-            "keeper_character_state_status_exists": "Persistent status {label} already exists.",
-            "keeper_character_state_status_missing": "Persistent status {label} was not found for removal.",
-            "keeper_character_state_condition_exists": "Temporary condition {label} already exists.",
-            "keeper_character_state_condition_missing": "Temporary condition {label} was not found for removal.",
-            "keeper_character_state_unchanged": "Character state for {name} is unchanged.",
-            "keeper_character_state_event": "The Keeper corrected {name}'s current character state: {summary}. Reason: {reason}",
-            "keeper_character_state_recorded": "The Keeper corrected the current character state for {name}.",
-            "keeper_character_state_invalid": "The character-state correction is invalid.",
-            "keeper_inventory_unconfirmed": "Explicitly confirm this inventory change first.",
-            "keeper_inventory_actor_not_found": "Investigator {actor_id} was not found.",
-            "keeper_inventory_human_target_required": "This control only changes inventory for human investigators.",
-            "keeper_inventory_human_destination_required": "Inventory can only be transferred to a human investigator.",
-            "keeper_inventory_item_blank": "The item name must not be blank.",
-            "keeper_inventory_item_too_long": "The item name must not exceed {maximum} characters.",
-            "keeper_inventory_destination_not_allowed": "A destination investigator may only be selected for a transfer.",
-            "keeper_inventory_item_exists": "Inventory item {item_name} already exists; use an explicit quantity or condition label to distinguish it.",
-            "keeper_inventory_item_missing": "Inventory item {item_name} was not found.",
-            "keeper_inventory_item_ambiguous": "Multiple equivalent inventory entries match {item_name}; the Keeper must clean up the duplicate records first.",
-            "keeper_inventory_inventory_full": "This investigator has reached the development safety limit of {maximum} inventory entries.",
-            "keeper_inventory_destination_required": "Select a destination investigator for an inventory transfer.",
-            "keeper_inventory_same_actor_transfer": "An item cannot be transferred to the same investigator.",
-            "keeper_inventory_same_scene_required": "An in-person item transfer requires both investigators in the same scene; reunite them first.",
-            "keeper_inventory_destination_missing": "The destination investigator was not found.",
-            "keeper_inventory_destination_item_exists": "The destination investigator already has {item_name}; use an explicit quantity or condition label to distinguish it.",
-            "keeper_inventory_destination_inventory_full": "The destination investigator has reached the development safety limit of {maximum} inventory entries.",
-            "keeper_inventory_event_add": "The Keeper added {item_name} to {name}'s inventory. Reason: {reason}",
-            "keeper_inventory_event_remove": "The Keeper removed {item_name} from {name}'s inventory. Reason: {reason}",
-            "keeper_inventory_event_transfer": "The Keeper confirmed that {source_name} transferred {item_name} to {destination_name}. Reason: {reason}",
-            "keeper_inventory_recorded": "The Keeper recorded the custody change for inventory item {item_name}.",
-            "keeper_inventory_invalid": "The inventory change is invalid.",
-            "keeper_npc_state_session_unavailable": "Only active or paused sessions accept NPC state updates.",
-            "keeper_npc_state_unconfirmed": "Explicitly confirm this NPC state update first.",
-            "keeper_npc_state_not_found": "NPC {npc_id} was not found.",
-            "keeper_npc_state_visibility_cannot_revoke": "An NPC already disclosed to investigators cannot be hidden again; roll back to a version before disclosure if it was accidental.",
-            "keeper_npc_state_unchanged": "NPC state for {name} is unchanged; use Keeper narration to add narrative context.",
-            "keeper_npc_state_recorded": "Recorded NPC state for {name}: {stance}.",
-            "keeper_npc_state_public_event": "{name}: {note}",
-            "keeper_npc_state_invalid": "The NPC state update is invalid.",
-            "keeper_campaign_npc_memory_missing": "No archived campaign memory was found for NPC {npc_id}.",
-            "keeper_campaign_npc_memory_not_latest": "Only the latest archived campaign state for NPC {npc_id} can be adopted.",
-            "keeper_campaign_npc_identity_conflict": "The current scenario name for NPC {npc_id} conflicts with the archived identity; one-click adoption is blocked.",
-            "keeper_campaign_npc_combat_review_required": "The archived state for {name} contains injury, incapacity, or another combat carryover; resolve it through dedicated Keeper controls.",
-            "keeper_campaign_npc_already_present": "{name} is already present in the current scene; use the current NPC controls instead of reapplying an archived baseline.",
-            "keeper_campaign_npc_already_placed": "{name} is already placed at another location; preserve the current placement and state instead of reapplying an archived baseline.",
-            "keeper_campaign_npc_payload_mismatch": "The reentry values for {name} no longer match the frozen archive; refresh and try again.",
-            "keeper_campaign_npc_memory_adopted": "Adopted the latest archived baseline for {name}: {stance}; the NPC was not placed in the current scene.",
-            "keeper_location_state_session_unavailable": "Location conditions can only be recorded in active or paused sessions.",
-            "keeper_location_state_unconfirmed": "The Keeper must explicitly confirm the location-condition update.",
-            "keeper_location_state_not_found": "Location {scene_id} was not found in the current scenario.",
-            "keeper_location_state_identity_conflict": "The title for location {scene_id} conflicts with the selected source; merging different locations is blocked.",
-            "keeper_location_state_public_scene_required": "{title} has not been revealed as a public scene; a location update cannot bypass scene reveal.",
-            "keeper_location_state_visibility_cannot_revoke": "A published location condition cannot be hidden again directly; roll back to a version before publication.",
-            "keeper_location_state_unchanged": "The location condition for {title} is unchanged.",
-            "keeper_location_state_recorded": "Recorded the location condition for {title}: {access_state}; no scene transition or character-sheet value changed.",
-            "keeper_location_state_public_event": "The Keeper updated location {title}: {note}",
-            "keeper_location_state_invalid": "The location-condition update is invalid.",
-            "keeper_campaign_location_memory_missing": "No archived location memory was found for {scene_id}.",
-            "keeper_campaign_location_memory_not_latest": "Only the latest archived location condition for {scene_id} can be adopted.",
-            "keeper_campaign_location_memory_unstructured": "The archived entry for {scene_id} only has a legacy visit summary and no structured location condition that can be safely adopted.",
-            "keeper_campaign_location_already_tracked": "{title} already has a current-case location condition; edit it with the current controls instead of reapplying an archive.",
-            "keeper_campaign_location_payload_mismatch": "The adoption values for {title} no longer match the frozen structured location condition; refresh and try again.",
-            "keeper_campaign_location_memory_adopted": "Adopted the latest archived location condition for {title}: {access_state}; old notes, visit count, and scene status were not copied.",
-            "execution_location_state_updated": "Updated the Keeper-adjudicated condition for location {title}.",
-            "keeper_campaign_thread_memory_missing": "No archived unresolved thread was found for {objective_id}.",
-            "keeper_campaign_thread_memory_not_latest": "Only the latest archived record for {objective_id} can be continued.",
-            "keeper_campaign_thread_session_unavailable": "Archived investigation threads can only be continued in active or paused sessions.",
-            "keeper_campaign_thread_unconfirmed": "The Keeper must explicitly confirm adding this archived thread to the current workflow.",
-            "keeper_campaign_thread_already_continued": "This archived thread is already tracked in the current session.",
-            "keeper_campaign_thread_public_note_required": "Continuing a public thread requires a public-safe investigator note.",
-            "keeper_campaign_thread_private_note_forbidden": "A Keeper-only thread cannot include a public note.",
-            "keeper_campaign_thread_continued": "Continued the latest archived investigation thread as a Keeper workflow item; no scene, clue, or character-sheet state changed.",
-            "keeper_campaign_thread_public_event": "The Keeper confirmed that this case continues an earlier lead: {note}",
-            "keeper_campaign_thread_invalid": "The campaign thread continuation request is invalid.",
-            "keeper_npc_social_session_unavailable": "Only active or paused sessions accept NPC interaction rulings.",
-            "keeper_npc_social_unconfirmed": "Explicitly confirm this NPC interaction ruling first.",
-            "keeper_npc_social_already_resolved": "This investigator declaration already has an NPC interaction ruling and cannot be applied twice.",
-            "keeper_npc_social_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
-            "keeper_npc_social_source_not_public": "NPC interaction rulings require public, group or self-private investigator declarations; replies cannot widen their audience.",
-            "keeper_npc_social_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
-            "keeper_npc_social_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
-            "keeper_npc_social_skill_required": "NPC interaction rulings require a skill check, not an attribute check.",
-            "keeper_npc_social_skill_not_supported": "Skill {skill_name} is not a supported influence or Psychology check.",
-            "keeper_npc_social_push_pending": "This check still has a pending pushed-check request or authorization; finish or cancel it before ruling on the NPC response.",
-            "keeper_npc_social_outcome_invalid": "The selected ruling does not apply to this skill; Psychology records insight and does not directly change another person's stance.",
-            "keeper_npc_social_npc_hidden": "The Keeper must disclose this NPC before recording a table-visible interaction outcome.",
-            "keeper_npc_social_npc_absent": "This NPC is not present in the current scene and cannot be the target of this interaction.",
-            "keeper_npc_social_focus_required": "Switch the Keeper's focus to this investigator's location before resolving the NPC interaction; this does not move investigators or NPCs.",
-            "keeper_npc_social_insight_stance_change": "Psychology provides insight or opposition and cannot directly change an NPC stance.",
-            "keeper_npc_social_no_change_stance_change": "An outcome of no change must preserve the NPC's existing stance.",
-            "keeper_npc_social_receipt_invalid": "The rule receipt lacks a verifiable effective roll result.",
-            "keeper_npc_social_recorded": "The Keeper resolved the interaction with {name}; the player declaration is complete.",
-            "keeper_npc_social_invalid": "The NPC interaction ruling is invalid.",
-            "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
-            "state_conflict": "Session state version conflict, reload and try again",
-            "keeper_review_copy_changed": "The private review copy changed. No review was applied; check the latest copy before submitting again.",
-            "database_temporarily_busy": "The local database is busy; reload and try again",
-            "follow_up_source_read_only": "A follow-up session already exists. This session is read-only and cannot change character state or roll back. Continue in the next session, or restore a named checkpoint as an independent copy.",
-            "follow_up_lineage_unavailable": "A damaged save prevents verifying campaign continuity. Nothing was saved. Check or restore a campaign backup from the launcher.",
-            "draft_stale": "Draft {draft_id} is stale because current version {current_version} is too far from draft version {created_at_version}",
-            "draft_superseded": "Draft {draft_id} was superseded and cannot create another canonical outcome",
-            "execution_handoff_mismatch": "Execution required deterministic handoff topic {expected_topic}, but current rules topic is {actual_topic}",
-            "invalid_scene_transition": "Scene transition payload is invalid",
-            "invalid_clue_update": "Clue state update payload is invalid",
-            "invalid_character_update": "Character state update payload is invalid",
-            "invalid_visibility_effect": "Visibility effect payload is invalid",
-            "invalid_actor_list": "Actor list payload is invalid",
-            "clue_not_found": "Clue {clue_ref} was not found",
-            "execution_scene_transition": "Scene transitioned to {title}",
-            "scene_transition_precondition_failed": "Scene transition precondition failed: current phase {current_phase}, required {required_phase}",
-            "scene_transition_missing_clue": "Scene transition is missing prerequisite clue {clue_id}",
-            "scene_transition_consequences": "consequence tags: {tags}",
-            "execution_clue_updated": "Clue {title} was updated to {status}",
-            "execution_character_updated": "Session character state updated for {actor_name}",
-            "execution_inventory_updated": "Inventory updated for {actor_name}",
-            "execution_status_updated": "Status effects updated for {actor_name}",
-            "execution_npc_state_updated": "NPC state updated for {name}.",
-            "execution_visibility_updated": "Visibility updated for clue {title}",
-            "execution_scene_revealed": "Scene hint {scene_ref} was added to progression state",
-            "execution_npc_attitude_updated": "NPC {npc_id} attitude updated to {attitude}",
-            "execution_kp_prompt_queued": "Queued a KP prompt for beat {title}",
-            "execution_scene_objective_completed": "Scene objective {objective} marked complete",
-            "keeper_live_control_objective_completed": "Keeper marked objective complete: {objective}",
-            "keeper_live_control_objective_reopened": "Keeper reopened objective: {objective}",
-            "keeper_live_control_beat_advanced": "Keeper advanced to beat: {title}",
-            "keeper_live_control_beat_not_reachable": "Current beat cannot advance directly to {title}",
-            "keeper_live_control_clue_revealed": "Keeper revealed clue: {title}",
-            "keeper_live_control_scene_revealed": "Keeper revealed scene: {title}",
-            "session_status_updated": "Session status changed to {status}",
-            "session_status_transition_invalid": "Session status cannot change from {from_status} to {to_status}",
-            "scene_objective_completed_by_beat": "completed by beat {title}",
-            "scene_objective_completed_by_keeper": "completed by keeper live control",
-            "scene_revealed_initial": "initial scene revealed",
-            "scene_revealed_by_transition": "scene {title} revealed by transition",
-            "scene_revealed_by_beat": "scene revealed by beat {title}",
-            "scene_revealed_by_keeper": "scene revealed by keeper live control",
-            "kp_prompt_triggered_by_beat": "triggered by beat {title}",
-            "beat_unlocked": "Scenario beat {title} unlocked",
-            "beat_blocked": "Scenario beat {title} blocked",
-            "beat_completed": "Scenario beat {title} completed",
-            "beat_current": "Current scenario beat changed to {title}",
-            "beat_fail_forward_activated": "Scenario beat {title} activated fail-forward via {clue_title}",
-            "beat_reason_unlock_conditions_met": "unlock conditions met",
-            "beat_reason_block_conditions_met": "block conditions met",
-            "beat_reason_complete_conditions_met": "completion conditions met",
-            "beat_reason_followup_unlocked": "follow-up consequence from beat {title}",
-            "beat_reason_followup_blocked": "blocking consequence from beat {title}",
-            "beat_reason_current_selected": "selected as the next current beat",
-            "beat_reason_keeper_selected_next": "keeper manually selected the next legal beat",
-            "beat_reason_fail_forward_non_blocking": "core clue fail-forward prevented a single-point failure",
-            "unsupported_review_decision": "Unsupported review decision: {decision}",
-        }
-        catalog = zh_messages if language == LanguagePreference.ZH_CN else en_messages
+        catalog = ZH_MESSAGES if language == LanguagePreference.ZH_CN else EN_MESSAGES
         return catalog[key].format(**values)
 
     @staticmethod

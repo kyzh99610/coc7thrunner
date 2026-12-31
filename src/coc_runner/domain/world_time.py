@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -112,6 +114,22 @@ def resolve_world_time_advance(
     )
 
 
+def sighting_stamp(*, game_day: int, minute_of_day: int, calendar_date: str | None = None, brief: bool = False) -> str:
+    """When something was seen, as saved next to a quote and compared letter by letter. Never reword it."""
+    hour, minute = divmod(minute_of_day, MINUTES_PER_HOUR)
+    day = f"第 {game_day} 日"
+    if calendar_date is not None:
+        day = calendar_date if brief else f"{calendar_date} · {day}"
+    return f"{day} {hour:02d}:{minute:02d}"
+
+
+def shown_stamp(stamp: str) -> str:
+    """The same stamp in the words the rest of the table uses."""
+    stamp = re.sub(r"第 (\d+) 日", r"第 \1 天", stamp)
+    stamp = re.sub(r"复核 (\d+)$", r"第 \1 次再查", stamp)
+    return stamp.replace("未能核实", "没能查清").replace("与先前相符", "和先前一样")
+
+
 def format_world_time(*, game_day: int, minute_of_day: int, zh_cn: bool = True,
                       calendar_date: str | None = None) -> str:
     if game_day < 1:
@@ -120,7 +138,7 @@ def format_world_time(*, game_day: int, minute_of_day: int, zh_cn: bool = True,
         raise ValueError("minute_of_day must be between 0 and 1439")
     hour, minute = divmod(minute_of_day, MINUTES_PER_HOUR)
     prefix = f"{calendar_date} · " if calendar_date is not None else ""
-    day = f"第 {game_day} 日" if zh_cn else f"Day {game_day}"
+    day = f"第 {game_day} 天" if zh_cn else f"Day {game_day}"
     return f"{prefix}{day} {hour:02d}:{minute:02d}"
 
 

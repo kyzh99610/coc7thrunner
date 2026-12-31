@@ -39,12 +39,12 @@ def render_joint_progress(
     for row in progress:
         plan = plans[row.plan_id]
         label = f"{places[plan.scene_id]} · {people[plan.npc_id]} · {plan.title}"
-        requirement = "" if before_ruling else ("须达标，" if row.required_success else "须未达标，")
+        requirement = "" if before_ruling else ("要掷过，" if row.required_success else "要没掷过，")
         items.append(f"<li>{escape(label)}：{requirement}{escape(row.status)}</li>")
-    hint = ("若走协同路线，先派同伴，在查访期间确认现场决定，之后再结算。事后补派不算。"
+    hint = ("想让同伴一起，要先派他出去，再决定这里的事。"
             if before_ruling else "")
-    return (f'<p><strong>多线结局 · 仅 Keeper</strong> {hint}</p><ul>{"".join(items)}</ul>'
-            '<a href="#keeper-npc-investigation">核对异地查访与回报</a>')
+    return (f'<p><strong>多线结局 · 只有主持人看得到</strong> {hint}</p><ul>{"".join(items)}</ul>'
+            '<a href="#keeper-npc-investigation">看异地查访与回报</a>')
 
 
 def _joint_reminder(session: SessionState, beat_id: str) -> str:
@@ -52,8 +52,8 @@ def _joint_reminder(session: SessionState, beat_id: str) -> str:
     reminders = []
     for ending in session.scenario.conclusions:
         if beat_id in ending.simultaneous_beat_ids:
-            reminders.append(f'<p class="helper">若要达成「{escape(ending.title)}」，请用「分队同时揭晓」。'
-                             '在这里单独确认后，不能再与其他地点合并。</p>')
+            reminders.append(f'<p class="helper">要达成「{escape(ending.title)}」，请用「分队同时揭晓」。'
+                             '在这里单独确认后，就不能再和别处一起揭晓。</p>')
         fronts = ending.joint_fronts
         if fronts and fronts.scene_beat_id == beat_id:
             for row in assess_fronts(session, fronts):
@@ -82,7 +82,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
         *session.progress_state.completed_beats,
         session.progress_state.current_beat,
     }
-    options = ['<option value="">不确认剧情节点，仅记录叙事</option>']
+    options = ['<option value="">没有，只发叙述</option>']
     records: list[str] = []
     npc_names = {npc.npc_id: npc.name for npc in session.scenario.npcs}
     clue_titles = {clue.clue_id: clue.title for clue in session.scenario.clues}
@@ -100,18 +100,18 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             ), None)
             details = ""
             if receipt is not None:
-                reporter = npc_names.get(str(receipt.get("reporter_npc_id") or ""), "历史回报人")
+                reporter = npc_names.get(str(receipt.get("reporter_npc_id") or ""), "某个人物")
                 receiver = actor_names.get(str(receipt.get("receiver_actor_id") or ""), "历史接收者")
                 note = str(receipt.get("keeper_note") or "")
-                details = (f"（已核实 NPC 回报）<p>仅 Keeper：{escape(reporter)} → {escape(receiver)}"
+                details = (f"（人物带回的消息）<p>只给主持人看：{escape(reporter)} → {escape(receiver)}"
                            f" · {escape(note)}</p>")
-            records.append(f"<li>{title}：已由 Keeper 确认实际结果{details}</li>")
+            records.append(f"<li>{title}：已经发生{details}</li>")
             continue
         legacy = beat.beat_id in session.progress_state.completed_beats
-        status = "旧记录待人工复核" if legacy else "尚待实际结果确认"
+        status = "以前标过完成，等你确认" if legacy else "等你确认结果"
         disabled = " disabled" if beat.beat_id not in available else ""
         if disabled:
-            status = "前序调查尚未完成"
+            status = "前面的调查还没完成"
         if outcome is not None:
             scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
             reporter_available = keeper_outcome_reporter_available(session, outcome)
@@ -121,9 +121,9 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             evidence_groups = (witnesses,)
             if not witnesses:
                 if not disabled and reporter_available:
-                    status = "无调查员在场，可核实 NPC 回报"
+                    status = "没有调查员在场，可以由人物带回消息"
                 else:
-                    status = "该场景没有在场调查员"
+                    status = "那里没有调查员"
                     disabled = " disabled"
             pending_count = pending_by_scene[outcome.scene_id]
             personal_note = ""
@@ -132,23 +132,23 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 evidence_groups = (scene_seats,)
                 missing = scene_seats - personal_pending[outcome.scene_id]
                 if not scene_seats:
-                    status = "等待真人调查员到场"
+                    status = "等待玩家到场"
                     disabled = " disabled"
                 elif missing:
-                    status = f"等待现场小组声明（{len(scene_seats) - len(missing)}/{len(scene_seats)}）"
+                    status = f"等在场的人写行动（{len(scene_seats) - len(missing)}/{len(scene_seats)}）"
                     disabled = " disabled"
                 else:
-                    status = "现场小组已逐人提交，请核对并勾选"
+                    status = "每个人都交了，请勾选"
                     pending_note_names = "、".join(escape(actor_names[actor]) for actor in sorted(scene_seats))
                     personal_note = f"<p>接收人：{pending_note_names}</p>"
             elif outcome.requires_all_player_declarations and not disabled:
                 evidence_groups = (human_seats,)
                 missing = human_seats - (personal_pending[outcome.scene_id] & witnesses)
                 if not human_seats or missing:
-                    status = f"等待所有真人调查员到场并声明（{len(human_seats) - len(missing)}/{len(human_seats)}）"
+                    status = f"等所有人到场并写下行动（{len(human_seats) - len(missing)}/{len(human_seats)}）"
                     disabled = " disabled"
                 else:
-                    status = "逐人核对同意后，一起勾选每人的声明"
+                    status = "每个人都同意后，一起勾选他们的行动"
             elif outcome.requires_player_declaration and not disabled:
                 group = outcome.personal_ending_group
                 candidates = personal_pending[outcome.scene_id]
@@ -158,17 +158,17 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                         if a.actor_id in witnesses and (a.actor_id, group) not in personal_choices
                         and is_authenticated_player_declaration(session, a) and matches_decision(session, a, outcome)
                     }
-                    status = "个人结局：只勾选本人声明、私下发送" if candidates else "没有待确认个人结局的声明"
+                    status = "个人结局：只勾选他的行动，私下发送" if candidates else "没有要写个人结局的行动"
                     if any(p.decision_group == group for p in session.scenario.timed_plot):
                         status = "等待本人从私下遭遇回应"
                         if candidates:
                             status = "可单独确认：" + "、".join(escape(actor_names[a]) for a in sorted(candidates))
                     disabled = "" if candidates else " disabled"
                 elif not personal_pending[outcome.scene_id]:
-                    status = "等待在场玩家本人提交声明"
+                    status = "等在场的玩家写行动"
                     disabled = " disabled"
                 else:
-                    status = "须关联一条在场玩家声明"
+                    status = "要选一条在场玩家的行动"
                 evidence_groups = tuple({actor} for actor in candidates)
             evidence_note = ""
             if outcome.required_evidence_clue_ids:
@@ -186,13 +186,13 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 )
                 report_selectable = report_selectable and remote_ready
                 if not local_ready and remote_ready and beat.beat_id in available:
-                    status = "现场证据不足，可核实接收者掌握证据的 NPC 回报"
+                    status = "在场的人证据不够，可以由知道证据的人物带回消息"
                     disabled = ""
                 elif not disabled and not local_ready and not remote_ready:
-                    status = "参与确认的调查员尚未掌握全部必要证据"
+                    status = "参与的调查员还没有集齐证据"
                     disabled = " disabled"
                 label = escape("、".join(clue_titles[key] for key in outcome.required_evidence_clue_ids))
-                evidence_note = f"<p>必要证据（仅 Keeper）：{label}。模糊提示或未传达的异地证据不计。</p>"
+                evidence_note = f"<p>必要证据（只有主持人看得到）：{label}。只有一点眉目的，或还没传过来的，不算。</p>"
             if deadline_blocker:
                 status = deadline_blocker
                 disabled = " disabled"
@@ -210,32 +210,28 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     and receipt.beat_id == beat.beat_id
                 )
                 personal_note = f"<p>个人结局组：{escape(outcome.personal_ending_group)}（不影响全队结局）。"
-                personal_note += f"本分支已确认：{escape(actors)}。</p>" if actors else "</p>"
-            pending_note = f"<p>本场景 {pending_count} 条待裁定声明</p>" if pending_count else ""
+                personal_note += f"已经发生：{escape(actors)}。</p>" if actors else "</p>"
+            pending_note = f"<p>本场景 {pending_count} 条行动等你处理</p>" if pending_count else ""
             if outcome.requires_all_player_declarations:
-                pending_note += ("<p>全队共同决定：一人提出不代表全队。请读原声明，确认每名真人玩家选择相同，"
-                                 "再逐人勾选。如果有人要留下，请分别处理个人行动，不确认这个结果。</p>")
+                pending_note += ("<p>全队的决定：每位玩家都同意才算。逐个勾选；有人不同意就别选这个结果。</p>")
             if outcome.requires_scene_player_declarations:
-                pending_note += ("<p>现场小组：逐人核对并各勾选一条相关声明，只向这些调查员发送结果。"
-                                 "未勾选的声明仍保留；其他地点的行动和信息不会一并结算。</p>")
+                pending_note += ("<p>每人勾选一条行动，结果只发给他们。</p>")
                 if beat.beat_id not in confirmed:
                     pending_note += _joint_reminder(session, beat.beat_id)
             if outcome.requires_player_declaration and not disabled:
-                pending_note += "<p>现场确认只裁定选中的一条；同场其他声明仍待处理。需要同步 NPC 结果时请另行核对。</p>"
+                pending_note += "<p>只处理选中的这条行动。</p>"
             if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):
                 pending_note += (
-                    "<p>另一地点的冲突仍在继续。此处只可向现场调查员确认本地结果，"
-                    "不推进战斗或追逐。异地且仅针对一人的私密检定可继续等候；本地检定仍须处理。"
-                    "跨组传达、同步 NPC 或整局结案需等冲突结束。</p>"
+                    "<p>另一边还在打。这里只能处理这边的事，结局要等那边打完。</p>"
                 )
             reporter_note = (
-                f"<p>指定回报人：{escape(npc_names[outcome.reporter_npc_id])}"
-                f" · {'在结果发生地' if reporter_available else '不在结果发生地或无法回报'}</p>"
+                f"<p>由谁带回：{escape(npc_names[outcome.reporter_npc_id])}"
+                f" · {'在结果发生地' if reporter_available else '不在那里，或者没法回报'}</p>"
                 if outcome.reporter_npc_id is not None else ""
             )
             records.append(f"<li><strong>{title}</strong> · {escape(scene.title)} · {status}"
                            f"{deadline_note}{evidence_note}{pending_note}{personal_note}{reporter_note}"
-                           f"<p>仅 Keeper 确认依据：{escape(outcome.keeper_note)}</p></li>")
+                           f"<p>依据（只有主持人看得到）：{escape(outcome.keeper_note)}</p></li>")
         options.append(
             f'<option value="{escape(beat.beat_id, quote=True)}"{disabled}>'
             f"{title} · {status}</option>"
@@ -243,10 +239,10 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
     controls = ""
     if len(options) > 1:
         controls = f"""
-          <label>要确认的重大剧情结果（可选）
+          <label>发生了哪件大事（可选）
             <select name="confirmed_beat_id">{''.join(options)}</select>
           </label>
-          <label class="checkbox-row"><input type="checkbox" name="beat_outcome_confirmed" value="true" /> 我已核对实际行动与结果，确认所选节点已经完成，而不只是发现相关线索</label>
+          <label class="checkbox-row"><input type="checkbox" name="beat_outcome_confirmed" value="true" /> 这件事真的做完了，不只是发现了线索</label>
         """
         if report_option_present:
             receivers = "".join(
@@ -255,30 +251,24 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             )
             controls += f"""
               <details>
-                <summary>核实 NPC 异地回报（仅在所选结果允许时使用）</summary>
-                <p class="helper">只核实指定 NPC 从现场回报的实际结果。先处理结果发生地的待办，再勾选接收地的待办；正文须发给接收者，扩大范围仍需单独确认。不移动调查员或 NPC。</p>
+                <summary>由人物带回消息（有些结果允许这样）</summary>
+                <p class="helper">由人物从现场带回的结果。</p>
                 <label>实际接到回报的调查员<select name="beat_report_receiver"><option value="">未使用回报</option>{receivers}</select></label>
-                <label>核实经过（仅 Keeper）<textarea name="beat_report_note" maxlength="600" rows="3"></textarea></label>
-                <label class="checkbox-row"><input type="checkbox" name="beat_report_confirmed" value="true" /> 我已核对指定 NPC 的现场回报及接收者</label>
+                <label>消息怎么来的（只有主持人看得到）<textarea name="beat_report_note" maxlength="600" rows="3"></textarea></label>
+                <label class="checkbox-row"><input type="checkbox" name="beat_report_confirmed" value="true" /> 回报的人和收件人都对</label>
               </details>
             """
         pressure = scenario_pressure(session)
         if pressure is not None and pressure.expired and pressure.outcome_timing is None:
             controls += """
-              <p class="helper">救援窗口已过：不能把求救线索或原有方案当作及时救援。请在叙事中记录真实补救结果。</p>
-              <label>逾时补救与代价说明（仅 Keeper 可见）<textarea name="beat_outcome_override_reason" maxlength="600"></textarea></label>
-              <label class="checkbox-row"><input type="checkbox" name="beat_outcome_override_confirmed" value="true" /> 我确认已实际完成逾时补救，且在叙事中说明经过与代价；不是自动无代价成功</label>
+              <p class="helper">已经来不及救了。请写清后来怎么补救。</p>
+              <label>过了时间怎么补救、付出什么代价（只有主持人看得到）<textarea name="beat_outcome_override_reason" maxlength="600"></textarea></label>
+              <label class="checkbox-row"><input type="checkbox" name="beat_outcome_override_confirmed" value="true" /> 玩家补救了，经过和代价都写在叙述里</label>
             """
-    scene_help = (
-        '<p class="helper">指定场景的结果只核对本场景的待裁定声明。请按地点选择；其他场景的声明保持待处理，整局结案前仍须处理完。</p>'
-        if has_scene_outcomes else ""
-    )
     return f"""
       <fieldset id="keeper-beat-outcomes">
-        <legend>重大剧情结果确认</legend>
-        <p class="helper">发现线索不代表已完成对应行动，例如听到求救信号不代表已经救出失踪者。请在下方正式叙事中写明实际经过与结果，再选择节点并单独确认；AI 草稿和公开线索不会代替这次决定。</p>
-        <p class="helper">确认会完成对应剧情节点与模组预设的后续条件，但不会自动移动 NPC、改变人物数值或公开未选择的私密内容。可在本次叙事中单独确认同步 NPC 结果，也可使用 NPC 控件另行核对。</p>
-        {scene_help}
+        <legend>剧情大事</legend>
+        <p class="helper">发现线索不等于做完了这件事：听到求救，不等于已经救出人。</p>
         {f'<ul class="meta-list">{"".join(records)}</ul>' if records else ''}
         {controls}
       </fieldset>

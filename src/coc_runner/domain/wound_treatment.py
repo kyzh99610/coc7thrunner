@@ -14,6 +14,7 @@ from coc_runner.domain.dice import RollOutcome, evaluate_d100_roll
 WOUND_TREATMENT_RECEIPT = "keeper_wound_treatment_receipt"
 TreatmentMethod = Literal["first_aid", "medicine", "stability_check"]
 METHOD_LABELS = {"first_aid": "急救", "medicine": "医学", "stability_check": "临时稳定复查"}
+ACTION_LABELS = {"first_aid": "急救", "medicine": "治疗", "stability_check": "检查伤势"}
 RULE_REFERENCE = "COC7th核心规则书v1.2.1.pdf · p46、p51、p95–96；房规 8.3"
 
 
@@ -83,77 +84,77 @@ def plan_wound_treatment(
 ) -> TreatmentPlan:
     """Use table time, never wall time, and reject invalid work before any dice."""
     if dead or hp < 0 or hp > maximum:
-        raise ValueError("当前生命状态不允许治疗。")
+        raise ValueError("他现在的状态不能这样治疗。")
     if not timing_confirmed:
-        raise ValueError("请由 Keeper 明确确认游戏内时间和完整治疗过程。")
+        raise ValueError("请由主持人确认剧情时间和完整治疗过程。")
     if cooperative_first_aid and (method != "first_aid" or pushed):
-        raise ValueError("同时协作仅用于急救，不能与推动混用。")
+        raise ValueError("两人一起只能用在急救上，也不能和孤注一掷一起用。")
     if state.temporary_hit_point and hp != 1:
-        raise ValueError("临时生命标记与当前 HP 不一致，请先由 Keeper 明确裁定伤势。")
+        raise ValueError("伤势记录对不上，请主持人先处理伤势。")
     age = injury_age_minutes
     if state.injured_game_minute is not None and game_minute is not None:
         age = game_minute - state.injured_game_minute
         if age < 0 or (injury_age_minutes is not None and injury_age_minutes != age):
-            raise ValueError("伤势时间与游戏时钟不一致，不能改写受伤时间。")
+            raise ValueError("伤势时间与剧情时间不一致，不能改写受伤时间。")
         same_day = (game_minute - treatment_minutes) // 1440 == state.injured_game_minute // 1440
     if method == "stability_check":
         if not state.temporary_hit_point or not state.needs_medical_care or pushed:
-            raise ValueError("当前没有需要按小时复查的临时急救稳定状态。")
+            raise ValueError("现在没有需要按小时复查的临时急救稳定状态。")
         elapsed = stability_elapsed_minutes
         if game_minute is not None and state.stabilized_game_minute is not None:
             elapsed = game_minute - state.stabilized_game_minute
         if elapsed is None or elapsed < state.stability_checked_elapsed_minutes + 60:
-            raise ValueError("尚未经过一个新的完整小时，不能重复稳定复查。")
+            raise ValueError("要再过一个小时才能检查伤势。")
         return TreatmentPlan(method, CheckDifficulty.REGULAR, age, game_minute, state.stability_checked_elapsed_minutes + 60)
     if age is None or age < 0:
-        raise ValueError("旧伤势没有时间锚点，请由 Keeper 确认距受伤的游戏内分钟数。")
+        raise ValueError("不知道这处伤是什么时候受的，请填受伤后过了多少分钟。")
     if hp >= maximum:
-        raise ValueError("当前 HP 已满，不需要治疗。")
+        raise ValueError("生命是满的，不用治疗。")
     if treatment_minutes > age:
-        raise ValueError("声明的治疗时间超过受伤后已经过的时间。")
+        raise ValueError("治疗用的时间比受伤到现在还长，请改短一点。")
     if pushed:
         if not getattr(state, method + "_attempted"):
-            raise ValueError("尚无失败治疗，不能把首次尝试标为推动。")
+            raise ValueError("还没有失败过，不能孤注一掷。")
         if any(record.method == method and record.pushed for record in state.history):
-            raise ValueError("本次伤势的该项治疗已推动过，不能无限推动重试。")
+            raise ValueError("这种治疗已经孤注一掷过了，不能再试。")
     if method == "first_aid":
         if age > 60 and not dying:
-            raise ValueError("有效急救须在受伤一小时内完成；逾时请使用医学或人工裁定。")
+            raise ValueError("受伤超过一小时，急救没用了，请用医学。")
         if state.first_aid_succeeded and not dying:
-            raise ValueError("本次伤势已经接受过成功急救，不能重复恢复 HP。")
+            raise ValueError("这次的伤已经急救过了。")
         if cooperative_first_aid:
             attempts = [record for record in state.history if record.method == "first_aid"]
             if (len(attempts) != 1 or attempts[0].success or attempts[0].pushed
                     or not caregiver_actor_id or attempts[0].caregiver_actor_id == caregiver_actor_id
                     or attempts[0].game_minute != game_minute
                     or (game_minute is None and attempts[0].injury_age_minutes != age)):
-                raise ValueError("协作急救须是同一游戏时点第二名不同治疗者，不能重复或补做旧尝试。")
+                raise ValueError("要另一个人同时帮忙，而且只能帮一次。")
         if state.first_aid_attempted and not dying and not pushed and not cooperative_first_aid:
-            raise ValueError("普通急救再次尝试须由 Keeper 明确确认推动及风险。")
+            raise ValueError("再试一次急救算孤注一掷，请先说好失败会怎样。")
         if pushed and dying:
-            raise ValueError("濒死抢救重试不是推动检定；须先由 Keeper 确认上一轮仍存活。")
+            raise ValueError("请先确认他撑过了上一轮。")
         difficulty = CheckDifficulty.REGULAR
     else:
         if dying:
-            raise ValueError("濒死须先用急救稳定，医学不能替代抢救。")
+            raise ValueError("濒死要先用急救稳定，医学不能替代抢救。")
         if treatment_minutes < 60 or same_day is None:
-            raise ValueError("医学须完成至少一小时治疗，并确认是否在受伤当天开始。")
+            raise ValueError("医学治疗至少一小时，还要选是不是受伤当天开始的。")
         if state.medicine_succeeded:
-            raise ValueError("本次伤势已经接受过成功医学治疗，不能重复恢复 HP。")
+            raise ValueError("这次的伤已经治疗过了。")
         if state.medicine_attempted and not pushed:
-            raise ValueError("医学再次尝试须明确确认推动及风险。")
+            raise ValueError("再试一次医学算孤注一掷，请先说好失败会怎样。")
         if state.last_medicine_game_minute is not None and game_minute is not None:
             if game_minute - treatment_minutes < state.last_medicine_game_minute:
-                raise ValueError("这段医学治疗时间已经结算，请先完成新的疗程。")
+                raise ValueError("这段治疗时间已经算过了，要重新治疗。")
         elif state.last_medicine_injury_age_minutes is not None:
             if age - treatment_minutes < state.last_medicine_injury_age_minutes:
-                raise ValueError("这段医学治疗时间已经结算，请先完成新的疗程。")
+                raise ValueError("这段治疗时间已经算过了，要重新治疗。")
         if state.temporary_hit_point and game_minute is not None and state.stabilized_game_minute is not None:
             if game_minute - treatment_minutes < state.stabilized_game_minute:
-                raise ValueError("须先完成急救稳定，再完整进行医学治疗。")
+                raise ValueError("要先完成急救稳定，再完整进行医学治疗。")
         elif state.temporary_hit_point and state.stabilized_injury_age_minutes is not None:
             if age - treatment_minutes < state.stabilized_injury_age_minutes:
-                raise ValueError("须先完成急救稳定，再完整进行医学治疗。")
+                raise ValueError("要先完成急救稳定，再完整进行医学治疗。")
         difficulty = CheckDifficulty.REGULAR if same_day else CheckDifficulty.HARD
     return TreatmentPlan(method, difficulty, age, game_minute, None)
 
@@ -180,7 +181,7 @@ def resolve_wound_treatment(
         if healing_roll is None or not 1 <= healing_roll <= 3:
             raise ValueError("成功医学须提供 1D3 治疗出目。")
     elif healing_roll is not None:
-        raise ValueError("只有成功医学可以附带治疗骰，失败不会凭空回血。")
+        raise ValueError("治疗成功才能掷恢复骰。")
     after, temporary, needs_care, dying_after, wake = hp, state.temporary_hit_point, state.needs_medical_care, dying, False
     if plan.method == "stability_check":
         if not success:

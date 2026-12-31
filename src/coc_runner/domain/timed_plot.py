@@ -46,9 +46,9 @@ class _TrackBranch(BaseModel):
     def track(self, specs: Sequence[ScenarioTrack]) -> ScenarioTrack:
         spec = next((item for item in specs if item.key == self.track_key), None)
         if spec is None:
-            raise ValueError(f"固定事件分支引用了未填写的{self.label}。")
+            raise ValueError(f"定时事件分支引用了未填写的{self.label}。")
         if self.threshold > spec.maximum:
-            raise ValueError(f"固定事件分支的阈值不能超过{self.label}上限。")
+            raise ValueError(f"定时事件分支的阈值不能超过{self.label}上限。")
         return spec
 
     def note_for(self, value: int) -> str:
@@ -56,7 +56,7 @@ class _TrackBranch(BaseModel):
 
 
 class TimedTrackBranch(_TrackBranch):
-    label = "个人计量"
+    label = "个人计数"
 
     def current_value(self, session: SessionState, actor: str) -> int:
         source = session.scenario.authoring_source
@@ -65,7 +65,7 @@ class TimedTrackBranch(_TrackBranch):
 
 
 class TimedSharedBranch(_TrackBranch):
-    label = "全桌计量"
+    label = "全桌计数"
 
 
 class TimedPlotPlan(BaseModel):
@@ -94,15 +94,15 @@ class TimedPlotPlan(BaseModel):
     @model_validator(mode="after")
     def private_branch(self) -> Self:
         if self.decision_group and (not self.individual_narration or not self.scene_id):
-            raise ValueError("个人抉择须选定地点并勾选逐人私下发布。")
+            raise ValueError("私下问抉择，要选一个地点，并勾“一个一个私下告诉在场的人”。")
         if self.additional_decision_scene_ids and not self.decision_group:
-            raise ValueError("只有关联个人抉择的事件可以增加分队地点。")
+            raise ValueError("先填“对应哪一组个人结局”，才能加别的地点。")
         if len(set(self.delivery_scenes)) != len(self.delivery_scenes):
-            raise ValueError("个人抉择的分队地点不能重复或包含主场景。")
+            raise ValueError("分头行动的地点有重复。")
         if self.memory_question and not self.individual_narration:
-            raise ValueError("私人伏笔只能用于逐人私下发布的事件。")
+            raise ValueError("开场问的小事，只能配“一个一个私下告诉在场的人”。")
         if self.track_branch and not self.individual_narration:
-            raise ValueError("按个人计量分支的固定事件必须勾选逐人私下发布。")
+            raise ValueError("按个人计数给提示，要勾“一个一个私下告诉在场的人”。")
         return self
 
 
@@ -114,15 +114,15 @@ def validate_decision_groups(
     if not linked:
         return
     if len({p.decision_group for p in linked}) != len(linked):
-        raise ValueError("同一组个人结局只能关联一次个人抉择。")
+        raise ValueError("同一组个人结局只能问一次。")
     rows = list(outcomes)
     times = {p.plan_id: (p.game_day, p.minute_of_day) for p in plans}
     for plan in linked:
         branches = [(scene, deadline) for group, scene, deadline in rows if group == plan.decision_group]
         if {scene for scene, _ in branches} != set(plan.delivery_scenes):
-            raise ValueError("个人抉择须关联已填写的个人结局组，且各发布地点与该组分支的地点须完全对应。")
+            raise ValueError("私下问的抉择要对应一组写好的个人结局，两边的地点也要一样。")
         if any(key in times and times[key] <= times[plan.plan_id] for _, key in branches if key):
-            raise ValueError("个人抉择须安排在关联分支的截止时间之前。")
+            raise ValueError("私下问抉择的时间，要早于那组结局的期限。")
 
 
 def private_plot_scopes(
@@ -134,7 +134,7 @@ def private_plot_scopes(
 
 def validate_memory_prompt(plans: Sequence[TimedPlotPlan]) -> None:
     if sum(bool(p.memory_question) for p in plans) > 1:
-        raise ValueError("每人每案只问一件小事，私人伏笔只能关联一次。")
+        raise ValueError("整个剧本只能有一件定时事件在开场时问小事。")
 
 
 def branch_scopes(plans: Sequence[TimedPlotPlan]) -> dict[str, tuple[TimedTrackBranch | None, TimedSharedBranch | None, bool, str | None]]:
@@ -149,10 +149,10 @@ def validate_timed_plot_plans(
     shared_tracks: Sequence[ScenarioSharedTrack] = (),
 ) -> None:
     if len({plan.plan_id for plan in plans}) != len(plans):
-        raise ValueError("固定事件编号不能重复。")
+        raise ValueError("定时事件编号不能重复。")
     validate_memory_prompt(plans)
     if any(scene not in scene_ids for plan in plans for scene in plan.delivery_scenes):
-        raise ValueError("固定事件引用了未填写的场景。")
+        raise ValueError("定时事件发生的地方还没写。")
     for plan in plans:
         if plan.track_branch:
             plan.track_branch.track(tracks)
@@ -191,20 +191,20 @@ class TimedPlotEntry(TimedPlotPlan):
     @model_validator(mode="after")
     def consistent_receipt(self) -> Self:
         if (self.status == "pending") != (self.resolution_event_id is None):
-            raise ValueError("固定事件的处理状态与回执不一致。")
+            raise ValueError("定时事件的处理状态与记录不一致。")
         if set(self.track_at_delivery) != (set(self.personal_receipts) if self.track_branch else set()):
-            raise ValueError("固定事件的发布时计量与个人回执不一致。")
+            raise ValueError("定时事件的发布时计数与个人记录不一致。")
         if (set(self.decision_locations) != (set(self.personal_receipts) if self.additional_decision_scene_ids else set())
                 or any(place not in self.delivery_scenes for place in self.decision_locations.values())):
-            raise ValueError("个人抉择的地点与接收回执不一致。")
+            raise ValueError("个人抉择的地点与接收记录不一致。")
         delivered = self.status == "narrated" or bool(self.personal_receipts)
         if (self.shared_at_delivery is not None) != (self.shared_branch is not None and delivered):
-            raise ValueError("固定事件的全桌计量与发布记录不一致。")
+            raise ValueError("定时事件的全桌计数与发布记录不一致。")
         receipts = set(self.personal_receipts.values())
         if (len(receipts) != len(self.personal_receipts) or (receipts and not self.individual_narration)
                 or (self.individual_narration and self.status == "narrated" and self.resolution_event_id not in receipts)
                 or (self.status == "skipped" and self.resolution_event_id in receipts)):
-            raise ValueError("个人固定事件的处理状态与接收回执不一致。")
+            raise ValueError("个人定时事件的处理状态与接收记录不一致。")
         return self
 
 

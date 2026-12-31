@@ -28,7 +28,7 @@ def record_pending_attack_cancellation(service: SessionService, session_id: str,
     now = datetime.now(timezone.utc)
     event = SessionEvent(event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id,
         actor_type=ActorType.KEEPER, visibility_scope=source.visibility_scope, visible_to=list(source.visible_to),
-        text=f'Keeper 撤回了 {pending.actor_display_name} 对 {pending.target_npc_display_name} 尚未掷骰的攻击声明；原声明和历史仍保留，未消耗新资源，也未返还已使用的行动或 AP。',
+        text=f'主持人收回了{pending.actor_display_name}对{pending.target_npc_display_name}的攻击，没有掷骰。用掉的行动不会退回来。',
         structured_payload={'control_type': CANCELLATION_RECEIPT, 'source_declaration_event_id': source.event_id,
             'context_kind': request.context_kind, 'attack_kind': request.attack_kind, 'actor_id': request.actor_id,
             'target_npc_id': request.target_npc_id, 'dice_rolled': False, 'resources_refunded': False},

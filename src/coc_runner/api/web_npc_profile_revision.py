@@ -28,19 +28,19 @@ def npc_profile_href(session_id: str, npc_id: str) -> str:
 
 async def read_profile_form(request: Request) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用主持人的人物资料表单。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 32 * 1024:
-            raise ValueError("人物资料内容过长，未保存。")
+            raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     try:
         pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict", max_num_fields=48)
     except (UnicodeError, ValueError) as exc:
-        raise ValueError("人物资料编码或字段数量无效，未保存。") from exc
+        raise ValueError("这次没有保存。请刷新页面再试。") from exc
     if (len({key for key, _ in pairs}) != len(pairs)
             or any(key not in LIMITS or len(value) > LIMITS[key] for key, value in pairs)):
-        raise ValueError("人物资料含重复、不支持或过长字段，未保存。")
+        raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     return dict(pairs)
 
 
@@ -48,7 +48,7 @@ def profile_request(values: Mapping[str, str]) -> KeeperNpcProfileRequest:
     profile = parse_npc_profile_fields({key: values.get(f"npc_1_{key}", "").strip()
                                         for key in NPC_COMBAT_FIELDS}, 1)
     if profile is None:
-        raise ValueError("请填写并启用战斗资料；本页不能删除既有资料。")
+        raise ValueError("请填好战斗资料。已有的资料不能删掉。")
     return KeeperNpcProfileRequest(
         operator_id=values.get("operator_id", ""),
         expected_state_version=int(values.get("expected_state_version") or 0),
@@ -65,7 +65,7 @@ def render_keeper_npc_profile(
 ) -> str:
     npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)
     if npc is None:
-        raise LookupError("本团没有这个 NPC，不会新建同名替身。")
+        raise LookupError("没有找到这个人物。")
     runtime = session.canonical_state.npc_runtime.get(npc_id) if session.canonical_state else None
     title = f"{npc.name} · 战斗资料"
     back = f"/app/sessions/{quote(session.session_id, safe='')}/keeper#keeper-tools-npcs"
@@ -85,38 +85,35 @@ def render_keeper_npc_profile(
                 and payload.get("npc_id") == npc_id and audit is not None and audit.actor_id == event.actor_id):
             before, after = payload.get("runtime_before") or {}, payload.get("runtime_after") or {}
             receipt = (f'<section class="feedback-panel" id="npc-profile-receipt"><h2>人物资料已保存</h2>'
-                       '<p>这是当时的只读回执，刷新不会再次保存；下方表单显示最新资料。</p>'
-                       f'<p>HP：{escape(str(before.get("current_hit_points", "未登记")))} → '
-                       f'{escape(str(after.get("current_hit_points", "未登记")))}</p>'
-                       f'<p>Keeper 依据：{escape(str(payload.get("reason") or ""))}</p></section>')
+                       '<p>下方表单显示最新资料。</p>'
+                       f'<p>生命：{escape(str(before.get("current_hit_points", "没有记录")))} → '
+                       f'{escape(str(after.get("current_hit_points", "没有记录")))}</p>'
+                       f'<p>主持人依据：{escape(str(payload.get("reason") or ""))}</p></section>')
         else:
-            receipt = '<p class="notice">这条回执已不在本局有效记录中，可能已回滚；没有重新应用资料。</p>'
+            receipt = '<p class="notice">这条记录已经不在了，以现在的状态为准。</p>'
     blocker = profile_revision_blocker(session)
     if runtime is None:
-        blocker = "原人物运行状态缺失，不能猜测初始化；请核对存档。"
-    resources = (f'<p>当前已保存 HP：{runtime.current_hit_points if runtime.current_hit_points is not None else "未登记"} / {runtime.max_hit_points if runtime.max_hit_points is not None else "未登记"}；'
-                 f'装填 / 备用：{runtime.firearm_loaded_ammo if runtime.firearm_loaded_ammo is not None else "未登记"} / '
-                 f'{runtime.firearm_reserve_ammo if runtime.firearm_reserve_ammo is not None else "未登记"}。'
-                 '这些是当前资源，不是下方枪械初始配置；保存不会回满、补弹或清除故障。</p>') if runtime else ''
+        blocker = "这个人物的状态不见了，请检查存档。"
+    resources = (f'<p>现在的生命：{runtime.current_hit_points if runtime.current_hit_points is not None else "没有记录"} / {runtime.max_hit_points if runtime.max_hit_points is not None else "没有记录"}；'
+                 f'装填 / 备用：{runtime.firearm_loaded_ammo if runtime.firearm_loaded_ammo is not None else "没有记录"} / '
+                 f'{runtime.firearm_reserve_ammo if runtime.firearm_reserve_ammo is not None else "没有记录"}。这是现在的情况，保存不会补满。</p>') if runtime else ''
     form = f'<p class="notice">{escape(blocker)}</p>' if blocker else f'''
       <form class="form-stack" method="post" action="{escape(npc_profile_href(session.session_id, npc_id), quote=True)}">
         <input type="hidden" name="operator_id" value="{escape(session.keeper_id, quote=True)}" />
         <input type="hidden" name="expected_state_version" value="{escape(str(values.get('expected_state_version', session.state_version) if values is not None else session.state_version), quote=True)}" />
         {render_npc_profile_editor(fields, 1, revision=True)}
-        {('<label>首次登记的当前生命值（可选）<input type="number" name="initial_hit_points" min="0" max="99" value="'
+        {('<label>现在的生命（可选）<input type="number" name="initial_hit_points" min="0" max="99" value="'
           + escape(values.get('initial_hit_points', '') if values else '', quote=True)
-          + '" /></label><p>留空表示你确认按体质与体型计算的满 HP；人物已受伤时请填当前值，不能超过上限。已有记录不显示此项，零 HP 不自动代表死亡。</p>') if npc.combat_profile is None else ''}
-        <label>本次核对依据（仅 Keeper）<textarea name="reason" minlength="5" maxlength="300" required>{escape(values.get('reason', '') if values else '')}</textarea></label>
-        <label class="checkbox-row"><input type="checkbox" name="profile_confirmed" value="true" required />我已核对原人物身份与本次战斗资料</label>
-        <label class="checkbox-row"><input type="checkbox" name="resources_confirmed" value="true" required />我确认首次初始化值；已有生命值、弹药、故障与伤势不重置</label>
-        <button type="submit" class="button-button">保存原 NPC 战斗资料</button>
+          + '" /></label><p>不填就按满生命算。受过伤请填现在的数值。</p>') if npc.combat_profile is None else ''}
+        <label>为什么改（只有主持人看得到）<textarea name="reason" minlength="5" maxlength="300" required>{escape(values.get('reason', '') if values else '')}</textarea></label>
+        <input type="hidden" name="profile_confirmed" value="true" />
+        <input type="hidden" name="resources_confirmed" value="true" />
+        <button type="submit" class="button-button">保存原人物战斗资料</button>
       </form>'''
-    failure = (f'<p class="notice">修改尚未保存，填写文字保留在本页；确认项必须重新勾选。'
+    failure = (f'<p class="notice">没有保存，写的字还在。再交一次就行。'
                f'<a href="{escape(npc_profile_href(session.session_id, npc_id), quote=True)}" target="_blank" rel="noopener">'
-               '在新页核对最新资料（保留本页文字）</a>。不会自动更新旧版本或再次提交。</p>') if values is not None else ''
-    return (f'<section class="surface"><p class="eyebrow">仅 Keeper · 原人物资料</p><h1>{escape(title)}</h1>'
-            '<p>为临场冲突补齐或修正资料，不新建同名 NPC，不改变所在地、态度、知情范围或旧记录。'
-            '数值由 Keeper 明确填写；不会自动开战、掷骰或调用 AI。枪械换装不在本页进行。</p>'
-            '<p class="helper">依据：COC7th核心规则书v1.2.1 第三章与第六章；COC七版规则空白卡.xlsx；house_rules.md §3、§8。</p>'
-            + f'<a class="button-link ghost" href="{escape(back, quote=True)}">返回 NPC 与对话</a>'
+               '在新页看最新资料</a></p>') if values is not None else ''
+    return (f'<section class="surface"><p class="eyebrow">只有主持人看得到 · 原人物资料</p><h1>{escape(title)}</h1>'
+            '<p>枪不在这里改。</p>'
+            + f'<a class="button-link ghost" href="{escape(back, quote=True)}">返回人物与对话</a>'
             + receipt + resources + failure + form + '</section>')

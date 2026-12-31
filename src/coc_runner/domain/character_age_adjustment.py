@@ -56,13 +56,13 @@ def investigator_age_adjustment_band(age: int) -> InvestigatorAgeAdjustmentBand:
         return InvestigatorAgeAdjustmentBand(4, 40, 20)
     if 80 <= age <= 89:
         return InvestigatorAgeAdjustmentBand(4, 80, 25)
-    raise ValueError("自动年龄补正只支持 15–89 岁；其他年龄须由 Keeper 手动裁定。")
+    raise ValueError("15 到 89 岁才能自动调整，其他年龄请手动改。")
 
 
 def _checked_roll(roller: Callable[[], int], *, sides: int) -> int:
     result = roller()
     if not isinstance(result, int) or isinstance(result, bool) or not 1 <= result <= sides:
-        raise ValueError(f"年龄补正骰点必须在 1–{sides} 之间。")
+        raise ValueError(f"年龄调整的骰点要在 1–{sides} 之间。")
     return result
 
 
@@ -82,9 +82,9 @@ def apply_investigator_age_adjustment(
     band = investigator_age_adjustment_band(age)
     losses = (strength_loss, constitution_loss, dexterity_loss, size_loss)
     if any(not isinstance(loss, int) or isinstance(loss, bool) or loss < 0 for loss in losses):
-        raise ValueError("年龄补正减点必须是非负整数。")
+        raise ValueError("年龄减点要填 0 或更大的整数。")
     if not 0 <= starting_luck <= 99:
-        raise ValueError("当前幸运必须在 0–99 之间。")
+        raise ValueError("幸运要在 0–99 之间。")
     if age < 20:
         valid_distribution = (
             strength_loss + size_loss == band.teenage_strength_size_loss
@@ -96,7 +96,7 @@ def apply_investigator_age_adjustment(
             and size_loss == 0
         )
     if not valid_distribution:
-        raise ValueError("年龄补正减点合计或分配属性不符合当前年龄段。")
+        raise ValueError("这个年龄段要减的点数或属性不对，请按说明重新分配。")
 
     adjusted = attributes.model_dump()
     for name, loss in (
@@ -108,7 +108,7 @@ def apply_investigator_age_adjustment(
         ("education", band.teenage_education_loss),
     ):
         if adjusted[name] - loss < 1:
-            raise ValueError(f"年龄补正后 {name} 不得低于 1；请调整原始属性或由 Keeper 裁定。")
+            raise ValueError(f"调整后 {name} 会低于 1，请先改属性。")
         adjusted[name] -= loss
 
     education_rolls: list[EducationImprovementRoll] = []

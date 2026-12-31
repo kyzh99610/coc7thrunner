@@ -58,17 +58,17 @@ def pending_attack_choices(session: SessionState) -> list[dict[str, object]]:
 
 def validate_pending_attack_cancellation(session: SessionState, request: KeeperPendingAttackCancelRequest) -> str:
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.cancel_confirmed:
-        raise ValueError('请在进行中或暂停的会话明确确认撤回未掷骰声明。')
+        raise ValueError("团进行中或暂停时才能撤回。")
     binding = PendingAttackBinding.model_validate(request.model_dump(include=set(PendingAttackBinding.model_fields)))
     matches = [choice for choice in pending_attack_choices(session) if choice['binding'] == binding.model_dump(mode='json')]
     if len(matches) != 1:
-        raise ConflictError('攻击声明或冲突轮次已经变化；没有撤回其他声明。')
+        raise ConflictError("情况变了，没有收回。请刷新再试。")
     if any(s.pending_damage_context is not None for s in session.character_states.values()):
-        raise ConflictError('请先结算已经产生的待处理伤害；撤回入口不撤销旧骰点或伤害。')
+        raise ConflictError("已经打中了，要先算伤害，不能收回。")
     field, source_type = PENDING_ATTACK_FIELDS[(request.context_kind, request.attack_kind)]
     sources = [e for e in session.timeline if e.actor_id == request.actor_id and e.created_at == request.declared_at
                and e.structured_payload.get('control_type') == source_type
                and e.structured_payload.get('target_npc_id') == request.target_npc_id]
     if len(sources) != 1:
-        raise ConflictError('无法唯一核对原始未掷骰声明，请先检查存档；没有猜测性撤回。')
+        raise ConflictError("找不到原来的攻击，没有收回。")
     return field

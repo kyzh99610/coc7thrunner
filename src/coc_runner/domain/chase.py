@@ -25,7 +25,7 @@ COC7_CHASE_CONFLICT_SHEET_REFERENCE = (
 COC7_CHASE_RANGED_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1.pdf：第七章 7.4 Part4 Conflict，"
     "追逐中的远程攻击（PDF p124）；停下射击消耗 1 点移动行动，"
-    "移动射击每次攻击额外 1 个惩罚骰，射程由 Keeper 判断"
+    "移动射击每次攻击额外 1 个惩罚骰，射程由主持人判断"
 )
 COC7_CHASE_RANGED_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx：人物卡 H38/J38 火器技能，"

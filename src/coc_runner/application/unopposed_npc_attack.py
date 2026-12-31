@@ -68,11 +68,9 @@ def resolve_unopposed_npc_attack(
     combat.pending_npc_attack = None
     combat.current_turn_action_recorded = True
     health.last_updated_at = now
-    text = (f'Keeper 确认 {target.display_name} 当前无法防御，结算 {npc.name} 的本次攻击；'
-            f'没有玩家防御选择或防御骰，{"命中" if calculation.success else "未命中"}，造成 {calculation.final_damage} 点伤害。'
-            '原有昏迷与伤势保留；严重后果及死亡仍须 Keeper 明确裁定。')
+    text = (f'{npc.name}攻击了{target.display_name}，{target.display_name}没法防御：' + (f'命中，{calculation.final_damage} 点伤害。' if calculation.success else '没打中。'))
     if request.attack_mode == 'firearm':
-        text += f' 本次实际发射 {calculation.rounds_fired} 发；目标 HP 归零或枪械故障后不再继续。'
+        text += f' 本次实际发射 {calculation.rounds_fired} 发；目标生命归零或枪械故障后不再继续。'
     public = {'control_type': UNOPPOSED_NPC_ATTACK, 'npc_id': npc.npc_id, 'target_actor_id': target.actor_id,
         'source_declaration_event_id': request.source_declaration_event_id, 'attack_mode': request.attack_mode,
         'firing_mode': request.firing_mode.value if request.attack_mode == 'firearm' else None,

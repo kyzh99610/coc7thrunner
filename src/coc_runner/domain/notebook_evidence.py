@@ -21,11 +21,11 @@ class EvidenceRelation(StrEnum):
 
 
 EVIDENCE_RELATION_LABELS = {
-    EvidenceRelation.SUPPORTS: "支持这个想法",
-    EvidenceRelation.CONTRADICTS: "与这个想法矛盾",
-    EvidenceRelation.FOLLOW_UP: "还需追问 / 核对",
+    EvidenceRelation.SUPPORTS: "这个想法是对的",
+    EvidenceRelation.CONTRADICTS: "这个想法不对",
+    EvidenceRelation.FOLLOW_UP: "还要再查",
 }
-EVIDENCE_KIND_LABELS = {"clue": "已知线索", "npc_conversation": "NPC 证言 / 约定"}
+EVIDENCE_KIND_LABELS = {"clue": "已知线索", "npc_conversation": "别人说的话"}
 
 
 class NotebookEvidenceSource(BaseModel):
@@ -110,7 +110,7 @@ def resolve_notebook_evidence(
     for selection in selections:
         source = allowed.get(selection.evidence_key)
         if source is None:
-            raise ValueError("所选依据不在你当前已知记录或这条笔记的旧依据中；请重新核对。")
+            raise ValueError("你还不知道这条依据，请重新选。")
         fields = source.model_dump(include=set(NotebookEvidenceSource.model_fields))
         result.append(NotebookEvidenceLink(**fields, relation=selection.relation))
     return result

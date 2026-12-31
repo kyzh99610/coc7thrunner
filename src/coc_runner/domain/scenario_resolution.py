@@ -29,7 +29,7 @@ from coc_runner.domain.timed_plot import TIMED_PLOT_NARRATION, TIMED_PLOT_RESOLU
 KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE = "keeper_supervised_scenario_resolution"
 EXCLUDED_OUTCOME_BLOCKER_PREFIX = "confirmed_excluded_outcome:"
 SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE = (
-    "house_rules.md · 11.1 / 11.3 结局走向必须由 Keeper 人工确认"
+    "house_rules.md · 11.1 / 11.3 结局由主持人决定"
 )
 
 

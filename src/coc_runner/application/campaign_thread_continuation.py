@@ -13,7 +13,7 @@ from coc_runner.domain.models import (
 )
 CAMPAIGN_THREAD_CONTINUATION_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1.pdf · 第10章 主持游戏"
-    "（PDF p160+ / 印刷页152+）：Keeper 负责谜题呈现、NPC 扮演与规则最终裁定"
+    "（PDF p160+ / 印刷页152+）：主持人负责谜题呈现、NPC 扮演与规则最终裁定"
 )
 CAMPAIGN_THREAD_CONTINUATION_CHARACTER_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx · 人物卡/简化卡的 HP、SAN、MP、Luck、技能、状态、资产与随身物品；"
@@ -55,7 +55,7 @@ def build_campaign_thread_continuation(
         prompt_text=(
             thread.text
             if thread.public_to_investigators
-            else "跟进一条前案 Keeper-only 未解事项（在前案续接区查看）"
+            else "跟进一条上一场只给主持人的未解事项（在上一场续接区查看）"
         ),
         source_action_id=source_action_id,
         category=CAMPAIGN_THREAD_CONTINUATION_CATEGORY,

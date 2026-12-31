@@ -42,47 +42,29 @@ def render_combat_start_selection(
         )
     return (
         f'<input type="hidden" name="combat_selection_format" value="{COMBAT_SELECTION_FORMAT}">'
-        '<fieldset><legend>加入战斗的 NPC（可多选，最多 8 名）</legend>'
-        '<p class="helper">只勾选本次实际加入的人物；不勾选则不加入 NPC。逐对核对初始距离，'
-        '不会按一位对手的距离套用全桌，也不移动人物、掷骰、扣血或使用弹药。</p>'
+        '<fieldset><legend>哪些人物参加（最多 8 名）</legend>'
+        '<p class="helper">勾选后填他和每个人之间的距离。</p>'
         + "".join(cards) + '</fieldset>'
     )
 
 
-COMBAT_START_SELECTION_SCRIPT = """
-<script>
-(() => {
-  document.querySelectorAll('[data-combat-opponent]').forEach(card => {
-    const choice = card.querySelector('[data-combat-opponent-choice]');
-    const update = () => card.querySelectorAll('[data-combat-pair-distance]').forEach(input => {
-      input.disabled = !choice.checked;
-      input.required = choice.checked;
-    });
-    choice.addEventListener('change', update);
-    update();
-  });
-})();
-</script>
-"""
-
-
 async def read_combat_start_form(request: Request) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用主持台的战斗准备表单。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 131072:
-            raise ValueError("战斗准备表单过长，尚未开战。")
+            raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     try:
         encoded = body.decode("utf-8")
         if re.search(r"%(?![0-9a-fA-F]{2})", encoded):
             raise ValueError("Invalid percent encoding")
         pairs = parse_qsl(encoded, errors="strict", keep_blank_values=True, max_num_fields=512)
     except (UnicodeError, ValueError) as exc:
-        raise ValueError("战斗准备表单编码或字段数量无效，尚未开战。") from exc
+        raise ValueError("没有开战，请刷新主持台再试。") from exc
     if len({key for key, _ in pairs}) != len(pairs) or any(len(key) > 1024 or len(value) > 600 for key, value in pairs):
-        raise ValueError("战斗准备表单含重复或过长字段，尚未开战。")
+        raise ValueError("没有开战，请检查填写的内容。")
     return dict(pairs)
 
 
@@ -92,27 +74,27 @@ def combat_start_selection(
     common = {"operator_id", "expected_state_version", "starting_actor_id"}
     if "combat_selection_format" not in form:
         if set(form) - common - {"npc_actor_id", "npc_distance_feet"}:
-            raise ValueError("战斗准备格式不一致，请重新打开主持台核对。")
+            raise ValueError("没有开战，请刷新主持台再试。")
         npc_id = form.get("npc_actor_id", "").strip()
         distance = form.get("npc_distance_feet", "").strip()
         return ([npc_id] if npc_id else [], {}, {npc_id: int(distance)} if npc_id and distance else {})
     if form["combat_selection_format"] != COMBAT_SELECTION_FORMAT:
-        raise ValueError("战斗准备格式已变化，请重新打开主持台核对。")
+        raise ValueError("没有开战，请刷新主持台再试。")
     actor_ids = investigators_at_scene(session)
     npc_ids = [npc.npc_id for npc in session.scenario.npcs]
     valid = common | {"combat_selection_format"}
     valid.update(NPC_FIELD_PREFIX + npc_id for npc_id in npc_ids)
     valid.update(combat_distance_field(actor_id, npc_id) for actor_id in actor_ids for npc_id in npc_ids)
     if set(form) - valid:
-        raise ValueError("战斗准备含未知人物、距离或混用字段，尚未开战。")
+        raise ValueError("没有开战，请检查人物和距离。")
     selected = [npc_id for npc_id in npc_ids if NPC_FIELD_PREFIX + npc_id in form]
     if len(selected) > 8 or any(form[NPC_FIELD_PREFIX + npc_id] != "true" for npc_id in selected):
-        raise ValueError("请明确勾选本次加入的 NPC，一次最多 8 名。")
+        raise ValueError("请勾选加入的人物，最多 8 名。")
     matrix: dict[str, dict[str, int]] = {}
     for actor_id in actor_ids:
         for npc_id in selected:
             raw = form.get(combat_distance_field(actor_id, npc_id), "").strip()
             if not re.fullmatch(r"[0-9]{1,5}", raw) or not 0 <= int(raw) <= 12000:
-                raise ValueError("请逐对填写所选人物的初始距离（0-12000 英尺整数），尚未开战。")
+                raise ValueError("没有开战。请填每一对人物的距离（0–12000 英尺）。")
             matrix.setdefault(actor_id, {})[npc_id] = int(raw)
     return selected, matrix, {}

@@ -22,7 +22,7 @@ def record_keeper_wound_consciousness(
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     version = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     if not request.check_confirmed:
-        raise ValueError('请先确认本次重伤意识检定；没有掷骰或改变伤势。')
+        raise ValueError("没有掷骰，请再确认一次。")
     prompt = validate_consciousness_check(session, actor_id, request.prompt_id)
     target = service._get_participant(session, actor_id, language=language)
     state = session.character_states[actor_id]
@@ -36,8 +36,8 @@ def record_keeper_wound_consciousness(
         state, heavy_wound=True, unconscious=unconscious, dying=False, stable=unconscious,
         rescue_window_open=False, death_confirmed=False, current_time=now,
     )
-    result = '陷入昏迷，仍需照护' if unconscious else '保持清醒，仍处于重伤状态'
-    text = f'{target.display_name}重伤意识检定：体质 {roll.total}/{roll.target}，{result}。HP 仍为 {state.current_hit_points}，没有治疗、额外伤害或死亡判定。'
+    result = '昏过去了' if unconscious else '撑住了，没有昏倒'
+    text = f'{target.display_name}重伤后的体质检定：{roll.total}/{roll.target}，{result}。'
     event = SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE, visible_to=[actor_id],

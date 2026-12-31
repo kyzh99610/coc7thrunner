@@ -50,16 +50,16 @@ class ImportedCharacterReviewDraft(BaseModel):
     @classmethod
     def validate_skill_names(cls, value: dict[str, int]) -> dict[str, int]:
         if any(not key.strip() or len(key) > 80 for key in value):
-            raise ValueError("技能名须为 1–80 个字符。")
+            raise ValueError("技能名要在 80 个字以内。")
         if len({key.strip() for key in value}) != len(value):
-            raise ValueError("不能重复填写同一技能。")
+            raise ValueError("同一项技能只能写一次。")
         return {key.strip(): score for key, score in value.items()}
 
     @field_validator("starting_inventory")
     @classmethod
     def validate_inventory(cls, value: list[str]) -> list[str]:
         if any(not item.strip() or len(item) > 200 for item in value):
-            raise ValueError("每项装备须为 1–200 个字符。")
+            raise ValueError("每件物品要在 200 个字以内。")
         return [item.strip() for item in value]
 
 
@@ -79,7 +79,7 @@ def require_imported_character(source: KnowledgeSourceState) -> CharacterSheetEx
         or source.character_sheet_extraction is None
         or source.character_sheet_review is None
     ):
-        raise ValueError("只能复核已提取的 XLSX 人物卡；手动创建的人物卡请使用原编辑入口。")
+        raise ValueError("手动创建的人物卡请用“编辑”。")
     return source.character_sheet_extraction
 
 
@@ -93,7 +93,7 @@ def require_imported_character_version(
     source: KnowledgeSourceState, expected_fingerprint: str,
 ) -> None:
     if expected_fingerprint != imported_character_fingerprint(source):
-        raise ConflictError("人物卡已在另一个页面更新；没有覆盖较新版本。请重新打开复核页。")
+        raise ConflictError("人物卡在别的页面改过了，请重新打开。")
 
 
 def preview_imported_character_review(
@@ -158,10 +158,10 @@ def build_reviewed_imported_character(
     expected_fingerprint: str,
 ) -> KnowledgeSourceState:
     require_imported_character_version(source, expected_fingerprint)
-    if not draft.keeper_review_confirmed or not draft.reviewer_name or not draft.review_note:
-        raise ValueError("请填写 Keeper 姓名、复核说明，并明确勾选确认后再保存。")
+    if not draft.keeper_review_confirmed or not draft.reviewer_name:
+        raise ValueError("要由主持人检查过才能保存。")
     if len(source.character_sheet_revisions) >= 100:
-        raise ValueError("这张来源已达到 100 次复核上限；请另存为新人物卡来源。")
+        raise ValueError("这张卡改过太多次了，请另存一张新的。")
     preview = preview_imported_character_review(source, draft)
     extraction = require_imported_character(source)
     previous_review = source.character_sheet_review

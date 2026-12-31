@@ -16,9 +16,9 @@ def clue_discovery_without_check_block_reason(
 ) -> str | None:
     batch = inspect_player_turn(session)
     if source.action_id not in batch.source_action_ids:
-        return "这条声明已裁定或撤回；请刷新页面。"
+        return "这条行动已经处理过或撤回了。"
     if session.active_development_phase is not None:
-        return "请先结束幕间成长，再裁定调查行动。"
+        return "请先结束幕间成长，再处理调查行动。"
     check_requested = (
         any(
             prompt.structured_action.get("source_player_action_id") == source.action_id

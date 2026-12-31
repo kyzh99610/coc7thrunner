@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from coc_runner.application.player_turn_resolution import (
-    PlayerTurnBatch, inspect_player_turn, action_resolved_player_action_ids,
-    finalized_rule_check_receipt_ids, pending_draft_rule_check_receipt_ids,
+    PlayerTurnBatch, inspect_player_turn, finalized_rule_check_receipt_ids,
+    pending_draft_rule_check_receipt_ids,
 )
+from coc_runner.domain.turn_evidence import action_resolved_player_action_ids
 from coc_runner.domain.companion_check import (
     ReliefOffer, can_receive_relief, companion_candidates, relief_day, spent_relief,
 )
@@ -76,7 +77,7 @@ def unresolved_chase_check_sources(session: SessionState) -> frozenset[str]:
 
 def require_no_unresolved_chase_task(session: SessionState) -> None:
     if unresolved_chase_check_sources(session):
-        raise ConflictError("追逐操作仍待指定检定或 Keeper 裁定后果；请先处理，未掷骰的请求可取消。")
+        raise ConflictError("你这次追逐行动还没有结果，先掷骰，或请主持人处理。")
 
 
 def require_chase_task_roll_before_closure(session: SessionState, action: AuthoritativeAction) -> None:
@@ -84,7 +85,7 @@ def require_chase_task_roll_before_closure(session: SessionState, action: Author
     if any(p.structured_action.get('chase_action_context')
            and p.structured_action.get('source_player_action_id') in resolving
            for p in pending_check_prompts(session)):
-        raise ConflictError("这条追逐操作尚未完成指定检定；请先执行或取消请求，不能直接收束声明。")
+        raise ConflictError("这次行动还没掷骰，先掷骰或取消检定。")
 
 
 def unresolved_combat_check_sources(session: SessionState) -> frozenset[str]:

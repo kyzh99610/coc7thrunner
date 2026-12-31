@@ -31,13 +31,13 @@ def case_chronology(session: SessionState, now: RecordedWorldTime, ids: set[str]
     for event in reversed(session.timeline):
         if event.event_id in ids:
             if event.recorded_world_time and absolute_minute(event.recorded_world_time) != minute:
-                raise ValueError("主动搭话、出示材料或中途报信的时间与游戏时钟不符。")
+                raise ValueError("主动搭话、出示材料或中途报信的时间与剧情时间不符。")
             times[event.event_id] = minute
         elif (event.actor_type == ActorType.KEEPER and event.actor_id == session.keeper_id
               and event.is_authoritative and event.event_type == EventType.MANUAL_ACTION
               and event.structured_payload.get("control_type") == "keeper_world_time_advanced"):
             elapsed = event.structured_payload.get("elapsed_minutes")
             if type(elapsed) is not int or not 0 < elapsed <= minute:
-                raise ValueError("无法核对人物交谈前后的游戏时间。")
+                raise ValueError("这次交谈是什么时候的，读不出来。")
             minute -= elapsed
     return minute - minute % MINUTES_PER_DAY, times

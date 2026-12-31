@@ -35,7 +35,7 @@ async def read_sighting_form(request: Request) -> tuple[SightingForm, str, int]:
     if (not operator or form.pop("confirmed", "") != "true" or not selected
             or set(form) != {"scene_id", "starts_at", "description"} or not form["starts_at"].isascii()
             or not form["starts_at"].isdecimal() or not form["description"].strip()):
-        raise ValueError("请填写现场描写，选中在场者并确认后再发送。")
+        raise ValueError("请写好描述，选中在场的人，勾选确认再发送。")
     return SightingForm.model_validate({**form, "witnesses": selected, "confirmed": True}), operator, version
 
 
@@ -51,10 +51,10 @@ def _offer(session: SessionState, offer: MomentOffer, title: str, names: dict[st
     url = f"/app/sessions/{quote(session.session_id, safe='')}/keeper/sightings"
     choices = "".join(f'<label class="checkline"><input type="checkbox" name="witness_{i}" value="{escape(actor)}">'
                       f'{escape(names[actor])}</label>' for i, actor in enumerate(offer.eligible))
-    hint = "同一时段沿用已发出的版本，晚到的人只会收到这一段。" if fixed else "可按桌上实际情况改写。发送后，这一时段的描述固定。"
+    hint = "同一时段晚到的人，看到的也是这一段。" if fixed else "可以改写。发出去之后，这一段时间的描述就定了。"
     return (
         f'<article class="list-card"><h3>{escape(title)} · {_when(offer.clock)}</h3>'
-        f'<p>本案第 {start.day} 日 {start.time} 起 · {hint}</p>'
+        f'<p>本局第 {start.day} 天 {start.time} 起 · {hint}</p>'
         f'<form class="form-stack" method="post" action="{url}" autocomplete="off">'
         f'<input type="hidden" name="operator_id" value="{escape(session.keeper_id)}">'
         f'<input type="hidden" name="expected_state_version" value="{session.state_version}">'
@@ -63,8 +63,7 @@ def _offer(session: SessionState, offer: MomentOffer, title: str, names: dict[st
         f'<label>现场描写<textarea name="description" rows="3" required maxlength="{MAX_MOMENT_TEXT}"'
         + (' readonly' if fixed else '') + f'>{escape(text)}</textarea></label>'
         + f'<fieldset style="min-width:0"><legend>在场且还没收到的人</legend>{choices}</fieldset>'
-        '<label class="checkline"><input type="checkbox" name="confirmed" value="true" required>'
-        '已核对现场，只告诉选中的人</label>'
+        '<input type="hidden" name="confirmed" value="true" />'
         '<button class="button-button secondary" type="submit">发送现场见闻</button></form></article>'
     )
 
@@ -77,16 +76,16 @@ def keeper_moments(session: SessionState) -> tuple[str, str]:
     titles = {s.scene_id: s.title for s in session.scenario.scenes}
     notice = body = ""
     if offers:
-        notice = ('<aside class="surface"><a href="#keeper-sightings">核对现场变化：'
-                  + escape("、".join(titles[o.scene_id] for o in offers)) + '</a> · 可稍后处理，不会自动发送。</aside>')
-        body = '<p>仅提供当前时段。不改地点通行、线索归属或玩家行动。跳过的时段不会补发。</p>'
+        notice = ('<aside class="surface"><a href="#keeper-sightings">看现场变化：'
+                  + escape("、".join(titles[o.scene_id] for o in offers)) + '</a> </aside>')
+        body = '<p>只有现在这个时段的。错过了不会补发。</p>'
         body += "".join(_offer(session, o, titles[o.scene_id], names) for o in offers)
     if session.sightings:
         rows = "".join(
             f'<li>{escape(titles[s.scene_id])} · {_when(s.clock)} · {escape("、".join(names[a] for a in s.witnesses))}'
             f'<p style="white-space:pre-wrap">{escape(s.description)}</p></li>' for s in reversed(session.sightings)
         )
-        body += f'<details><summary>查看已发出的现场见闻</summary><ol>{rows}</ol></details>'
+        body += f'<details><summary>发出过的见闻</summary><ol>{rows}</ol></details>'
     return notice, f'<section class="surface" id="keeper-sightings"><h2>现场变化</h2>{body}</section>'
 
 
@@ -114,7 +113,7 @@ def investigator_moments(session: SessionState, actor: str) -> tuple[str, str]:
                      + "".join(_memory(s, "当时") for s in sightings[2:]) + '</details>')
         blocks.append(f'<h3>{escape(titles[key])}</h3>{body}')
     recap = ('<section class="surface" id="my-sightings"><h2>我的现场见闻</h2>'
-             '<p>按亲眼见到的时刻记录，不代表现在仍然如此。</p>' + "".join(blocks) + '</section>')
+             '<p>这是当时看到的，现在可能变了。</p>' + "".join(blocks) + '</section>')
     url = f"/app/sessions/{quote(session.session_id, safe='')}/investigator/{quote(actor, safe='')}/recap#my-sightings"
     recent = _memory(by_place[here][0], escape(titles[here]) + " · 上次所见") if here in by_place else ""
     return (f'<section class="surface">{recent}<a href="{url}">回顾我的现场见闻（{len(by_place)} 处）</a></section>',

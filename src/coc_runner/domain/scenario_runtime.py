@@ -4,41 +4,17 @@ from datetime import datetime
 from dataclasses import dataclass
 
 from coc_runner.domain.canonical_state import (
-    BeatOwnedFallbackRuntimeState,
-    BeatRuntimeState,
-    CanonicalObjectiveActivationSource,
-    CanonicalObjectiveAttributionMode,
-    CanonicalBeatFallbackOwnershipMode,
-    CanonicalSceneGateResidualOwnershipMode,
-    CanonicalSceneGateResidualSource,
-    CanonicalBeatStatus,
-    CanonicalObjectiveCompletionSource,
-    CanonicalObjectiveConsequenceSource,
-    CanonicalObjectiveStatus,
-    CanonicalRevealSource,
-    CanonicalSceneGateSource,
-    CanonicalUnresolvedResidualMode,
-    CanonicalUnresolvedResidualScope,
-    CanonicalUnresolvedResidualSourceKind,
-    CanonicalUnresolvedSourceRef,
-    CanonicalUnresolvedSourceRefKind,
-    CanonicalUnresolvedSourceRefOrigin,
-    CanonicalUnresolvedSourceRefOwnershipStatus,
-    CanonicalUnresolvedSourceRefTargetKind,
-    CanonicalUnresolvedSourceRefVisibilityHint,
-    SceneGateOwnedResidualRuntimeState,
-    CanonicalSceneGateStatus,
-    CanonicalSceneStatus,
-    CanonicalVisibilityScope,
-    CanonicalWorldState,
-    ClueRuntimeState,
-    NpcRuntimeState,
-    ObjectiveRuntimeState,
-    SceneGateRuntimeState,
-    SceneRuntimeState,
-    ThreatClockState,
-    UnresolvedResidualRuntimeState,
-    WorldTimeState,
+    BeatRuntimeState, CanonicalObjectiveActivationSource, CanonicalObjectiveAttributionMode,
+    CanonicalBeatFallbackOwnershipMode, CanonicalSceneGateResidualOwnershipMode,
+    CanonicalSceneGateResidualSource, CanonicalBeatStatus, CanonicalObjectiveCompletionSource,
+    CanonicalObjectiveConsequenceSource, CanonicalObjectiveStatus, CanonicalRevealSource,
+    CanonicalSceneGateSource, CanonicalUnresolvedResidualMode, CanonicalUnresolvedResidualScope,
+    CanonicalUnresolvedResidualSourceKind, CanonicalUnresolvedSourceRef, CanonicalUnresolvedSourceRefKind,
+    CanonicalUnresolvedSourceRefOrigin, CanonicalUnresolvedSourceRefOwnershipStatus,
+    CanonicalUnresolvedSourceRefTargetKind, CanonicalUnresolvedSourceRefVisibilityHint,
+    CanonicalSceneGateStatus, CanonicalSceneStatus, CanonicalVisibilityScope, CanonicalWorldState,
+    ClueRuntimeState, NpcRuntimeState, ObjectiveRuntimeState, SceneGateRuntimeState, SceneRuntimeState,
+    ThreatClockState, WorldTimeState,
 )
 from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import (
@@ -428,85 +404,6 @@ def _objective_matches_consequence_mark(
     if objective_mark.scene_id is not None:
         return objective_mark.scene_id == completed_objective.scene_id
     return target_beat_id == completed_objective.beat_id
-
-
-def build_beat_owned_fallback_runtime_state(
-    *,
-    source_beat_id: str,
-    follow_up_beat_refs: list[str],
-    normalized_source_refs: list[CanonicalUnresolvedSourceRef],
-    ownership_mode: CanonicalBeatFallbackOwnershipMode,
-    current_time: datetime,
-    applied_by_action_id: str | None = None,
-    applied_at_version: int | None = None,
-) -> BeatOwnedFallbackRuntimeState:
-    return BeatOwnedFallbackRuntimeState(
-        source_beat_id=source_beat_id,
-        follow_up_beat_refs=list(follow_up_beat_refs),
-        normalized_source_refs=list(normalized_source_refs),
-        ownership_mode=ownership_mode,
-        applied_by_action_id=applied_by_action_id,
-        applied_at_version=applied_at_version,
-        last_changed_at=current_time,
-    )
-
-
-def build_scene_gate_owned_residual_runtime_state(
-    *,
-    target_scene_id: str,
-    gate_id: str | None,
-    residual_beat_refs: list[str],
-    residual_gate_refs: list[str],
-    normalized_source_refs: list[CanonicalUnresolvedSourceRef],
-    ownership_mode: CanonicalSceneGateResidualOwnershipMode,
-    residual_source: CanonicalSceneGateResidualSource,
-    current_time: datetime,
-    applied_by_action_id: str | None = None,
-    applied_at_version: int | None = None,
-) -> SceneGateOwnedResidualRuntimeState:
-    return SceneGateOwnedResidualRuntimeState(
-        target_scene_id=target_scene_id,
-        gate_id=gate_id,
-        residual_beat_refs=list(residual_beat_refs),
-        residual_gate_refs=list(residual_gate_refs),
-        normalized_source_refs=list(normalized_source_refs),
-        ownership_mode=ownership_mode,
-        residual_source=residual_source,
-        applied_by_action_id=applied_by_action_id,
-        applied_at_version=applied_at_version,
-        last_changed_at=current_time,
-    )
-
-
-def build_unresolved_residual_runtime_state(
-    *,
-    unresolved_id: str,
-    source_beat_ids: list[str],
-    residual_scene_refs: list[str],
-    residual_beat_refs: list[str],
-    residual_gate_refs: list[str],
-    normalized_source_refs: list[CanonicalUnresolvedSourceRef],
-    unresolved_scope: CanonicalUnresolvedResidualScope,
-    unresolved_mode: CanonicalUnresolvedResidualMode,
-    unresolved_source_kind: CanonicalUnresolvedResidualSourceKind,
-    current_time: datetime,
-    applied_by_action_id: str | None = None,
-    applied_at_version: int | None = None,
-) -> UnresolvedResidualRuntimeState:
-    return UnresolvedResidualRuntimeState(
-        unresolved_id=unresolved_id,
-        source_beat_ids=list(source_beat_ids),
-        residual_scene_refs=list(residual_scene_refs),
-        residual_beat_refs=list(residual_beat_refs),
-        residual_gate_refs=list(residual_gate_refs),
-        normalized_source_refs=list(normalized_source_refs),
-        unresolved_scope=unresolved_scope,
-        unresolved_mode=unresolved_mode,
-        unresolved_source_kind=unresolved_source_kind,
-        applied_by_action_id=applied_by_action_id,
-        applied_at_version=applied_at_version,
-        last_changed_at=current_time,
-    )
 
 
 def _is_scene_runtime_visible(
@@ -1685,10 +1582,10 @@ def campaign_npc_recall_physical_state(memory: CampaignNpcMemory) -> NpcRuntimeS
     hp_state = (memory.current_hit_points, memory.max_hit_points, memory.combat_status)
     if profile is None:
         if hp_state != (None, None, None) or archived is not None:
-            raise ValueError("前案人物有战斗遗留，但缺少对应战斗设定；不能猜测或清除伤势。")
+            raise ValueError("上一场的人物受过伤，但没有战斗资料，不能带过来。")
         return None
     if archived is None:
-        raise ValueError("前案缺少原始战斗状态，不能按初始设定恢复生命或弹药。")
+        raise ValueError("上一场缺少原始战斗状态，不能按初始设定恢复生命或弹药。")
     if (
         not archived.combat_capable
         or archived.npc_id != memory.source_npc_id
@@ -1697,16 +1594,16 @@ def campaign_npc_recall_physical_state(memory: CampaignNpcMemory) -> NpcRuntimeS
         or not 0 <= archived.current_hit_points <= profile.max_hit_points
         or hp_state != (archived.current_hit_points, archived.max_hit_points, archived.combat_status)
     ):
-        raise ValueError("前案人物的战斗设定与伤势记录不一致，不能带回。")
+        raise ValueError("上一场人物的战斗设定与伤势记录不一致，不能带回。")
     expected_status = (
         NpcCombatStatus.DEFEATED if archived.current_hit_points == 0 else
         NpcCombatStatus.WOUNDED if archived.current_hit_points < profile.max_hit_points else
         NpcCombatStatus.READY
     )
     if archived.combat_status != expected_status:
-        raise ValueError("前案人物的生命值与战斗状态不一致，不能带回。")
+        raise ValueError("上一场人物的生命值与战斗状态不一致，不能带回。")
     if archived.fighting_maneuver_effects:
-        raise ValueError("前案仍有未解除的战技效果，不能在接续时自动解除或猜测其后果。")
+        raise ValueError("上一场仍有未解除的战技效果，不能在接续时自动解除或猜测其后果。")
     firearm = profile.firearm_profile
     if firearm is not None:
         if (
@@ -1715,7 +1612,7 @@ def campaign_npc_recall_physical_state(memory: CampaignNpcMemory) -> NpcRuntimeS
             or not 0 <= archived.firearm_loaded_ammo <= firearm.magazine_capacity
             or not 0 <= archived.firearm_reserve_ammo <= 5000
         ):
-            raise ValueError("前案缺少完整或有效的弹药记录，不能自动补弹。")
+            raise ValueError("上一场缺少完整或有效的弹药记录，不能自动补弹。")
     elif (
         archived.firearm_loaded_ammo is not None
         or archived.firearm_reserve_ammo is not None
@@ -1723,7 +1620,7 @@ def campaign_npc_recall_physical_state(memory: CampaignNpcMemory) -> NpcRuntimeS
         or archived.firearm_repair_actions_remaining is not None
         or archived.firearm_aimed_target_actor_id is not None
     ):
-        raise ValueError("前案枪械状态与人物设定不一致，不能带回。")
+        raise ValueError("上一场枪械状态与人物设定不一致，不能带回。")
     return archived.model_copy(deep=True, update={
         "present_in_scene": False, "active_scene_id": None,
         "known_to_investigators": False, "visibility_scope": CanonicalVisibilityScope.KP_ONLY,
@@ -1773,7 +1670,7 @@ def resolve_npc_knowledge_scope(
         or not known_to_actor_ids
         or not set(known_to_actor_ids).issubset(participant_ids)
     ):
-        raise ValueError("NPC 已知调查员必须属于当前会话。")
+        raise ValueError("人物已知调查员要属于本局。")
     if not known_to_investigators:
         return CanonicalVisibilityScope.KP_ONLY, []
     if known_to_actor_ids is not None:

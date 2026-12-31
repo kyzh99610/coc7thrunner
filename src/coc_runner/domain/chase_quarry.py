@@ -65,20 +65,20 @@ def validate_quarry_action(chase: ChaseContext, request: QuarryChaseActionReques
     if (chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7 or chase.status != ChaseStatus.ACTIVE
             or chase.chase_id != request.chase_id or chase.current_turn_actor_id != chase.quarry_id
             or turn is None or turn.round_number != chase.round_number):
-        raise ConflictError('当前不是这名目标的可执行追逐行动位，请刷新核对。')
+        raise ConflictError("还没轮到他。")
     if request.action_type == 'end_turn':
         return None
     if request.positions_to_move + request.cautious_action_points > turn.movement_actions_remaining:
-        raise ValueError('目标当前 AP 不足；不会借用下一轮行动点。')
+        raise ValueError("行动点不够。")
     if chase.quarry_position + request.positions_to_move > 1000:
-        raise ValueError('移动超过当前追逐位置范围。')
+        raise ValueError('跑得太远了，请少走几格。')
     obstacle = quarry_obstacle_for_move(chase, request.positions_to_move)
     if request.cautious_action_points and (obstacle is None or obstacle.kind != ChaseObstacleKind.HAZARD):
         raise ValueError('只有实际跨越险境时才可投入谨慎行动点。')
     if obstacle is not None and not request.check_name:
-        raise ValueError('跨越场地要素必须指定技能或属性。')
+        raise ValueError("跨越场地要素要指定技能或属性。")
     if obstacle is None and request.check_name:
-        raise ValueError('本次没有未移除的场地要素，不需免费额外检定。')
+        raise ValueError("前面没有障碍，不用检定。")
     return obstacle
 
 
@@ -87,7 +87,7 @@ def resolve_quarry_movement(
     obstacle: ChaseObstacleState | None, roll: D100Roll | None, target: int | None, delay: int,
 ) -> tuple[ChaseMovementRecord, int]:
     if (obstacle is not None and (roll is None or target is None)) or (obstacle is None and roll is not None):
-        raise ValueError('场地检定回执必须与实际跨越的要素相符。')
+        raise ValueError("场地检定结果要与实际跨越的要素相符。")
     before = chase.quarry_turn.movement_actions_remaining
     ending = request.action_type == 'end_turn'
     success = chase_outcome_meets_difficulty(roll.outcome, obstacle.difficulty) if obstacle is not None else None

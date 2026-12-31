@@ -50,7 +50,7 @@ def investigation_roll_note(
     if total is not None and total >= 96:
         notes.append("不能花幸运或孤注一掷" if zh else "no Luck spending or pushing")
     if 1 in (total, opponent_total):
-        notes.append("01 大成功·极：请主持人核对额外收获" if zh else "01: Keeper checks extra benefits")
+        notes.append("01 大成功·极：可以给一点额外的好处" if zh else "01: Keeper checks extra benefits")
     if 100 in (total, opponent_total):
-        notes.append("100：请主持人核对额外代价" if zh else "100: Keeper checks extra costs")
+        notes.append("100：可以加一点额外的代价" if zh else "100: Keeper checks extra costs")
     return ("；" if zh else "; ").join(notes)

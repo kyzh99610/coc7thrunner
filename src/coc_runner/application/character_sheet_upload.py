@@ -62,7 +62,7 @@ def validate_character_sheet_upload(
     ):
         raise _upload_error(
             "character_sheet_upload_invalid_filename",
-            "人物卡文件名无效；请选择本地文件本身，不要提交目录路径。",
+            "这个文件名读不出来，请重新选文件。",
         )
     if not normalized_filename.lower().endswith(".xlsx"):
         raise _upload_error(
@@ -77,7 +77,7 @@ def validate_character_sheet_upload(
     if len(content) > MAX_CHARACTER_SHEET_UPLOAD_BYTES:
         raise _upload_error(
             "character_sheet_upload_too_large",
-            "XLSX 人物卡不能超过 4 MiB。",
+            "XLSX 人物卡不能超过 4 MB。",
         )
 
     try:
@@ -86,7 +86,7 @@ def validate_character_sheet_upload(
             if len(entries) > MAX_CHARACTER_SHEET_ARCHIVE_ENTRIES:
                 raise _upload_error(
                     "character_sheet_upload_too_many_entries",
-                    "XLSX 人物卡包含过多内部文件，当前不会解析或保存。",
+                    "XLSX 人物卡包含过多内部文件，不会解析或保存。",
                 )
             expanded_size = 0
             entry_names: set[str] = set()
@@ -111,13 +111,13 @@ def validate_character_sheet_upload(
                 if entry.file_size > MAX_CHARACTER_SHEET_ENTRY_BYTES:
                     raise _upload_error(
                         "character_sheet_upload_entry_too_large",
-                        "XLSX 人物卡包含过大的内部文件，当前不会解析或保存。",
+                        "XLSX 人物卡包含过大的内部文件，不会解析或保存。",
                     )
                 expanded_size += entry.file_size
                 if expanded_size > MAX_CHARACTER_SHEET_EXPANDED_BYTES:
                     raise _upload_error(
                         "character_sheet_upload_expanded_too_large",
-                        "XLSX 人物卡展开后超过安全上限，当前不会解析或保存。",
+                        "XLSX 人物卡展开后超过安全上限，不会解析或保存。",
                     )
                 entry_names.add(normalized_entry)
             if not REQUIRED_XLSX_ENTRIES.issubset(entry_names):
@@ -132,7 +132,7 @@ def validate_character_sheet_upload(
                 if len(expanded) != entry.file_size:
                     raise _upload_error(
                         "character_sheet_upload_invalid_workbook",
-                        "XLSX 人物卡内部文件长度不一致，当前未导入。",
+                        "XLSX 人物卡内部文件长度不一致，没有导入。",
                     )
                 if entry.filename.lower().endswith((".xml", ".rels")):
                     _validate_workbook_xml(expanded)
@@ -177,7 +177,7 @@ def _validate_referenced_worksheets(
         if relationship is None:
             raise _upload_error(
                 "character_sheet_upload_invalid_workbook",
-                "XLSX 人物卡的工作表引用不完整，当前未导入。",
+                "XLSX 人物卡的工作表引用不完整，没有导入。",
             )
         target = relationship.get("Target", "").lstrip("/")
         worksheet_path = target if target.startswith("xl/") else f"xl/{target}"
@@ -187,7 +187,7 @@ def _validate_referenced_worksheets(
         ):
             raise _upload_error(
                 "character_sheet_upload_invalid_workbook",
-                "XLSX 人物卡的工作表必须位于当前文件内，当前未导入。",
+                "XLSX 人物卡引用了别的文件，没有导入。",
             )
         # Worksheet content is XML regardless of the referenced member's extension.
         if worksheet_path not in validated_paths:
@@ -203,7 +203,7 @@ def _validate_workbook_xml(content: bytes) -> None:
     def reject_doctype(*_args: object) -> None:
         raise _upload_error(
             "character_sheet_upload_unsafe_xml",
-            "XLSX 人物卡含有不支持的 XML 实体定义，当前未导入。",
+            "XLSX 人物卡含有不支持的 XML 实体定义，没有导入。",
         )
 
     def start_element(_name: str, _attributes: dict[str, str]) -> None:
@@ -213,7 +213,7 @@ def _validate_workbook_xml(content: bytes) -> None:
         if element_count > 200_000 or depth > 128:
             raise _upload_error(
                 "character_sheet_upload_xml_too_complex",
-                "XLSX 人物卡内部结构过于复杂，当前未导入。",
+                "XLSX 人物卡内部结构过于复杂，没有导入。",
             )
 
     def end_element(_name: str) -> None:
@@ -228,5 +228,5 @@ def _validate_workbook_xml(content: bytes) -> None:
     except expat.ExpatError as exc:
         raise _upload_error(
             "character_sheet_upload_invalid_xml",
-            "XLSX 人物卡内部 XML 已损坏，当前未导入。",
+            "XLSX 人物卡内部 XML 已损坏，没有导入。",
         ) from exc

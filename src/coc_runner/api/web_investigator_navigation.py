@@ -7,7 +7,10 @@ from urllib.parse import quote, urlencode
 
 from coc_runner.api.web_clue_reference import render_clue_action_reference
 from coc_runner.api.web_clue_handouts import render_clue_handout
-from coc_runner.api.web_timed_plot import event_recorded_time_label
+from coc_runner.api.web_navigation import (
+    nav_group, nav_link, render_seat_links, seen_by_keeper, session_path, status_label, status_pill,
+)
+from coc_runner.api.web_timed_plot import event_time_html
 from coc_runner.domain.clue_action_reference import CLUE_STATUS_LABELS, read_clue_reference
 from coc_runner.api.web_archived_clue_reference import render_archived_clue_reference
 from coc_runner.domain.archived_clue_reference import archived_clue_reference_payload
@@ -21,76 +24,48 @@ def render_investigator_sidebar(
     *, session_id: str, viewer_id: str, view: dict[str, Any], active_section: str,
 ) -> str:
     workspace = investigator_href(session_id, viewer_id)
-    own_name = next(
-        (str(p.get("display_name") or viewer_id) for p in view.get("participants") or []
-         if p.get("actor_id") == viewer_id),
-        viewer_id,
-    )
-    title = str((view.get("scenario") or {}).get("title") or "我的本地团")
-    scene = str((view.get("current_scene") or {}).get("title") or "等待主持人开场")
+    title = str((view.get("scenario") or {}).get("title") or "我的团")
+    scene = str((view.get("current_scene") or {}).get("title") or "还没开场")
+    status = view.get("session_status") or view.get("status")
     links = [
-        ("我的会话", "/app/sessions", "sessions"),
         ("我的调查员", workspace, "investigator"),
-        ("我的调查回顾", workspace + "/recap", "recap"),
-        ("往期案件", workspace + "/case-history", "case-history"),
-        ("已知线索", workspace + "/recap#investigator-recap-clues", "clues"),
-        ("已知地点", workspace + "#investigator-known-places", "places"),
+        ("调查回顾", workspace + "/recap", "recap"),
+        ("找线索", workspace + "/recap#investigator-recap-clues", "clues"),
         ("调查关系图", workspace + "/investigation-map", "investigation-map"),
-        ("切换或退出角色", f"/app/sessions/{quote(session_id, safe='')}/join", "access"),
+        ("往期案件", workspace + "/case-history", "case-history"),
     ]
-    nav = "".join(
-        f'<a class="nav-link{" active" if key == active_section else ""}" '
-        f'href="{escape(href, quote=True)}"><span class="nav-label">{escape(label)}</span></a>'
-        for label, href, key in links
+    keeper = seen_by_keeper.get()
+    players = [person for person in view.get("participants") or []
+               if isinstance(person, dict) and person.get("kind") == "human"]
+    return (
+        f'<div class="nav-case"><p>{status_label(status)}</p>'
+        f"<strong>{escape(title)}</strong><p>{escape(scene)}</p></div>"
+        + (nav_group("主持", [nav_link("← 回到主持台", session_path(session_id, "keeper"))], label="主持导航")
+           + render_seat_links(session_id, players, current=viewer_id) if keeper else "")
+        + nav_group("调查", [
+            nav_link(label, href, active=key == active_section) for label, href, key in links
+        ], label="调查员导航")
+        + nav_group("跑团桌", [
+            nav_link("我的团", "/app/sessions", active=active_section == "sessions"),
+            *([] if keeper else [nav_link("切换或退出角色", session_path(session_id, "join"), active=active_section == "access")]),
+        ], label="主要导航")
     )
-    return f"""
-      <section class="brand">
-        <p class="brand-kicker">Investigator · 我的角色</p>
-        <h1>本地跑团工作台</h1>
-        <p>从行动、已知线索和调查回顾继续自己的调查。</p>
-      </section>
-      <nav class="nav-group" aria-label="调查员导航">
-        <h2>我的工作区</h2><div class="nav-stack">{nav}</div>
-      </nav>
-      <section class="context-card">
-        <h2>当前会话</h2>
-        <p><strong>{escape(title)}</strong></p>
-        <p>我的角色：{escape(own_name)}</p>
-        <p>当前场景：{escape(scene)}</p>
-        <p class="helper">只展示你已获知的信息；主持人资料不在此导航中。</p>
-      </section>
-    """
 
 
 def render_investigator_directory_sidebar() -> str:
-    return """
-      <section class="brand"><p class="brand-kicker">Investigator</p>
-        <h1>本地跑团工作台</h1><p>继续已加入的角色与会话。</p>
-      </section>
-      <nav class="nav-group" aria-label="调查员导航"><h2>我的工作区</h2>
-        <a class="nav-link active" href="/app/sessions">我的会话</a>
-      </nav>
-    """
+    return nav_group("跑团桌", [nav_link("我的团", "/app/sessions", active=True)], label="调查员导航")
 
 
 def render_investigator_session_card(entry: dict[str, str]) -> str:
-    workspace = investigator_href(entry["session_id"], entry["viewer_id"])
-    resume_label = {
-        "completed": "查看本局记录", "planned": "查看开场准备", "paused": "返回休息中的调查",
-    }.get(entry["status"], "继续我的调查")
-    status_label = {
-        "planned": "等待开场", "active": "调查进行中", "paused": "暂时休息",
-        "completed": "本局已结束",
-    }.get(entry["status"], "等待主持人确认")
+    workspace = escape(investigator_href(entry["session_id"], entry["viewer_id"]), quote=True)
+    label = {"completed": "看看经过", "planned": "进去等开场", "paused": "回到桌边"}.get(entry["status"], "继续调查")
     return f"""
       <article class="list-card investigator-session-card">
-        <div class="list-head"><h3>{escape(entry['title'])}</h3>
-          <span class="tag">{escape(status_label)}</span></div>
-        <p>我的角色：{escape(entry['display_name'])}</p>
-        <p>当前场景：{escape(entry['scene_title'])}</p>
+        <div class="list-head"><h3>{escape(entry['title'])}</h3>{status_pill(entry["status"])}</div>
+        <p>{escape(entry['display_name'])} · {escape(entry['scene_title'])}</p>
         <div class="toolbar">
-          <a class="button-link" href="{escape(workspace, quote=True)}">{resume_label}</a>
-          <a class="button-link ghost" href="{escape(workspace, quote=True)}/recap">查看我的调查回顾</a>
+          <a class="button-link" href="{workspace}">{label}</a>
+          <a class="button-link ghost" href="{workspace}/recap">调查回顾</a>
         </div>
       </article>
     """
@@ -124,12 +99,12 @@ def render_investigator_history(
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(event["text"]))}</p>'
         f'{render_clue_action_reference(event.get("structured_payload") or {})}'
         f'{render_archived_clue_reference(event.get("structured_payload") or {})}'
-        f'<p class="list-meta">{escape(event_recorded_time_label(event.get("recorded_world_time"), str(event.get("created_at") or "")))} · '
-        f'{"团队公开" if event.get("visibility_scope") == "public" else "已授权可见"}</p></article>'
+        f'<p class="list-meta">{event_time_html(event)}'
+        f'{"" if event.get("visibility_scope") == "public" else " · 不是全桌都知道"}</p></article>'
         for event in items
     )
     if not cards:
-        message = "没有找到匹配的可见记录；可换个关键词，或清空搜索查看全部历史。" if query else "还没有可见记录；等待开场或主持人裁定。"
+        message = "没有找到。换个词试试，或清空搜索。" if query else "还没有记录。"
         cards = f'<p class="empty" role="status">{message}</p>'
     recap = investigator_href(session_id, viewer_id) + "/recap"
     clue_filter = {"clue_q": clue_query} if clue_query else {}
@@ -139,7 +114,7 @@ def render_investigator_history(
         if clue_query else ""
     )
     clear = (
-        f'<a class="button-link ghost" href="{escape(cleared_history, quote=True)}#investigator-recap-history">清空历史搜索</a>'
+        f'<a class="button-link ghost" href="{escape(cleared_history, quote=True)}#investigator-recap-history">清空搜索</a>'
         if query else ""
     )
     links = "".join(
@@ -153,16 +128,13 @@ def render_investigator_history(
     )
     return f"""
       <section id="investigator-recap-history" class="surface">
-        <div class="surface-header"><div><h2>我的可见历史</h2>
-          <p>行动声明和骰点是已记录的尝试，不等同成功；以主持人确认的结果为准。未批准草稿不会进入此回顾。</p>
-        </div><span class="tag">第 {selected_page} / {page_count} 页 · {len(events)} 条{"匹配记录" if query else ""}</span></div>
-        <form method="get" action="{escape(recap, quote=True)}#investigator-recap-history" role="search" aria-label="搜索我的可见历史">
+        <div class="surface-header"><h2>发生过的事</h2><span class="tag">{len(events)} 条{f" · 第 {selected_page}/{page_count} 页" if page_count > 1 else ""}</span></div>
+        <form method="get" action="{escape(recap, quote=True)}#investigator-recap-history" role="search" aria-label="搜索发生过的事">
           {clue_filter_input}
-          <label for="investigator-history-query">查找旧发言或裁定</label>
-          <p class="helper" id="investigator-history-search-help">按正文及提交时引用的线索搜索本局所有可见历史，而不只当前页；不会搜索未获知信息或未审草稿。</p>
+          <label class="sr-only" for="investigator-history-query">搜索发生过的事</label>
           <input id="investigator-history-query" name="q" type="search" maxlength="120" value="{escape(query, quote=True)}"
-                 placeholder="例如：钟楼、目击时间、侦查" aria-describedby="investigator-history-search-help">
-          <div class="toolbar"><button class="button-button" type="submit">查找记录</button>{clear}</div>
+                 placeholder="例如：钟楼、目击时间、侦查">
+          <div class="toolbar"><button class="button-button" type="submit">查找</button>{clear}</div>
         </form>
         <div class="card-list">{cards}</div><div class="toolbar">{links}</div>
       </section>
@@ -183,14 +155,14 @@ def render_investigator_clues(
     cards = "".join(
         f'<details class="list-card"{" open" if len(matches) == 1 and query else ""}><summary>'
         f'{escape(str(clue.get("title") or "已知线索"))}</summary>'
-        f'<p class="helper">{CLUE_STATUS_LABELS.get(clue.get("status"), "已知材料，内容仍可核对")}</p>'
+        f'<p class="helper">{CLUE_STATUS_LABELS.get(clue.get("status"), "已知")}</p>'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(str(clue.get("text") or ""))}</p>'
         f'{render_clue_handout(handouts.get(clue.get("clue_id")))}'
         '</details>'
         for clue in matches
     )
     if not cards:
-        message = "没有匹配的已知线索。可换个关键词，或清空线索搜索。" if query else "目前还没有获知线索。"
+        message = "没有找到。换个词试试，或清空搜索。" if query else "还没有线索。"
         cards = f'<p class="empty" role="status">{message}</p>'
     history_filters: dict[str, str | int] = {}
     if history_query:
@@ -203,19 +175,17 @@ def render_investigator_clues(
     )
     cleared_clues = recap_href + ("?" + urlencode(history_filters) if history_filters else "")
     clear = (
-        f'<a class="button-link ghost" href="{escape(cleared_clues, quote=True)}#investigator-recap-clues">清空线索搜索</a>'
+        f'<a class="button-link ghost" href="{escape(cleared_clues, quote=True)}#investigator-recap-clues">清空搜索</a>'
         if query else ""
     )
     return (
-        '<section id="investigator-recap-clues" class="surface"><h2>我已知的线索</h2>'
-        '<p>包含已公开和明确分享给你的线索；个人获知不代表全队已经知道。展开可阅读完整正文。</p>'
-        + ('<p>也可查找已随线索交付的玩家资料。</p>' if handouts else '')
-        + f'<form method="get" action="{escape(recap_href, quote=True)}#investigator-recap-clues"'
-        ' role="search" aria-label="搜索我的已知线索">'
-        f'{hidden_history}<label for="investigator-clue-query">按线索标题或正文查找</label>'
+        '<section id="investigator-recap-clues" class="surface"><h2>我知道的线索</h2>'
+        f'<form method="get" action="{escape(recap_href, quote=True)}#investigator-recap-clues"'
+        ' role="search" aria-label="搜索我知道的线索">'
+        f'{hidden_history}<label for="investigator-clue-query">按标题或内容查找</label>'
         f'<input id="investigator-clue-query" name="clue_q" type="search" maxlength="120" value="{escape(query, quote=True)}"'
         ' placeholder="例如：潮汐记录、信封、目击者">'
-        f'<div class="toolbar"><button class="button-button" type="submit">查找线索</button>{clear}</div></form>'
-        f'<p class="helper" role="status">{"找到 " if query else "已获知 "}{len(matches)} 条线索。</p>'
+        f'<div class="toolbar"><button class="button-button" type="submit">查找</button>{clear}</div></form>'
+        f'<p class="helper" role="status">{"找到 " if query else "共 "}{len(matches)} 条线索。</p>'
         f'<div class="card-list">{cards}</div></section>'
     )

@@ -19,18 +19,18 @@ def active_chase_actor_ids(chase: ChaseContext) -> set[str]:
 def validate_chase_investigator(session: SessionState, actor_id: str) -> None:
     actor = next((p for p in session.participants if p.actor_id == actor_id), None)
     if actor is None or actor.kind != ParticipantKind.HUMAN:
-        raise ValueError("追逐参与者必须是真人调查员。")
+        raise ValueError("参加追逐的要是玩家的调查员。")
     if actor_id not in present_investigators_at_scene(session, session.current_scene.scene_id):
-        raise ValueError("调查员不在当前地点或已经离席，请由 Keeper 确认退出；不会替玩家行动。")
+        raise ValueError("他不在这里，请主持人让他退出追逐。")
     state = session.character_states[actor_id]
     if state.current_hit_points == 0 or state.is_unconscious or state.is_dying or state.death_confirmed:
-        raise ValueError("调查员已经失去行动能力，请先处理伤势或由 Keeper 确认退出追逐。")
+        raise ValueError("调查员已经失去行动能力，请先处理伤势或由主持人确认退出追逐。")
     require_active_investigator_action(session, actor_id)
     if state.pending_damage_context is not None:
-        raise ValueError("请先结算调查员待处理的伤害，再继续追逐。")
+        raise ValueError("还有伤害没算，算完再继续追逐。")
     if any(effect.effect in {FightingManeuverEffect.RESTRAIN, FightingManeuverEffect.KNOCK_DOWN}
            for effect in state.fighting_maneuver_effects):
-        raise ValueError("请先处理束缚或倒地状态，再继续追逐。")
+        raise ValueError("他被抓住或倒在地上，先处理。")
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,20 +46,20 @@ def plan_chase_participant_exit(
 ) -> ChaseExitPlan:
     chase = session.chase_context
     if session.status != SessionStatus.ACTIVE or chase is None or chase.status not in {ChaseStatus.SETUP, ChaseStatus.ACTIVE}:
-        raise ValueError("个人退出只用于准备中或进行中的追逐；已有结局候选时请先裁定。")
+        raise ValueError("追逐已经要出结果了，先决定结果。")
     if chase.chase_id != request.chase_id:
-        raise ConflictError("这份表单属于另一场追逐，请刷新后核对。")
+        raise ConflictError("这是上一场追逐的页面，请刷新。")
     if not request.exit_confirmed:
-        raise ValueError("请先核对玩家意愿、出席或失能状态与退出后果，并明确确认。")
+        raise ValueError("没有保存，请再确认一次。")
     if request.actor_id in chase.withdrawn_actor_ids:
         raise ConflictError("这名调查员已退出本场追逐，不能重复退出。")
     remaining = active_chase_actor_ids(chase)
     if request.actor_id not in remaining:
-        raise ValueError("所选调查员不是本场追逐参与者。")
+        raise ValueError("他不在这场追逐里。")
     if chase.pending_investigator_npc_melee_attack or chase.pending_investigator_npc_firearm_attack:
-        raise ConflictError("请先完成当前追逐攻击的回应，不能通过退出跳过待结算攻击。")
+        raise ConflictError("先处理完这次攻击，再退出追逐。")
     if any(state.pending_damage_context is not None for state in session.character_states.values()):
-        raise ValueError("请先结算待处理伤害，再确认个人退出追逐。")
+        raise ValueError("还有伤害没算，算完再退出追逐。")
     remaining.remove(request.actor_id)
     positioned = chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7
     stop = not remaining or (positioned and chase.status == ChaseStatus.ACTIVE

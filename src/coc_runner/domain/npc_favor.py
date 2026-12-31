@@ -30,20 +30,20 @@ def favor_blocker(
     if plan.personal_invitation:
         return "须由守约者回应原邀约"
     if (plan.npc_id, actor_id) in recognition_gaps(session):
-        return "请先核对双方是否相认"
+        return "先看看他们有没有相认"
     try:
         npc = available_npc_for_investigation(session, plan.npc_id)
     except (ValueError, LookupError) as exc:
         return str(exc)
     if npc.current_hit_points == 0:
-        return "对方暂时无法接下委托"
+        return "他现在接不了这件事"
     tasks = {t.source_plan_id: t for t in session.npc_investigations if t.source_plan_id}
     if plan.plan_id in tasks:
         return "已有查访记录"
     if any(r.investigation_plan_id == plan.plan_id for r in session.npc_conversations):
         return "已有当面约定，请跟进原话"
     if search_priorities(session).get(plan.npc_id) not in (None, plan.plan_id):
-        return "另有优先待办，请先核对原安排"
+        return "先处理更急的安排"
     active = {r.record_id for r in session.npc_conversations if r.status == NpcConversationStatus.OPEN}
     if any(c.plan_id == plan.plan_id and c.favor_record_id in active
            for event in session.timeline if (c := event.npc_search_choice)):
@@ -56,7 +56,7 @@ def favor_blocker(
     if reason := investigation_branch_blocker(plan, tasks, clock=clock):
         return reason
     if investigation_briefing(plan, session.npc_conversations).missing_after(shown):
-        return "尚未确认看齐所需材料"
+        return "要看的线索还没给他看全"
     return ""
 
 
@@ -76,7 +76,7 @@ def decide_favor(
     plan = next((p for p in session.scenario.npc_investigation_plans
                  if p.npc_id == npc_id and p.plan_id == request.favor_plan_id), None)
     if not plan:
-        raise ValueError("请核对受托人本人的查访方案。")
+        raise ValueError("请重新选要托他去办的事。")
     if reason := favor_blocker(session, plan, source.actor_id, set(briefed)):
         raise ValueError(reason)
     return plan
@@ -126,6 +126,6 @@ def validate_favors(session: SessionState) -> None:
                 or events[source.canonical_event_id].structured_payload.get("favor_to") != target
                 or stamp.details.get("source_player_action_id") != source.action_id
                 or quote and (not quote.show_to or quote.show_to.model_dump() != target)):
-            raise ValueError("委托对象与调查员原声明不一致。")
+            raise ValueError("委托对象与调查员原来的行动不一致。")
     if pending:
         raise ValueError("优先委托缺少本人请求与当面答复。")

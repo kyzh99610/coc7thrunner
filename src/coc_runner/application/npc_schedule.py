@@ -26,7 +26,7 @@ def load_module_npc_schedule(session: SessionState, *, current_time: datetime) -
     if source_ids == {plan.plan_id for plan in plans}:
         return
     if session.npc_schedule:
-        raise ValueError("模组日程与现有计划不能安全合并，请核对存档；不会覆盖或重建已处理记录。")
+        raise ValueError("剧本的日程和现在的对不上，没有改动。")
     entries = [NpcScheduleEntry(
         source_plan_id=plan.plan_id, npc_id=plan.npc_id,
         expected_origin_scene_id=plan.expected_origin_scene_id, target_scene_id=plan.target_scene_id,
@@ -37,7 +37,7 @@ def load_module_npc_schedule(session: SessionState, *, current_time: datetime) -
     session.timeline.append(SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=session.keeper_id, actor_type=ActorType.KEEPER,
         visibility_scope=VisibilityScope.KP_ONLY, is_authoritative=True,
-        text=f"已按本案起始游戏日载入 {len(entries)} 条模组 NPC 计划；尚未移动或公开人物。",
+        text=f"剧本里的 {len(entries)} 条人物日程已经排好。到时候你点确认，人物才会动。",
         structured_payload={"type": "module_npc_schedule_loaded", "anchor_game_day": clock.game_day,
                             "schedule_ids": [entry.schedule_id for entry in entries]},
         language_preference=session.language_preference, created_at=current_time,
@@ -50,7 +50,7 @@ def _commit(
 ) -> KeeperNpcScheduleResponse:
     now = datetime.now(timezone.utc)
     control = "keeper_npc_schedule_cancelled" if cancelled else "keeper_npc_schedule_registered"
-    message = "NPC 日程已取消，原记录保留；人物没有移动。" if cancelled else "NPC 日程已登记；到期后仍需 Keeper 确认，不会自动移动人物。"
+    message = "这条日程取消了，人物没有动。" if cancelled else "日程记好了。到时候你点确认，人物才会动。"
     event = SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=VisibilityScope.KP_ONLY, text=f"{message} {entry.title}；{reason or entry.keeper_note}",
@@ -78,7 +78,7 @@ def register_npc_schedule(
 ) -> KeeperNpcScheduleResponse:
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     if not request.registration_confirmed:
-        raise ValueError("请明确确认登记这条 Keeper 私有日程。")
+        raise ValueError("没有保存，请再确认一次。")
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     entry = NpcScheduleEntry(
         npc_id=request.npc_id, expected_origin_scene_id=request.expected_origin_scene_id,
@@ -96,11 +96,11 @@ def cancel_npc_schedule(
 ) -> KeeperNpcScheduleResponse:
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     if not request.cancellation_confirmed:
-        raise ValueError("请明确确认取消此日程，原记录仍会保留。")
+        raise ValueError("没有取消，请再确认一次。")
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     entry = next((item for item in session.npc_schedule if item.schedule_id == schedule_id), None)
     if entry is None:
-        raise LookupError("找不到本局这条 NPC 日程。")
+        raise LookupError("找不到本局这条人物日程。")
     if entry.status != "pending":
         raise ValueError("此日程已经处理，不能重复取消。")
     return _commit(service, session, entry, operator_id=request.operator_id, expected_version=expected, language=language,

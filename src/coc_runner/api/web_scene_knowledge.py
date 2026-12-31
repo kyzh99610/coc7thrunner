@@ -21,7 +21,7 @@ def _render_evidence_requirements(clues: list[ScenarioClue]) -> str:
         if is_scene_entry_clue_confirmed(clue):
             status = "已核实"
         elif clue.status == ClueProgressState.PARTIALLY_UNDERSTOOD:
-            status = "已有方向，仍待核实"
+            status = "有点眉目，还没核实"
         else:
             status = "未核实"
         items.append(f'<li>{escape(clue.title)}：{status}</li>')
@@ -42,12 +42,12 @@ def render_keeper_scene_entry_progress(session: SessionState) -> str:
         }
         verified = set(satisfied_scene_clue_routes(scene, scenario))
         gate_label = (
-            "可前往：取证条件已齐" if available and verified else
-            "可前往：已另行开放" if available else
-            "取证条件已齐，尚未开放" if verified else "尚待核实线索"
+            "能去：要的线索都有了" if available and verified else
+            "能去：你已经开放了" if available else
+            "线索都有了，还没开放" if verified else "还差线索"
         )
         common = (
-            '<p>共同条件（全部需要）</p>' + _render_evidence_requirements([clues[ref] for ref in scene.entry_clue_ids])
+            '<p>都要满足</p>' + _render_evidence_requirements([clues[ref] for ref in scene.entry_clue_ids])
             if scene.entry_clue_ids else ""
         )
         routes = "".join(
@@ -58,15 +58,14 @@ def render_keeper_scene_entry_progress(session: SessionState) -> str:
         cards.append(
             f'<details class="list-card" data-evidence-scene="{escape(scene.scene_id, quote=True)}">'
             f'<summary>{escape(scene.title)} · {gate_label}</summary>{common}'
-            + (f'<p>备选条件（任一整条路线）</p><ol>{routes}</ol>' if routes else "")
+            + (f'<p>满足其中一组</p><ol>{routes}</ol>' if routes else "")
             + "</details>"
         )
     if not cards:
         return ""
     return (
         '<section id="keeper-scene-entry-progress"><h4>前往地点还缺什么</h4>'
-        '<p>仅 Keeper 可见：这里核对全团已裁定的证据，不表示某位调查员取得了这些证据。'
-        '条件满足也不会介绍地点、转交线索或移动任何人。</p>'
+        '<p>这里算的是全队合起来的线索，不是每个人都有。够了也不会自动发生什么。</p>'
         + "".join(cards) + "</section>"
     )
 
@@ -89,8 +88,8 @@ def _render_introduction_card(
     label = "开放前往" if travel_permission else "介绍地点"
     audience = "允许哪些调查员申请前往" if travel_permission else "把上方地点介绍发给谁"
     confirmation = (
-        "我已核对上方地点描述，向所选调查员介绍此地并开放前往申请，不立即移动"
-        if travel_permission else "我已审阅上方名称和完整描述，确认只介绍给勾选的调查员"
+        "把上面的描述发给他们，并允许他们申请前往"
+        if travel_permission else "把上面的名称和描述告诉勾选的人"
     )
     mode_input = '<input type="hidden" name="travel_permission_confirmed" value="true" />' if travel_permission else ""
     return f"""
@@ -101,7 +100,7 @@ def _render_introduction_card(
           <input type="hidden" name="expected_state_version" value="{state_version}" />
           {source_input}{mode_input}
           <fieldset><legend>{audience}</legend>{choices}</fieldset>
-          <label class="checkbox-row"><input type="checkbox" name="introduction_confirmed" value="true" required /> {confirmation}</label>
+          <input type="hidden" name="introduction_confirmed" value="true" />
           <button class="button-button secondary" type="submit">确认{label}</button>
         </form>
       </details>
@@ -124,12 +123,11 @@ def render_discovery_route_introductions(session: SessionState, event_id: str, *
     )
     anchor = "keeper-clue-share-route-introductions" if from_share else "keeper-discovery-route-introductions"
     title = "交接后可介绍的地点" if from_share else "根据已确认线索介绍可前往的地点"
-    basis = "已收到本次线索交接" if from_share else "看过这条裁定"
+    basis = "已收到本次线索交接" if from_share else "看过这个结果"
     return (
         f'<article id="{anchor}" class="list-card">'
         f'<h3>{title}</h3>'
-        f'<p>这里仅列出{basis}、已知一条完整取证路线且还未获知该处的调查员。'
-        '先核对地点描述并勾选收件人；介绍后仍由玩家自行提出前往请求，不会立即移动。</p>'
+        f'<p>这里只列出{basis}、又知道怎么去的调查员。勾选谁收到。他们自己申请后才会动身。</p>'
         f'<div class="card-list">{cards}</div></article>'
     )
 
@@ -137,8 +135,8 @@ def render_discovery_route_introductions(session: SessionState, event_id: str, *
 def render_keeper_scene_introductions(session_id: str, snapshot: dict[str, Any]) -> str:
     if snapshot.get("status") == "completed":
         return (
-            '<article id="keeper-scene-introductions" class="list-card"><h3>地点信息介绍</h3>'
-            '<p>本局已结束，地点资料只读，不再新增介绍；既有接收范围保持不变。</p></article>'
+            '<article id="keeper-scene-introductions" class="list-card">'
+            '<p>本局已经结束，不能再介绍地点。</p></article>'
         )
     cards: list[str] = []
     travel_cards: list[str] = []
@@ -172,13 +170,12 @@ def render_keeper_scene_introductions(session_id: str, snapshot: dict[str, Any])
                 ))
     travel = (
         '<section><h4>开放手动地点的前往申请</h4>'
-        '<p>只向所选调查员开放，不立即移动、不公布给其他人，也不跳过任何取证条件。</p>'
+        '<p>只有选中的人能去，也不会马上动身。</p>'
         f'<div class="card-list">{"".join(travel_cards)}</div></section>'
         if travel_cards else ""
     )
     return (
-        '<article id="keeper-scene-introductions" class="list-card"><h3>地点信息介绍</h3>'
-        '<p>剧情解锁不等于所有人已经知道。这里仅发送上方预览的名称与描述，不移动人物、'
-        '不解锁入口、不传递线索正文，也不会改变其他人已知的信息。</p>'
-        f'<div class="card-list">{"".join(cards) or "<p>本团调查员已获知全部可介绍的地点资料。</p>"}</div>{travel}</article>'
+        '<article id="keeper-scene-introductions" class="list-card">'
+        '<p class="helper">把地点的样子发给选中的人。不会移动他们，也不会带出线索。</p>'
+        f'<div class="card-list">{"".join(cards) or "<p>能介绍的地点，大家都知道了。</p>"}</div>{travel}</article>'
     )

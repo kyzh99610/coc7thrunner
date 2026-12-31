@@ -40,9 +40,9 @@ class SqlAlchemyLocalAIConfigurationRepository:
                         LocalAIConfigurationRecord.revision == expected_revision,
                     ).values(revision=expected_revision + 1, configuration_json=configuration.model_dump_json()))
                     if result.rowcount != 1:
-                        raise ConflictError("设置已被其他标签页修改，本页没有覆盖它。请重新打开设置后核对。")
+                        raise ConflictError("设置在别的页面改过了，请重新打开。")
             return SavedLocalAIConfiguration(revision=expected_revision + 1, configuration=configuration)
         except IntegrityError as exc:
-            raise ConflictError("设置已被其他标签页修改，本页没有覆盖它。请重新打开设置后核对。") from exc
+            raise ConflictError("设置在别的页面改过了，请重新打开。") from exc
         except SQLAlchemyError as exc:
-            raise ValueError("本地设置未保存，请检查存档位置是否可写；没有切换当前模型。") from exc
+            raise ValueError("设置没有存上，请检查磁盘空间。") from exc

@@ -13,9 +13,9 @@ from coc_runner.domain.combat import NpcCombatStatus
 
 NPC_HEALTH_RULING = "keeper_npc_health_ruling"
 NpcHealthRulingKind = Literal["treatment", "rest", "injury", "correction"]
-KIND_LABELS = {"treatment": "治疗结果", "rest": "休养结果", "injury": "额外伤害", "correction": "人工修正"}
+KIND_LABELS = {"treatment": "治疗结果", "rest": "休养结果", "injury": "额外伤害", "correction": "主持人改动"}
 STATUS_LABELS = {"ready": "仍可战斗", "wounded": "已受伤", "defeated": "失去战斗能力"}
-RULE_REFERENCE = "Keeper 人工裁定；house_rules.md §3、§8.3。不是自动急救、医学或恢复检定。"
+RULE_REFERENCE = "主持人人工裁定；house_rules.md §3、§8.3。不是自动急救、医学或恢复检定。"
 
 
 class NpcHealthRulingRecord(BaseModel):
@@ -69,20 +69,20 @@ def plan_npc_health_ruling(
 ) -> NpcHealthRulingPlan:
     """Record an explicit human ruling, without guessing treatment or death."""
     if not ruling_confirmed:
-        raise ValueError("NPC 生命值变化必须由 Keeper 明确确认。")
+        raise ValueError("人物生命值变化要由主持人确认。")
     previous = runtime.current_hit_points
     if (not runtime.combat_capable or runtime.max_hit_points != maximum or previous is None
             or not 0 <= previous <= maximum or runtime.combat_status != npc_health_status(previous, maximum)):
-        raise ValueError("NPC 原始生命值记录缺失或矛盾，不能按默认值补全。")
+        raise ValueError("人物原始生命值记录缺失或矛盾，不能按默认值补全。")
     if not 0 <= hit_points <= maximum:
-        raise ValueError("生命值必须在 0 与已登记上限之间；不会修改人物上限。")
+        raise ValueError("生命值要在 0 和上限之间。")
     if hit_points == previous:
-        raise ValueError("生命值没有变化，不需要重复裁定；说明请使用正式叙事。")
+        raise ValueError("什么都没有改。")
     if kind not in KIND_LABELS:
-        raise ValueError("请选择有效的生命值裁定类型。")
+        raise ValueError("请选是受伤、治疗、休养还是更正。")
     if ((kind in {"treatment", "rest"} and hit_points < previous)
             or (kind == "injury" and hit_points > previous)):
-        raise ValueError("裁定类型与数值变化方向不一致；如需修正记录，请明确选择人工修正。")
+        raise ValueError("选的类型和数值对不上。只是改错的话，请选“更正”。")
     if previous == 0 and hit_points > 0 and not survival_confirmed:
         raise ValueError("零生命值恢复须另行确认人物仍存活，并已处理恢复行动能力所需条件。")
     updated = runtime.model_copy(deep=True)

@@ -9,7 +9,7 @@ KEEPER_CHARACTER_STATE_ADJUSTMENT_ACTION_TYPE = (
 )
 
 COC7_CHARACTER_STATE_RULE_REFERENCE = (
-    "COC7th核心规则书v1.2.1.pdf · 人物当前 HP / SAN / MP / Luck 与 Keeper 裁定"
+    "COC7th核心规则书v1.2.1.pdf · 人物当前 HP / SAN / MP / Luck 与主持人裁定"
 )
 COC7_CHARACTER_STATE_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx · 状态、理智、魔法、幸运与自定义状态字段"

@@ -99,9 +99,9 @@ def keeper_outcome_deadline_blocker(session: SessionState, outcome: KeeperOutcom
     entry = keeper_outcome_deadline(session, outcome)
     clock = session.canonical_state.world_time_state if session.canonical_state is not None else None
     if entry is None or clock is None or not clock.clock_configured:
-        return "尚未确认游戏时钟，无法核对结果的截止时间。"
+        return "先设好剧情时间，才知道有没有过期。"
     if (clock.game_day, clock.minute_of_day) >= (entry.game_day, entry.minute_of_day):
-        return "已到结果截止时间，不能确认此结果；请按其他分支继续。"
+        return "已经过了截止时间，请走别的分支。"
     return None
 
 

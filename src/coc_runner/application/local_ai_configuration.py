@@ -5,7 +5,7 @@ import re
 from contextlib import contextmanager
 from threading import RLock
 from time import monotonic
-from typing import Callable, Iterator, Literal, Protocol
+from typing import Callable, Iterator, Literal, NamedTuple, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -18,6 +18,14 @@ from coc_runner.config import Settings
 
 
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}")
+DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
+# These turn text into numbers for searching; they cannot write.
+_NOT_WRITERS = re.compile(r"embed|minilm|(^|/)(bge|gte|e5)[-:]|rerank", re.IGNORECASE)
+
+
+class InstalledModel(NamedTuple):
+    name: str
+    note: str
 
 
 class LocalAIConfiguration(BaseModel):
@@ -40,20 +48,20 @@ class LocalAIConfiguration(BaseModel):
         except ValueError:
             valid = False
         if not valid:
-            raise ValueError("只接受本机服务根地址或 /v1 地址，不接受外部地址、账号、参数或生成接口。")
+            raise ValueError("地址只能是这台电脑。")
         return urlunsplit((url.scheme, url.netloc, "/v1", "", ""))
 
     @field_validator("model")
     @classmethod
     def model_name(cls, value: str) -> str:
         if value and not MODEL_NAME.fullmatch(value):
-            raise ValueError("模型名称格式无效。")
+            raise ValueError("模型名字读不出来，请重新填。")
         return value
 
     @model_validator(mode="after")
     def enabled_configuration(self) -> LocalAIConfiguration:
         if self.enabled and (not self.base_url or not self.model):
-            raise ValueError("启用前请填写本机服务地址并选择模型。")
+            raise ValueError("请先写地址，再选一个模型。")
         return self
 
 
@@ -68,9 +76,14 @@ class LocalAIConfigurationRepository(Protocol):
     def save(self, expected_revision: int, configuration: LocalAIConfiguration) -> SavedLocalAIConfiguration: ...
 
 
-def read_installed_models(configuration: LocalAIConfiguration) -> list[str]:
+def _model_note(item: dict[str, object]) -> str:
+    size = item.get("size")
+    return f"{size / 1e9:.1f} GB" if isinstance(size, int) and size > 0 else ""
+
+
+def read_installed_models(configuration: LocalAIConfiguration) -> list[InstalledModel]:
     if not configuration.base_url:
-        raise ValueError("请先填写已运行的本机服务地址。")
+        raise ValueError("请先写地址。")
     endpoint = (configuration.base_url.removesuffix("/v1") + "/api/tags"
                 if configuration.provider == "ollama" else configuration.base_url + "/models")
     try:
@@ -89,10 +102,11 @@ def read_installed_models(configuration: LocalAIConfiguration) -> list[str]:
         if not isinstance(items, list):
             raise ValueError("invalid_catalog")
         key = "name" if configuration.provider == "ollama" else "id"
-        return sorted({item[key] for item in items if isinstance(item, dict)
-                       and isinstance(item.get(key), str) and MODEL_NAME.fullmatch(item[key])})[:100]
+        found = {item[key]: _model_note(item) for item in items if isinstance(item, dict)
+                 and isinstance(item.get(key), str) and MODEL_NAME.fullmatch(item[key]) and not _NOT_WRITERS.search(item[key])}
+        return [InstalledModel(name, note) for name, note in sorted(found.items())][:100]
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
-        raise ValueError("暂时无法读取模型列表。请确认本机服务已运行；不会启动、下载模型或自动重试，也可继续人工主持。") from exc
+        raise ValueError("没有连上。请看看 Ollama 是不是开着，再点一次。") from exc
 
 
 class LocalAIConfigurationService:

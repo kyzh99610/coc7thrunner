@@ -13,7 +13,7 @@ from coc_runner.domain.models import (
     SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.wound_treatment import (
-    METHOD_LABELS, RULE_REFERENCE, WOUND_TREATMENT_RECEIPT, WoundTreatmentRecord, WoundTreatmentState,
+    ACTION_LABELS, METHOD_LABELS, RULE_REFERENCE, WOUND_TREATMENT_RECEIPT, WoundTreatmentRecord, WoundTreatmentState,
     append_treatment, plan_wound_treatment, resolve_wound_treatment,
 )
 
@@ -32,11 +32,11 @@ def record_keeper_wound_treatment(
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     version = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.treatment_confirmed:
-        raise ValueError("只能由 Keeper 在进行中或暂停的会话里明确确认治疗。")
+        raise ValueError("只能由主持人在进行中或暂停的团里确认治疗。")
     target = service._get_participant(session, actor_id, language=language)
     if actor_id not in session.character_states or (request.caregiver_actor_id is not None
                                                   and request.caregiver_actor_id not in session.character_states):
-        raise ValueError("治疗者或伤者的当前伤势记录缺失，请先由 Keeper 检查存档。")
+        raise ValueError("伤势记录不见了，请检查存档。")
     state = session.character_states[actor_id]
     treatment = state.wound_treatment or WoundTreatmentState()
     caregiver = None
@@ -49,16 +49,16 @@ def record_keeper_wound_treatment(
         if (caregiver.kind != ParticipantKind.HUMAN or caregiver_state.death_confirmed
                 or caregiver_state.is_dying or caregiver_state.is_unconscious or caregiver_state.current_hit_points == 0
                 or attendance and attendance.status == ParticipantAttendanceStatus.ABSENT):
-            raise ValueError("治疗者缺席或无法行动，请更换治疗者或另行人工裁定。")
+            raise ValueError("救人的人缺席或动不了，请换一个人。")
         if active_check_block_reason(session, caregiver.actor_id):
-            raise ValueError("治疗者的伤势或重伤意识尚待裁定，请先处理其伤势待办或更换治疗者。")
+            raise ValueError("救人的人自己的伤还没处理，请换一个人。")
         if investigator_scene(session, actor_id).scene_id != investigator_scene(session, caregiver.actor_id).scene_id:
-            raise ValueError("治疗者与伤者须在同一地点。")
+            raise ValueError("治疗者与伤者要在同一地点。")
         skill_value = int(service._current_skill_scores(caregiver, caregiver_state).get(METHOD_LABELS[request.method], 0))
         if skill_value < 1:
             raise ValueError("治疗者没有可用的急救／医学技能。")
     if any(s.pending_damage_context is not None for s in session.character_states.values()):
-        raise ValueError("请先结算待处理的伤害，不能跨越尚未确定的伤势治疗。")
+        raise ValueError("还有伤害没算，算完再治疗。")
     combat_action_consumed = (first_aid_combat_action(session, caregiver.actor_id)
                               if request.method == "first_aid" else False)
     if request.method == "medicine" and (
@@ -116,7 +116,7 @@ def record_keeper_wound_treatment(
                     and prompt.wound_consciousness_pending is True
                     and prompt.status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}):
                 prompt.wound_consciousness_pending = False
-                prompt.notes.append('Keeper 确认的治疗已解除本次重伤，且伤者清醒；不再补掷旧的保持清醒检定。')
+                prompt.notes.append('治疗之后重伤解除了，不用再掷体质检定。')
                 service._transition_keeper_prompt(prompt, status=KeeperPromptStatus.COMPLETED,
                                                  current_time=now, language=language)
                 resolved_consciousness_prompts.append(prompt.prompt_id)
@@ -125,23 +125,24 @@ def record_keeper_wound_treatment(
             session=session, actor_id=caregiver.actor_id, skill_name=METHOD_LABELS[request.method], skill_value=skill_value,
             check_succeeded=result.success, bonus_dice=0, source_check_id=record.record_id, current_time=now,
         )
-    boundary = ("急救只临时稳定，仍需医学；每经过一小时由 Keeper 复查，不自动判死。"
-                if result.needs_medical_care else "HP 达到上限一半后解除重伤；否则长期恢复仍须按休养流程结算。")
+    boundary = ("只是暂时稳住，还需要医学治疗。每过一小时要检定一次。"
+                if result.needs_medical_care else ("重伤解除了。" if result.clears_major_wound else ""))
     if request.method == "stability_check" and not result.success:
-        boundary = "稳定复查失败：临时 1 HP 已移除，重新打开抢救窗口；尚未确认死亡，严重后果仍需 Keeper 裁定。"
+        boundary = "没稳住，又回到了生死关头，要马上抢救。"
     if request.pushed and not result.success:
-        boundary += "推动失败的额外伤害／严重后果须 Keeper 另行裁定，系统没有自动致死。"
+        boundary += "孤注一掷失败，后果由主持人决定。"
     combat_round_number = None
     if combat_action_consumed:
         session.combat_context.current_turn_action_recorded = True
         combat_round_number = session.combat_context.round_number
         service._clear_character_firearm_aim(session.character_states[caregiver.actor_id])
-        boundary += f" 本次急救已占用第 {combat_round_number} 轮完整行动，等待 Keeper 推进战斗顺序。"
+        boundary += f"用掉了第 {combat_round_number} 轮的行动。"
     event = SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=VisibilityScope.SHARED_SUBSET,
         visible_to=list(dict.fromkeys([actor_id, *([caregiver.actor_id] if caregiver else [])])),
-        text=f"{target.display_name}：{METHOD_LABELS[request.method]} {total}/{skill_value}，HP {record.hp_before} → {record.hp_after}。{boundary}",
+        text=f"给{target.display_name}{ACTION_LABELS[request.method]}：{total}/{skill_value}，{'成功' if result.success else '失败'}。"
+             f"生命 {record.hp_before} → {record.hp_after}。{boundary}",
         structured_payload={"control_type": WOUND_TREATMENT_RECEIPT, "target_actor_id": actor_id,
                             "target_actor_name": target.display_name, "record": record.model_dump(mode="json"),
                             "rules_reference": RULE_REFERENCE, "boundary": boundary,

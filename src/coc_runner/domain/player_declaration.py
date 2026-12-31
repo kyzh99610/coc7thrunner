@@ -22,7 +22,7 @@ def is_keeper_declaration_author(
 def declaration_attendance_block_reason(session: SessionState, actor_id: str) -> str | None:
     attendance = session.participant_attendance.get(actor_id)
     if attendance is not None and attendance.status == "absent":
-        return "你当前暂时缺席，不能提交新的调查声明；请先让 Keeper 恢复你的在场状态。"
+        return "你现在算缺席，请先让主持人把你加回来。"
     return None
 
 
@@ -81,21 +81,21 @@ def declaration_withdrawal_block_reason(
     under_review: bool, check_requested: bool, current_time: datetime,
 ) -> str | None:
     if session.status != "active":
-        return "仅进行中的会话可以撤回未裁定行动；暂停时请先等 Keeper 恢复。"
+        return "团暂停时不能撤回行动。"
     if source.action_id not in pending_action_ids:
-        return "这条声明已结清或已撤回，不能再次撤回。"
+        return "这次行动已经有结果，或者已经撤回了。"
     if (source.source_type != "human_player" or source.actor_type != "investigator"
             or source.structured_action.get("type") != "free_text_action"):
-        return "只能撤回本人尚未裁定的自由行动声明。"
+        return "只能撤回自己还没有结果的行动。"
     if (source.created_at.utcoffset() is None or current_time.utcoffset() is None
             or source.created_at > current_time):
-        return "这条声明的提交时间与本机时钟不一致，暂不撤回；请与 Keeper 核对存档和时钟，原文与待办保持不变。"
+        return "这次行动的提交时间比电脑现在的时间还晚，请先检查系统时间。"
     if declaration_has_consequences(source):
-        return "这条声明已带有状态变化，不能自行撤回；请交给 Keeper 处理。"
+        return "这次行动已经带来变化，不能撤回；想改就和主持人说。"
     if has_rule_evidence:
-        return "这条声明已经检定，骰点与后果必须保留；请交给 Keeper 裁定，不能撤回后重掷。"
+        return "已经掷过骰子，不能撤回重来。"
     if under_review:
-        return "关联草稿正在审查；请先请 Keeper 退回草稿，再讨论改口。"
+        return "主持人正在写这次行动的结果，想改就直接说一声。"
     if check_requested:
-        return "Keeper 已请求检定；请先请 Keeper 取消检定请求，不能自行绕过。"
+        return "主持人要你先掷骰。想改行动，就请主持人取消这次掷骰。"
     return None

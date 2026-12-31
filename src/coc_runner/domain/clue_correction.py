@@ -48,7 +48,7 @@ def plan_clue_correction(
     if session.status == SessionStatus.COMPLETED:
         raise ValueError("本局已结束，不能更正已封存的线索。")
     if not request.correction_confirmed:
-        raise ValueError("请明确确认更正正文与原知情范围；不会自动公开或改写旧记录。")
+        raise ValueError("没有保存，请再确认一次。")
     matches = [clue for clue in session.scenario.clues if clue.clue_id == clue_id]
     if len(matches) != 1:
         raise LookupError("此线索不存在或身份不唯一，不能猜测要更正的记录。")
@@ -62,7 +62,7 @@ def plan_clue_correction(
                    for effect in draft.effects.clue_state_effects)
         ) for draft in session.draft_actions
     ):
-        raise ValueError("这条线索仍有关联待审草稿；请先审阅或退回，避免沿用旧正文。")
+        raise ValueError("有一份草稿用到了这条线索，先采用或退回它。")
     scope, recipients = clue_correction_audience(clue, [p.actor_id for p in session.participants])
     return ClueCorrectionPlan(
         clue=clue.model_copy(deep=True, update={"text": request.text, "last_updated_at": now}),

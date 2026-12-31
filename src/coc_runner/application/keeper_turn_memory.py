@@ -56,7 +56,7 @@ def build_turn_clue_memory(
 
     labels = {
         ClueProgressState.DISCOVERED: "已发现",
-        ClueProgressState.PARTIALLY_UNDERSTOOD: "部分理解，仍待核对",
+        ClueProgressState.PARTIALLY_UNDERSTOOD: "懂了一部分",
         ClueProgressState.SHARED_WITH_PARTY: "已分享",
         ClueProgressState.PRIVATE_TO_ACTOR: "已知材料",
     }
@@ -119,7 +119,7 @@ def build_turn_conversation_memory(
         "kind": record.kind.value, "kind_label": KIND_LABELS[record.kind],
         "text": record.text,
         "status": record.status.value if record.status is not None else None,
-        "status_label": STATUS_LABELS[record.status] if record.status is not None else "尚无共同核验状态，不推断最新结果",
+        "status_label": STATUS_LABELS[record.status] if record.status is not None else "大家还不知道后来怎样",
         "follow_up_notes": record.follow_up_notes[-1:],
         "reply_to_record_id": record.reply_to_record_id if record.reply_to_record_id in selected else None,
     } for record in records if record.record_id in selected]

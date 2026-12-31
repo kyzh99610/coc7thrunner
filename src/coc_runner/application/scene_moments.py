@@ -15,7 +15,7 @@ def send_sighting(
     starts_at: int, witnesses: tuple[str, ...], description: str, confirmed: bool,
 ) -> None:
     if not service.has_role_isolation(session_id) or confirmed is not True:
-        raise PermissionError("请在启用角色隔离的桌上确认现场描写和接收者。")
+        raise PermissionError("给每人发了加入码的团才能用这个。")
     session = service._notebook_share_context(session_id, version)
     service._authorize_operator(session, operator_id=operator, language=session.language_preference)
     entry = prepare_sighting(session, scene_id=scene_id, starts_at=starts_at,

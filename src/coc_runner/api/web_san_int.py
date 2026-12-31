@@ -22,15 +22,15 @@ def _has_keeper_ruling(payload: dict[str, Any], actions: list[dict[str, Any]]) -
 
 def render_san_int_result(payload: dict[str, Any], *, reviewed: bool = False) -> str:
     verdict = (
-        "INT 成功：临时疯狂待人工裁定"
-        if payload.get("int_success") else "INT 失败：此次未触发临时疯狂"
+        "智力成功：可能临时疯狂，等你决定"
+        if payload.get("int_success") else "智力失败：没有陷入临时疯狂"
     )
     if reviewed:
-        verdict = ("INT 成功" if payload.get("int_success") else "INT 失败") + "：本次理智后续已由 Keeper 裁定"
+        verdict = ("智力成功" if payload.get("int_success") else "智力失败") + "：主持人已经处理了"
     return (
         f'<p class="feedback-panel"><strong>{verdict}</strong><br />'
         f'骰点 {escape(str(payload.get("roll_total")))} / 智力 {escape(str(payload.get("intelligence")))}。'
-        '不会自动赋予状态、恢复 SAN 或取消累计损失审查。</p>'
+        '</p>'
     )
 
 
@@ -43,12 +43,12 @@ def render_san_int_form(
         f'<input type="hidden" name="operator_id" value="{escape(actor_id, quote=True)}" />'
         if keeper else ""
     )
-    label = "Keeper 代掷本次 INT 检定" if keeper else "执行本次 INT 检定"
+    label = "主持人代掷智力检定" if keeper else "掷智力检定"
     return f"""
-      <form class="stack-form" method="post" action="/app/sessions/{escape(session_id, quote=True)}/{role_path}/san-aftermath/{escape(prompt_id, quote=True)}/int-check">
+      <form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/{role_path}/san-aftermath/{escape(prompt_id, quote=True)}/int-check">
         {operator}
         <input type="hidden" name="expected_state_version" value="{state_version}" />
-        <p class="helper">单次 SAN 损失至少 5 点才需要此检定。智力来自人物卡：成功理解冲击，临时疯狂待裁定；失败不会触发此次临时疯狂。不能在这里重掷、推动或消耗幸运。</p>
+        <p class="helper">一次失去 5 点以上理智，要掷智力。成功表示他明白了发生的事，可能临时疯狂。失败就没事。不能重掷，也不能花幸运。</p>
         <button class="button-button secondary" type="submit">{label}</button>
       </form>
     """
@@ -60,20 +60,20 @@ def render_keeper_san_int(
     condition: dict[str, Any] | None = None,
 ) -> str:
     if int(prompt.get("san_loss_applied") or 0) < 5:
-        return '<p class="helper">单次损失少于 5 点，无需临时疯狂 INT 检定；累计阈值仍独立审查。</p>'
+        return '<p class="helper">这次损失不到 5 点，不用做智力检定。</p>'
     receipt = next((a.get("structured_action") for a in actions
                     if a.get("structured_action", {}).get("type") == SAN_INT_RECEIPT_TYPE
                     and a["structured_action"].get("san_aftermath_prompt_id") == prompt["prompt_id"]), None)
     if receipt:
         return render_san_int_result(receipt, reviewed=_has_keeper_ruling(receipt, actions))
     if condition and condition.get("phase") != "recovered":
-        return '<p class="helper">已有未康复的疯狂状态，请在“疯狂状态与康复”核对复发，不做新的临时疯狂 INT 检定。</p>'
+        return '<p class="helper">他已经有疯狂状态了，不用再掷。</p>'
     if int(prompt.get("san_current_sanity") or 0) <= 0:
-        return '<p class="helper">本次 SAN 已归零，请由 Keeper 处理角色状态；不再进行临时疯狂 INT 检定。</p>'
+        return '<p class="helper">理智已经是 0，不用再掷。</p>'
     if not prompt.get("source_action_id"):
-        return '<p class="helper">旧记录没有可靠关联的原始 SAN 回执，请人工核对 INT；系统不会猜测补链。</p>'
+        return '<p class="helper">找不到那次理智损失，请手动处理。</p>'
     if session_status != "active":
-        return '<p class="helper">继续会话后可执行本次 INT 检定。</p>'
+        return '<p class="helper">继续本局后可掷智力检定。</p>'
     return render_san_int_form(
         session_id=session_id, prompt_id=str(prompt["prompt_id"]), actor_id=operator_id,
         state_version=state_version, keeper=True,
@@ -88,10 +88,10 @@ def render_investigator_san_int(*, session_id: str, actor_id: str, view: dict[st
                 session_id=session_id, prompt_id=item["prompt_id"], actor_id=actor_id,
                 state_version=int(view["state_version"]), keeper=False,
             ) if view.get("session_status") == "active" else
-            '<p class="helper">继续会话后可执行本次 INT 检定。</p>'
+            '<p class="helper">继续本局后可掷智力检定。</p>'
         )
         cards.append(f'<article class="list-card"><h4>{escape(item["source_label"])}</h4>'
-                     f'<p>本次已损失 SAN {int(item["loss_applied"])}。</p>{form}</article>')
+                     f'<p>已经损失理智 {int(item["loss_applied"])}。</p>{form}</article>')
     actions = view.get("visible_authoritative_actions") or []
     receipts = [a["structured_action"] for a in actions
                 if a.get("structured_action", {}).get("type") == SAN_INT_RECEIPT_TYPE

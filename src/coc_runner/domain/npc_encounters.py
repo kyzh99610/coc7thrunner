@@ -54,7 +54,7 @@ def observe_encounter(session: SessionState, speaker: str, request: KeeperNpcCon
             or request.kind != NpcConversationKind.STATEMENT or request.publish_to_witnesses
             or request.private_listener_id or request.recognition or request.recognition_confirmed
             or request.investigation_plan_id or request.approach_plan_id):
-        raise ValueError("请单独确认两名不同人物的碰面，不要同时登记其他对话。")
+        raise ValueError("请选两个不同的人物。")
     people = available_people(session, session.current_scene.scene_id)
     witnesses = set(choice.witnesses)
     if (len(witnesses) != len(choice.witnesses)
@@ -126,7 +126,7 @@ def validate_encounters(session: SessionState) -> None:
     inherited = encounter_receipt(r for r in records if r.source_session_id not in origins)
     handoff = [a.details["encounter_digest"] for a in receipts if a.details.get("control_type") == "follow_up_session_started"]
     if handoff != list(inherited.values()):
-        raise ValueError("前案移交的碰面经过与目击者不符。")
+        raise ValueError("上一场移交的碰面经过与目击者不符。")
     proofs = {a.subject_id: a for a in receipts if a.details.get("control_type") != "follow_up_session_started"}
     positions = {e.event_id: i for i, e in enumerate(session.timeline)}
     names = {n.npc_id: n.name for n in session.scenario.npcs}
@@ -135,7 +135,7 @@ def validate_encounters(session: SessionState) -> None:
     for i, record in enumerate(records):
         if record.source_session_id not in origins:
             if record.source_session_id not in archives or last >= 0:
-                raise ValueError("人物碰面缺少前案来源或顺序不符。")
+                raise ValueError("人物碰面缺少上一场来源或顺序不符。")
             continue
         event = events.pop(record.source_event_id, None)
         encounter = record.encounter
@@ -159,9 +159,9 @@ def validate_encounters(session: SessionState) -> None:
             pair = _contrast(records[:i], source, record.npc_id) if source else None
             if (not source or not pair or pair[0].encounter != encounter
                     or positions.get(source.canonical_event_id, -1) <= positions.get(pair[1].source_event_id, -1)):
-                raise ValueError("相认须由目击者在两次碰面后引用旧话。")
+                raise ValueError("相认要由目击者在两次碰面后引用旧话。")
         elif (payload.get("control_type") != "record_npc_conversation" or payload.get("record_id") != record.record_id
               or event.text != f"{record.npc_name} · {KIND_LABELS[record.kind]}：{record.text}"):
             raise ValueError("人物碰面缺少当时的原话。")
     if events or (proofs and not any(a.action == AuditActionType.ROLLBACK for a in session.audit_log)):
-        raise ValueError("缺少守秘人已确认的人物碰面记录。")
+        raise ValueError("缺少主持人已确认的人物碰面记录。")

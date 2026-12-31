@@ -14,10 +14,10 @@ from coc_runner.api.web_timed_plot import event_recorded_time_label
 HistoryKind = Literal["all", "opening", "declaration", "operation", "rule", "result"]
 HistoryScope = Literal["all", "public", "restricted"]
 _KINDS = {
-    "all": "全部类型", "opening": "开场", "declaration": "玩家声明",
+    "all": "全部类型", "opening": "开场", "declaration": "玩家的行动",
     "operation": "玩家操作", "rule": "规则结果", "result": "正式结果",
 }
-_SCOPES = {"all": "全部可见范围", "public": "全桌公开", "restricted": "受限记录"}
+_SCOPES = {"all": "不管谁能看到", "public": "全桌公开", "restricted": "受限记录"}
 
 
 def keeper_history_href(session_id: str) -> str:
@@ -33,9 +33,9 @@ def _audience(event: SessionEvent, names: dict[str, str]) -> str:
     if _public(event):
         return "全桌公开"
     if event.visibility_scope == VisibilityScope.KP_ONLY:
-        return "仅 Keeper"
+        return "只有主持人看得到"
     recipients = "、".join(names.get(actor, "旧角色") for actor in event.visible_to)
-    return f"指定可见：{recipients}（Keeper 可见）" if recipients else "受限记录（未列出接收人）"
+    return f"指定可见：{recipients}（主持人可见）" if recipients else "只有部分人看得到"
 
 
 def _options(values: dict[str, str], selected: str) -> str:
@@ -52,7 +52,7 @@ def render_keeper_history(
     names = {person.actor_id: person.display_name for person in session.participants}
     names[session.keeper_id] = session.keeper_name
     if actor_id and actor_id not in names:
-        raise ValueError("所选记录者不在当前人物列表；请清除筛选后重试。")
+        raise ValueError("没有这个人，请清除筛选再试。")
     query = query.strip()
     needle = query.casefold()
     matches = []
@@ -78,7 +78,7 @@ def render_keeper_history(
     for event, category in matches[(selected_page - 1) * 20:selected_page * 20]:
         author = names.get(event.actor_id, "桌面记录" if event.actor_id is None else "旧角色")
         receipt = recovery_receipt_href(session.session_id, event)
-        receipt_html = (f'<a class="button-link ghost" href="{escape(receipt, quote=True)}">查看恢复回执</a>'
+        receipt_html = (f'<a class="button-link ghost" href="{escape(receipt, quote=True)}">查看恢复记录</a>'
                         if receipt else '')
         time_label = event_recorded_time_label(event.recorded_world_time, event.created_at.isoformat())
         cards.append(
@@ -89,7 +89,7 @@ def render_keeper_history(
             f'<p class="list-meta">{escape(time_label)}</p>{receipt_html}</article>'
         )
     filtered = bool(query or actor_id or kind != "all" or scope != "all")
-    empty = "没有匹配的正式记录；可调整关键词或清除筛选。" if filtered else "本局还没有可查阅的正式记录。"
+    empty = "没有找到。换个词，或清空筛选。" if filtered else "本局还没有可查阅的正式记录。"
     base = keeper_history_href(session.session_id)
     filters = {key: value for key, value in {"q": query, "actor_id": actor_id,
                "kind": kind if kind != "all" else "", "scope": scope if scope != "all" else ""}.items() if value}
@@ -105,8 +105,6 @@ def render_keeper_history(
     return f"""
       <section class="surface" id="keeper-history-search">
         <h2>查找本局旧记录</h2>
-        <p>搜索所有正式历史的正文，不限于最近几条。不搜索人物秘密字段、私人笔记、内部数据或未审草稿。</p>
-        <p class="helper">这里是正式玩法记录；导入、回滚等管理事件仍在回顾高级区查阅。</p>
         <form method="get" action="{escape(base, quote=True)}#keeper-history-results" role="search" aria-label="搜索本局完整记录">
           <label>关键词<input name="q" type="search" maxlength="120" value="{escape(query, quote=True)}" placeholder="例如：证人姓名、脚印、侦查"></label>
           <div class="inline-form-grid">
@@ -119,9 +117,7 @@ def render_keeper_history(
         </form>
       </section>
       <section class="surface" id="keeper-history-results" aria-label="本局记录结果">
-        <div class="surface-header"><div><h2>本局完整记录</h2>
-          <p>声明只代表尝试，骰点只代表规则结果；以 Keeper 确认的最终结果为准。NPC 说法不等于已证实事实。</p>
-        </div><span class="tag">第 {selected_page} / {page_count} 页 · {len(matches)} 条{"匹配记录" if filtered else "记录"}</span></div>
+        <div class="surface-header"><h2>本局完整记录</h2><span class="tag">第 {selected_page} / {page_count} 页 · {len(matches)} 条{"匹配记录" if filtered else "记录"}</span></div>
         <div class="card-list">{"".join(cards) or f'<p class="empty" role="status">{empty}</p>'}</div>
         <div class="toolbar">{links}</div>
       </section>

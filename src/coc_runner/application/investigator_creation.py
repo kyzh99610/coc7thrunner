@@ -16,18 +16,13 @@ from pydantic import (
 from coc_runner.domain.character_background import validate_creation_background
 from coc_runner.domain.character_point_buy import InvestigatorPointBuy, POINT_BUY_RULE_REFERENCE
 from coc_runner.domain.character_creation import (
-    InvestigatorCreditRatingReview,
-    InvestigatorFinancialEra,
-    InvestigatorFinancialProfile,
-    InvestigatorSkillAllocation,
-    InvestigatorSkillBaseValueReview,
-    InvestigatorSkillPointBudget,
-    OccupationBonusAttribute,
-    OccupationPointFormula,
-    calculate_investigator_financial_profile,
-    calculate_investigator_skill_point_budget,
-    review_investigator_credit_rating,
+    InvestigatorCreditRatingReview, InvestigatorSkillAllocation, InvestigatorSkillBaseValueReview,
+    InvestigatorSkillPointBudget, OccupationBonusAttribute, OccupationPointFormula,
+    calculate_investigator_skill_point_budget, review_investigator_credit_rating,
     review_investigator_skill_base_values,
+)
+from coc_runner.domain.investigator_finances import (
+    InvestigatorFinancialEra, InvestigatorFinancialProfile, calculate_investigator_financial_profile,
 )
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
@@ -207,20 +202,20 @@ class ManualInvestigatorDraft(BaseModel):
     @model_validator(mode="after")
     def validate_skill_allocation_review(self) -> "ManualInvestigatorDraft":
         if self.standard_roll_receipt is not None and self.external_roll_reference is not None:
-            raise ValueError("不能把外来骰点参考同时标成本机掷骰凭据。")
+            raise ValueError("属性不能既算在这里掷的，又算带来的。")
         validate_initial_luck_sources(
             self.luck_roll_receipt, self.external_luck_reference,
             has_standard=self.standard_roll_receipt is not None or self.external_roll_reference is not None,
         )
         if self.point_buy_allocation is not None and (self.standard_roll_receipt is not None or self.external_roll_reference is not None):
-            raise ValueError("购点基准不能与原始掷骰记录混用；请明确选择建卡方式。")
+            raise ValueError("掷骰和买点只能选一种。")
         if self.point_buy_allocation is None and (self.keeper_point_buy_review_confirmed or self.point_buy_current_values_reason):
-            raise ValueError("尚未建立购点基准，请先建立草案或清空未使用的购点复核说明；没有丢弃你的文字。")
+            raise ValueError("还没有用点数买属性，请清空那句说明。")
         if (
             self.occupation_credit_rating_minimum
             > self.occupation_credit_rating_maximum
         ):
-            raise ValueError("职业信用评级下限不能高于上限。")
+            raise ValueError("信用评级的最低不能高于最高。")
         skill_names = [item.skill_name for item in self.skill_allocations]
         if len(skill_names) != len(set(skill_names)):
             duplicates = sorted(
@@ -231,12 +226,12 @@ class ManualInvestigatorDraft(BaseModel):
             self.keeper_skill_rule_override_reason is None
             or len(self.keeper_skill_rule_override_reason) < 8
         ):
-            raise ValueError("Keeper 覆盖技能规则时必须填写至少 8 个字的理由。")
+            raise ValueError("要破例，请写清理由（至少 8 个字）。")
         if (
             not self.keeper_skill_rule_override
             and self.keeper_skill_rule_override_reason is not None
         ):
-            raise ValueError("填写 Keeper 覆盖理由前必须先勾选技能规则覆盖。")
+            raise ValueError("写了破例的理由，但没有选破例。")
         calculate_investigator_skill_point_budget(
             attributes=self.attributes,
             formula=self.occupation_point_formula,
@@ -323,69 +318,6 @@ class ManualInvestigatorUpdateResult(BaseModel):
     updated: bool
 
 
-def parse_manual_skill_lines(raw_value: str) -> dict[str, int]:
-    skills: dict[str, int] = {}
-    for line_number, raw_line in enumerate(raw_value.splitlines(), start=1):
-        line = raw_line.strip()
-        if not line:
-            continue
-        separator = next((item for item in ("=", "：", ":") if item in line), None)
-        if separator is None:
-            raise ValueError(
-                _creation_error(
-                    "manual_character_skill_line_invalid",
-                    f"技能第 {line_number} 行缺少“=”或冒号，例如：侦查=60。",
-                    line_number=line_number,
-                )
-            )
-        raw_name, raw_score = line.split(separator, maxsplit=1)
-        name = raw_name.strip()
-        score_text = raw_score.strip()
-        if not name or not score_text.isdigit():
-            raise ValueError(
-                _creation_error(
-                    "manual_character_skill_line_invalid",
-                    f"技能第 {line_number} 行必须是“技能名=0到100的整数”。",
-                    line_number=line_number,
-                )
-            )
-        if name in skills:
-            raise ValueError(
-                _creation_error(
-                    "manual_character_skill_duplicate",
-                    f"技能“{name}”填写了多次，请只保留一行。",
-                    skill_name=name,
-                )
-            )
-        score = int(score_text)
-        if not 0 <= score <= 100:
-            raise ValueError(
-                _creation_error(
-                    "manual_character_skill_out_of_range",
-                    f"技能“{name}”必须在 0 到 100 之间。",
-                    skill_name=name,
-                )
-            )
-        skills[name] = score
-    if len(skills) < 3:
-        raise ValueError(
-            _creation_error(
-                "manual_character_skills_too_few",
-                "至少填写 3 项可用于调查的技能。",
-                skill_count=len(skills),
-            )
-        )
-    if len(skills) > 60:
-        raise ValueError(
-            _creation_error(
-                "manual_character_skills_too_many",
-                "人物卡最多保存 60 项技能。",
-                skill_count=len(skills),
-            )
-        )
-    return skills
-
-
 def parse_manual_skill_allocation_lines(
     raw_value: str,
 ) -> list[InvestigatorSkillAllocation]:
@@ -417,7 +349,7 @@ def parse_manual_skill_allocation_lines(
                 _creation_error(
                     "manual_character_skill_allocation_line_invalid",
                     (
-                        f"技能第 {line_number} 行必须是“技能名=基础值+职业点+兴趣点”，"
+                        f"技能第 {line_number} 行要写成“技能名=初始值+职业点+兴趣点”，"
                         "例如：侦查=25+45+0。"
                     ),
                     line_number=line_number,
@@ -500,6 +432,10 @@ def parse_manual_inventory_lines(raw_value: str) -> list[str]:
     return inventory
 
 
+def _weapon_gaps(filled: dict[str, bool]) -> str:
+    return "、".join(label for label, present in filled.items() if not present)
+
+
 def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
     """Parse reviewed weapon rows in the same order as the repository blank card."""
 
@@ -514,9 +450,8 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
                 _creation_error(
                     "manual_character_weapon_line_invalid",
                     (
-                        f"武器第 {line_number} 行必须按空白卡顺序填写 9 或 10 列："
-                        "名称 | 技能 | 成功率 | 伤害 | 射程 | 贯穿 | 每轮 | 装弹量 | 故障值"
-                        " | 备用弹药。"
+                        f"枪的第 {line_number} 行要按这个顺序写："
+                        "名字 | 技能 | 成功率 | 伤害 | 射程 | 贯穿 | 每轮几发 | 装弹量 | 故障值 | 备用弹药。"
                     ),
                     line_number=line_number,
                 )
@@ -533,17 +468,16 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
             malfunction_text,
             *reserve_parts,
         ) = parts
-        numeric_values = (
-            skill_value_text,
-            capacity_text,
-            malfunction_text,
-            reserve_parts[0] if reserve_parts else "0",
-        )
-        if not name or not skill_name or not all(value.isdigit() for value in numeric_values):
+        missing = _weapon_gaps({
+            "名字": bool(name), "技能": bool(skill_name), "成功率": skill_value_text.isdigit(), "伤害": bool(damage_expression),
+            "射程": bool(range_text), "每轮几发": bool(attacks_per_round), "装弹量": capacity_text.isdigit(),
+            "故障值": malfunction_text.isdigit(), "备用弹药": not reserve_parts or reserve_parts[0].isdigit(),
+        })
+        if missing:
             raise ValueError(
                 _creation_error(
                     "manual_character_weapon_line_invalid",
-                    f"武器第 {line_number} 行缺少名称、技能或整数规则字段。",
+                    f"“{name or f'第 {line_number} 把枪'}”还缺：{missing}。",
                     line_number=line_number,
                 )
             )
@@ -552,7 +486,7 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
             raise ValueError(
                 _creation_error(
                     "manual_character_weapon_impaling_invalid",
-                    f"武器第 {line_number} 行的贯穿字段必须填写“是”或“否”。",
+                    f"“{name}”的贯穿要写“是”或“否”。",
                     line_number=line_number,
                 )
             )
@@ -582,7 +516,7 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
             raise ValueError(
                 _creation_error(
                     "manual_character_weapon_rule_invalid",
-                    f"武器第 {line_number} 行不符合人物卡武器字段约束。",
+                    f"“{name}”的伤害、射程或故障值看不懂。伤害写成 1D10+2，射程写码数，故障值在 1 到 100 之间。",
                     line_number=line_number,
                 )
             ) from exc
@@ -590,7 +524,7 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
         raise ValueError(
             _creation_error(
                 "manual_character_weapons_too_many",
-                "人物卡最多保存 12 项武器。",
+                "最多带 12 把枪。",
                 weapon_count=len(weapons),
             )
         )
@@ -639,19 +573,19 @@ def parse_manual_melee_weapon_lines(
             raise ValueError(
                 _creation_error(
                     "manual_character_melee_weapon_line_invalid",
-                    (
-                        f"近战武器第 {line_number} 行必须填写 5 列："
-                        "名称 | 技能 | 成功率 | 伤害 | 贯穿。"
-                    ),
+                    f"近战武器的第 {line_number} 行要按这个顺序写：名字 | 技能 | 成功率 | 伤害 | 贯穿。",
                     line_number=line_number,
                 )
             )
         name, skill_name, skill_value_text, damage_notation, impaling_text = parts
-        if not name or not skill_name or not skill_value_text.isdigit():
+        missing = _weapon_gaps({
+            "名字": bool(name), "技能": bool(skill_name), "成功率": skill_value_text.isdigit(), "伤害": bool(damage_notation),
+        })
+        if missing:
             raise ValueError(
                 _creation_error(
                     "manual_character_melee_weapon_line_invalid",
-                    f"近战武器第 {line_number} 行缺少名称、技能或整数成功率。",
+                    f"“{name or f'第 {line_number} 件近战武器'}”还缺：{missing}。",
                     line_number=line_number,
                 )
             )
@@ -669,7 +603,7 @@ def parse_manual_melee_weapon_lines(
             raise ValueError(
                 _creation_error(
                     "manual_character_melee_weapon_impaling_invalid",
-                    f"近战武器第 {line_number} 行的贯穿字段必须填写“是”或“否”。",
+                    f"“{name}”的贯穿要写“是”或“否”。",
                     line_number=line_number,
                 )
             )
@@ -691,10 +625,7 @@ def parse_manual_melee_weapon_lines(
             raise ValueError(
                 _creation_error(
                     "manual_character_melee_weapon_rule_invalid",
-                    (
-                        f"近战武器第 {line_number} 行含有未实现的伤害语义；"
-                        "当前只接受普通伤害骰、常数、DB 或半DB。"
-                    ),
+                    f"“{name}”的伤害看不懂，请写成 1D6、1D4+2、DB 或半 DB 这样。",
                     line_number=line_number,
                 )
             ) from exc
@@ -746,7 +677,7 @@ def manual_investigator_creation_fingerprint(
         raise ValueError(
             _creation_error(
                 "manual_character_edit_fingerprint_missing",
-                "这张人物卡缺少可验证的编辑版本，当前不会覆盖原记录。",
+                "这张人物卡没有版本记录，不能覆盖原来的。",
                 source_id=source.source_id,
             )
         )
@@ -764,14 +695,14 @@ def _manual_background_values(
             raise ValueError(
                 _creation_error(
                     "manual_character_edit_background_invalid",
-                    "已保存人物卡的背景字段无法安全还原，当前不会覆盖原记录。",
+                    "这张人物卡的背景读不出来，原来的卡没有改。",
                 )
             ) from exc
         if not isinstance(payload, dict):
             raise ValueError(
                 _creation_error(
                     "manual_character_edit_background_invalid",
-                    "已保存人物卡的背景字段无法安全还原，当前不会覆盖原记录。",
+                    "这张人物卡的背景读不出来，原来的卡没有改。",
                 )
             )
         values: dict[str, str | None] = {}
@@ -784,7 +715,7 @@ def _manual_background_values(
                 raise ValueError(
                     _creation_error(
                         "manual_character_edit_background_invalid",
-                        "已保存人物卡的背景字段无法安全还原，当前不会覆盖原记录。",
+                        "这张人物卡的背景读不出来，原来的卡没有改。",
                     )
                 )
             values[field_name] = raw_value.strip() or None
@@ -833,7 +764,7 @@ def manual_investigator_draft_from_source(
         raise ValueError(
             _creation_error(
                 "manual_character_edit_source_not_supported",
-                "只有由本地人物卡创建器保存的调查员卡可以在这里编辑。",
+                "只有在这里做的人物卡可以在这里改。",
                 source_id=source.source_id,
             )
         )
@@ -844,7 +775,7 @@ def manual_investigator_draft_from_source(
         raise ValueError(
             _creation_error(
                 "manual_character_edit_source_id_invalid",
-                "人物卡来源 ID 无法安全还原，当前不会覆盖原记录。",
+                "找不到原来的人物卡，不能覆盖。",
                 source_id=source.source_id,
             )
         )
@@ -860,7 +791,7 @@ def manual_investigator_draft_from_source(
         raise ValueError(
             _creation_error(
                 "manual_character_edit_allocations_invalid",
-                "已保存人物卡缺少可验证的技能点分配，当前不会覆盖原记录。",
+                "原来的人物卡没有技能点分配记录，不能覆盖。",
                 source_id=source.source_id,
             )
         ) from exc
@@ -880,7 +811,7 @@ def manual_investigator_draft_from_source(
         raise ValueError(
             _creation_error(
                 "manual_character_edit_metadata_invalid",
-                "已保存人物卡缺少创建规则元数据，当前不会覆盖原记录。",
+                "原来的人物卡不是在这里做的，不能覆盖。",
                 source_id=source.source_id,
             )
         ) from exc
@@ -1073,7 +1004,7 @@ def build_manual_investigator_source(
         raise ValueError(
             _creation_error(
                 "manual_character_keeper_confirmation_required",
-                "保存前必须由 Keeper 确认属性、技能、背景和私密字段已经复核。",
+                "保存前请主持人看过整张卡。",
             )
         )
     preview = build_manual_investigator_preview(draft)
@@ -1083,8 +1014,7 @@ def build_manual_investigator_source(
             _creation_error(
                 "manual_character_skill_budget_exceeded",
                 (
-                    "技能点超出规则预算；请调整职业/兴趣分配，或由 Keeper "
-                    "勾选覆盖并填写理由。"
+                    "技能点用多了。请减一些，或者让主持人破例，并写上理由。"
                 ),
                 occupation_budget=budget.occupation_budget,
                 occupation_spent=budget.occupation_spent,
@@ -1098,8 +1028,8 @@ def build_manual_investigator_source(
             _creation_error(
                 "manual_character_skill_base_value_unverified",
                 (
-                    "技能基础值与空白人物卡不一致或无法识别；请修正基础值，"
-                    "或由 Keeper 勾选技能规则覆盖并填写理由。"
+                    "有技能的初始值不对。请改回来，"
+                    "或者让主持人破例，并写上理由。"
                 ),
                 mismatch_count=base_review.mismatch_count,
                 unrecognized_count=base_review.unrecognized_count,
@@ -1112,8 +1042,8 @@ def build_manual_investigator_source(
             _creation_error(
                 "manual_character_credit_rating_unverified",
                 (
-                    "信用评级不符合职业范围或职业点投入顺序；请修正分配，"
-                    "或由 Keeper 勾选技能规则覆盖并填写理由。"
+                    "信用评级不在职业范围里，或者职业点的顺序不对。请改一下，"
+                    "或者让主持人破例，并写上理由。"
                 ),
                 occupation_minimum=credit_review.occupation_minimum,
                 occupation_maximum=credit_review.occupation_maximum,
@@ -1125,7 +1055,7 @@ def build_manual_investigator_source(
         raise ValueError(
             _creation_error(
                 "manual_character_occupation_template_unverified",
-                "职业点与原创职业模板不一致；请修正分配，或由 Keeper 明确覆盖并填写理由。",
+                "有职业点加在了本职以外的技能上。请改一下，或者让主持人破例，并写上理由。",
                 issues=list(preview.occupation_template_review.issues),
             )
         )
@@ -1133,7 +1063,7 @@ def build_manual_investigator_source(
         raise ValueError(
             _creation_error(
                 "manual_character_financial_profile_unavailable",
-                "无法从信用评级生成财务资料，人物卡不能保存。",
+                "按信用评级算不出财产，人物卡没有保存。",
             )
         )
     validate_creation_background(
@@ -1143,9 +1073,9 @@ def build_manual_investigator_source(
     if draft.point_buy_allocation is not None:
         allocation = InvestigatorPointBuy.model_validate(draft.point_buy_allocation.model_dump())
         if not draft.keeper_point_buy_review_confirmed:
-            raise ValueError("购点卡定稿前，须由 Keeper 明确核对本团预算、最低属性特例与当前最终数值。")
+            raise ValueError("用点数买的属性要主持人看过才能用。")
         if draft.attributes != allocation.attributes and len(draft.point_buy_current_values_reason or "") < 8:
-            raise ValueError("当前属性与购点基准不同；请填写至少 8 个字的年龄补正或人工修改说明，并重新复核。")
+            raise ValueError("属性和买的时候不一样了，请写明原因（至少 8 个字）。")
     fingerprint = _draft_fingerprint(draft)
     financial_profile = preview.financial_profile
     public_background = preview.public_background
@@ -1368,14 +1298,14 @@ def build_manual_investigator_source(
         ambiguous_fields=[],
         manual_review_required=False,
         warnings=(
-            ["Keeper 已明确覆盖技能点、基础值或信用评级规则；原始理由仅以 SHA-256 指纹留档。"]
+            ["主持人破例放行了技能点、初始值或信用评级。"]
             if draft.keeper_skill_rule_override
             else []
-        ) + (["外来骰点记录仅作未验证参考；最终人物数值由 Keeper 人工确认，不代表本机验骰。"]
+        ) + (["带来的掷骰记录没有核实过。"]
              if draft.external_roll_reference is not None else [])
-        + (["外来初始幸运仅作未验证参考；当前幸运须由 Keeper 核对，不代表本机验骰。"]
+        + (["带来的初始幸运没有核实过。"]
            if draft.external_luck_reference is not None else [])
-        + (["Keeper 已按本团人工裁定确认背景例外；理由仅 Keeper 可见，重新定稿须再次确认。"]
+        + (["主持人同意背景可以不填全。"]
            if draft.keeper_background_override else []),
     )
     source = KnowledgeSourceState(

@@ -50,10 +50,10 @@ def render_decisions(session: SessionState, actor: str, url: str) -> str:
                 controls = f'<h3>我当时的回答</h3><p class="personal-prose">{escape(reply.text)}</p>'
             controls += f'<h3>我的个人结局</h3><p class="personal-prose">{escape(result.narration)}</p>'
         elif answer:
-            controls = (f'<h3>已私下回应 · 等待守秘人裁定</h3><p class="personal-prose">{escape(answer.text)}</p>'
+            controls = (f'<h3>已经私下回应 · 等主持人说结果</h3><p class="personal-prose">{escape(answer.text)}</p>'
                         f'<a href="{escape(url)}#investigator-turn-status">查看行动或申请撤回</a>')
         elif pending:
-            controls = "<p>还有行动待裁定，请先处理或撤回。</p>"
+            controls = "<p>你还有行动在等结果，先等它处理完或撤回。</p>"
         elif reason := response_blocker(session, actor, entry):
             controls = f'<p>{escape(reason)}</p>'
         else:
@@ -64,11 +64,11 @@ def render_decisions(session: SessionState, actor: str, url: str) -> str:
               <label>你打算怎么做？<textarea required rows="3" maxlength="1200" name="action_text"
                  placeholder="用自己的话回答。可以提出别的办法，也可以先离开。"></textarea></label>
               <label class="checkline"><input type="checkbox" name="confirm_answer" value="true" required>
-                这是我自己的决定，只交给守秘人，可能决定我的结局。</label>
+                这是我自己的决定，只交给主持人，可能决定我的结局。</label>
               <button class="button-button" type="submit">私下回应</button>
             </form>"""
         cards.append(f'<article class="surface">{memory_for_event(session, actor, event.event_id)}'
-                     f'<h2>守秘人对你说</h2>{_delivery_place(session, entry, actor)}'
+                     f'<h2>主持人对你说</h2>{_delivery_place(session, entry, actor)}'
                      f'<p class="personal-prose">{escape(event.text)}</p>'
                      + controls + '</article>')
     return ('<style>.personal-prose{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}</style>'
@@ -90,6 +90,6 @@ def keeper_decision_context(session: SessionState | None) -> dict[str, str]:
             f'<aside class="list-card"><strong>本人私下回应 · {escape(entry.decision_group)}</strong>'
             f'{_delivery_place(session, entry, source.actor_id)}'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">你当时问：{escape(events[eid])}</p>'
-            f'{full_reply}<p>只选这一条，私下发给本人。核对原话再选个人结局；若还没决定，可以只叙事、不选结局。</p></aside>'
+            f'{full_reply}<p>只选这一条，私下发给他。还没决定的话，可以先不选结局。</p></aside>'
         )
     return cards

@@ -5,6 +5,7 @@ from coc_runner.domain.check_difficulty import CheckDifficulty, difficulty_label
 from coc_runner.domain.scenario_authoring import HandoutInsert, HandoutReading
 from coc_runner.domain.scenario_authoring_limits import EXTRA_EDITIONS, INSERT_FIELDS
 from coc_runner.domain.scenario_handouts import ReceivedPage
+from coc_runner.domain.world_time import shown_stamp
 
 
 def _parse_observations(data: dict[str, Any], number: int) -> None:
@@ -32,11 +33,11 @@ def _parse_reading(data: dict[str, Any], number: int) -> dict[str, Any] | None:
     if not any(values.values()):
         return None
     if not values["language"] or not values["minimum"]:
-        raise ValueError(f"线索 {number} 的解读条件请写齐语种和自行读懂所需的技能值。")
+        raise ValueError(f"线索 {number} 要写清是什么语言，以及技能多少才能自己读懂。")
     reading: dict[str, Any] = {"language": values["language"]}
     if difficulty := values["study_difficulty"]:
         if difficulty not in {level.value for level in CheckDifficulty}:
-            raise ValueError(f"线索 {number} 的查阅难度无效。")
+            raise ValueError(f"线索 {number} 的查阅难度不对，请重新选。")
         reading["study_difficulty"] = difficulty
     for key in ("minimum", "study_scene", "study_minutes", "study_extra_minutes"):
         if value := values[key]:
@@ -46,7 +47,7 @@ def _parse_reading(data: dict[str, Any], number: int) -> dict[str, Any] | None:
     if names := values["interpreters"]:
         tokens = [part.strip() for part in names.replace("，", ",").split(",")]
         if len(names) > INSERT_FIELDS["insert_interpreters"] or any(not token.isdecimal() for token in tokens):
-            raise ValueError(f"线索 {number} 的译者请填写 NPC 编号，多人用逗号分隔。")
+            raise ValueError(f"线索 {number} 的译者请填写人物编号，多人用逗号分隔。")
         reading["interpreters"] = [int(token) for token in tokens]
     return reading
 
@@ -99,33 +100,33 @@ def insert_fields(page: HandoutInsert | None) -> dict[str, str]:
 
 def reading_instructions(reading: HandoutReading) -> str:
     routes = [f"{escape(reading.language)}技能达到 {reading.minimum}",
-              "与同场持有原件的队友共读（对方语言达标或已收到同版译文，双方须同意）"]
+              "和身边也有原件的队友一起看（要懂这种语言或拿到过译文，双方都同意）"]
     if reading.interpreters:
-        routes.append("请在场且愿意帮忙的译者口译（NPC 编号 " + "、".join(map(str, reading.interpreters)) + "）")
+        routes.append("请在场且愿意帮忙的译者口译（人物编号 " + "、".join(map(str, reading.interpreters)) + "）")
     if reading.study_scene:
         routes.append(f"在场景 {reading.study_scene} 累计查阅 {reading.study_minutes} 分钟")
         if reading.study_difficulty:
             routes[-1] += (f"后由本人做{difficulty_label(reading.study_difficulty)}图书馆使用检定，"
-                           f"未达标可再花 {reading.study_extra_minutes} 分钟补查，不重复掷骰")
-    return "<p>译文交付，任选其一：" + "；".join(routes) + "。仍需主持人确认。</p>"
+                           f"没过可以再花 {reading.study_extra_minutes} 分钟接着查，不用重掷")
+    return "<p>什么时候给译文（满足一条就行）：" + "；".join(routes) + "。</p>"
 
 
 def render_insert_preview(page: HandoutInsert | None) -> str:
     if not page:
         return ""
-    required = f"另需完整掌握线索 {page.requires_clue}。" if page.requires_clue else ""
-    revision = (f'<p>自{page.revised_from.label(None)}（含）起改发：</p>'
+    required = f"要先知道线索 {page.requires_clue}。" if page.requires_clue else ""
+    revision = (f'<p>{page.revised_from.label(None)}起换成：</p>'
                 f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page.revised_text)}</p>'
                 if page.revised_from else "")
     if page.observation_scene:
-        required += f"仅在场景 {page.observation_scene} 现场复查。各版独立交付，不补发错过的内容。"
+        required += f"要回场景 {page.observation_scene} 再看，错过的旧版不会补。"
         revision += "".join(
-            f'<p>自{item.starts.label(None)}（含）起改发：</p>'
+            f'<p>{item.starts.label(None)}起换成：</p>'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(item.text)}</p>'
             for item in page.later_editions
         )
-    return (f'<details class="list-card"><summary>单独交付的附页 · {escape(page.title)}</summary>'
-            f'<p>{required}仅在主持台按人确认交付。分享正文不附送。</p>'
+    return (f'<details class="list-card"><summary>夹在里面的一页 · {escape(page.title)}</summary>'
+            f'<p>{required}由你在主持台逐个发给玩家。</p>'
             f'{reading_instructions(page.reading) if page.reading else ""}'
             f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(page.text)}</p>{revision}</details>')
 
@@ -140,7 +141,7 @@ def render_received_inserts(
         notes = "".join(f"<p>{escape(note)}</p>" for note in (pair_notes or {}).get(clue["clue_id"], []))
         if page.observations:
             entries = "".join(
-                f'<div class="list-card"><strong>{escape(item.when)}</strong>'
+                f'<div class="list-card"><strong>{escape(shown_stamp(item.when))}</strong>'
                 f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(item.text)}</p></div>'
                 for item in page.observations
             )
@@ -154,14 +155,14 @@ def render_received_inserts(
     if not cards:
         return ""
     return ('<section class="surface" id="investigator-inserts" tabindex="-1"><h2>我收到的附页</h2>'
-            '<p>这是守秘人当面交给你的版本。分享线索不会转发这些附页。</p>'
+            '<p>这是交给你本人的。分享线索时不会带上附页。</p>'
             + "".join(cards) + '</section>')
 
 
 def render_clue_handout(text: str | None, *, keeper_preview: bool = False) -> str:
     if not text:
         return ""
-    title = "玩家资料预览（完整交付时随线索发送）" if keeper_preview else "随线索获得的资料"
+    title = "给玩家的原文" if keeper_preview else "原文"
     return (
         f'<details class="list-card"><summary>{title}</summary>'
         f'<p style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(text)}</p></details>'

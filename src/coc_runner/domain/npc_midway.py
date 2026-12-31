@@ -23,11 +23,11 @@ def contact_blocker(session: SessionState, task: NpcInvestigation, actor: str) -
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if (task.status != "pending" or not clock or not clock.clock_configured
             or not task.in_midway_window(clock.elapsed_minutes_total)):
-        return "已不在途中报信时段。若只是暂停，可等续办后再核对。"
+        return "现在不是路上报信的时候。"
     try:
         require_investigation_promise(session, task.source_plan_id)
         if actor not in midway_recipients(session, task):
-            return "请先核对回信人是否在场、仍认识这位同伴。"
+            return "收信的人要在场，还要认得这位同伴。"
     except (ValueError, LookupError) as exc:
         return str(exc)
     return ""
@@ -61,7 +61,7 @@ def midway_recipients(session: SessionState, task: NpcInvestigation) -> list[str
         raise ValueError(blocker)
     runtime = available_npc_for_investigation(session, task.npc_id)
     if not runtime.present_in_scene or runtime.active_scene_id != task.scene_id:
-        raise ValueError("同伴已经不在查访地点，请先核对去向。")
+        raise ValueError("同伴已经不在那里了。")
     if not runtime.known_to_investigators:
         return []
     return [
@@ -83,11 +83,11 @@ def validate_midway_messages(session: SessionState) -> None:
         return
     now = dialogue_time(session)
     if not now or not session.canonical_state:
-        raise ValueError("中途报信缺少游戏时钟。")
+        raise ValueError("中途报信缺少剧情时间。")
     by_id = {e.event_id: e for e in events}
     ids = {task.midway_receipt.event_id for task in receipts}
     if len(events) != len(receipts) or len(ids) != len(receipts) or ids != by_id.keys():
-        raise ValueError("中途报信与查访记录必须一一对应。")
+        raise ValueError("中途报信与查访记录要一一对应。")
     names = {n.npc_id: n.name for n in session.scenario.npcs}
     actors = {p.actor_id for p in session.participants}
     order = {event.event_id: i for i, event in enumerate(session.timeline)}
@@ -106,7 +106,7 @@ def validate_midway_messages(session: SessionState) -> None:
                 or order[start.event_id] >= order[event.event_id]
                 or task.resolution_event_id and order[event.event_id] >= order.get(task.resolution_event_id, -1)
                 or not event.recorded_world_time or times[event.event_id] - origin != receipt.elapsed):
-            raise ValueError("中途报信须在登记查访之后、结算或取消之前，且与原时钟一致。")
+            raise ValueError("中途报信要在登记查访之后、结算或取消之前，且与原时钟一致。")
         if (event.actor_id != session.keeper_id or event.event_type != EventType.MANUAL_ACTION
                 or not event.is_authoritative or event.visibility_scope != VisibilityScope.SHARED_SUBSET
                 or not actors.issuperset(receipt.recipients) or tuple(event.visible_to) != receipt.recipients
@@ -150,7 +150,7 @@ def _validate_responses(
                     or not event.is_authoritative or event.event_type != EventType.MANUAL_ACTION
                     or event.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or event.visible_to != [actor]
                     or event.structured_payload != {"type": REPLY_KIND} or order[event.event_id] <= order[letter.event_id]):
-                raise ValueError("回信结果必须由守秘人单独回复原作者。")
+                raise ValueError("回信结果要由主持人单独回复原作者。")
             if reply.decision != "missed" and (
                 not task.in_midway_window(times[event.event_id] - origin)
                 or task.resolution_event_id and order[event.event_id] >= order.get(task.resolution_event_id, -1)

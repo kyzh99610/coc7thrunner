@@ -18,7 +18,7 @@ STANDARD_CHARACTERISTIC_ROLLS: tuple[tuple[str, str, int, int], ...] = (
     ("intelligence", "智力 INT", 2, 6),
     ("power", "意志 POW", 3, 0),
     ("education", "教育 EDU", 2, 6),
-    ("starting_luck", "幸运 Luck", 3, 0),
+    ("starting_luck", "幸运幸运", 3, 0),
 )
 D6 = Annotated[int, Field(strict=True, ge=1, le=6)]
 
@@ -44,17 +44,13 @@ def validate_initial_luck_sources(
     external: InitialInvestigatorLuckRoll | None, *, has_standard: bool,
 ) -> None:
     if local is not None and external is not None:
-        raise ValueError("初始幸运不能同时标为本机凭据和外来参考。")
+        raise ValueError("幸运不能既算在这里掷的，又算带来的。")
     if (local is not None or external is not None) and has_standard:
-        raise ValueError("标准属性骰点已经包含幸运，不能再混入另一份初始幸运记录。")
+        raise ValueError("掷出来的属性已经带了幸运，不用再掷。")
     if local is not None and local.verification_tag is None:
-        raise ValueError("本机初始幸运记录缺少来源校验；请重新取得本机记录或载入为外来参考。")
+        raise ValueError("幸运的掷骰记录对不上，请重新掷。")
     if external is not None and external.verification_tag is not None:
-        raise ValueError("外来幸运参考不能携带本机来源校验标记。")
-
-
-def roll_initial_investigator_luck(roll_d6: Callable[[], int]) -> InitialInvestigatorLuckRoll:
-    return InitialInvestigatorLuckRoll(dice=tuple(roll_d6() for _ in range(3)))
+        raise ValueError("幸运不能既算在这里掷的，又算带来的。")
 
 
 class StandardInvestigatorRoll(BaseModel):

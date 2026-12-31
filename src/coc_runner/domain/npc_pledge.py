@@ -50,12 +50,12 @@ def decide_pledge(
         raise ValueError("个人约定不能同时派发查访或确认材料。")
     if decision == "accept":
         if not source.structured_action.get("pledge_to") or request.kind != NpcConversationKind.PROMISE:
-            raise ValueError("只有本人明确提出的私下承诺才能登记为个人约定。")
+            raise ValueError("只有玩家自己私下答应的事，才能记成约定。")
         return {"pledged_words": source.text, "pledged_by": source.actor_id}
     prior = referenced_pledge(session, source)
     if (not prior or prior.status != NpcConversationStatus.OPEN or request.kind != NpcConversationKind.STATEMENT
             or source.created_at < prior.created_at):
-        raise ValueError("请引用本人尚未了结的原约定，不能重复裁定。")
+        raise ValueError("请选一个还没了结的约定。")
     updated = follow_up_npc_conversation(prior, NpcConversationFollowUp(
         session_id=session.session_id, operator_id=request.operator_id,
         status=NpcConversationStatus(decision), note=request.text, created_at=now,
@@ -88,7 +88,7 @@ def validate_dialogue_receipt(
     payload = event.structured_payload
     ids = payload.get("source_player_action_ids")
     if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str) or ids[0] in used:
-        raise ValueError("个人约定必须对应唯一声明。")
+        raise ValueError("个人约定要对应唯一声明。")
     used.add(ids[0])
     source = actions.get(ids[0])
     question = events.get(source.canonical_event_id or "") if source else None
@@ -152,7 +152,7 @@ def _validate_receipt(
         if record.pledged_words != source.text or any(
             data.get("pledge_to") != target for data in (source.structured_action, question.structured_payload)
         ):
-            raise ValueError("登记的承诺并非原声明。")
+            raise ValueError("登记的承诺并非原来的行动。")
     else:
         parent = referenced_pledge(session, source)
         quote = source.structured_action.get("npc_conversation_reference")
@@ -205,7 +205,7 @@ def validate_personal_pledges(session: SessionState) -> None:
             settled.add(parent.record_id)
         if record.source_session_id not in origins:
             if record.source_session_id not in archives:
-                raise ValueError("个人约定缺少前案来源。")
+                raise ValueError("个人约定缺少上一场来源。")
             continue
         event = events.get(record.source_event_id)
         if not event or event.event_id not in receipts:

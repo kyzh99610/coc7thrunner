@@ -26,7 +26,7 @@ class ArchivedClueActionReference(BaseModel):
     @model_validator(mode="after")
     def require_known_status(self) -> ArchivedClueActionReference:
         if self.status is not None and self.status not in CLUE_STATUS_LABELS:
-            raise ValueError("未获知的材料不能作为旧案引用。")
+            raise ValueError("这份材料你还不知道，不能引用。")
         return self
 
     @property
@@ -70,7 +70,7 @@ def archived_clue_action_reference(
     matches = [item for item in archived_clue_sources(state.case_memory_history if state else [])
                if item.reference_key == reference_key]
     if len(matches) != 1:
-        raise ValueError("无法引用未获知的往期线索；请从自己的案件档案重新选择材料。")
+        raise ValueError("你不知道这条旧线索，请从自己的档案里重新选。")
     audience = [actor_id]
     for witness in dict.fromkeys(candidate_witness_ids):
         other = session.character_states.get(witness)

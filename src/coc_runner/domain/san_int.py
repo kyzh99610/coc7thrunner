@@ -86,16 +86,16 @@ def require_san_loss_source(session: SessionState, prompt: QueuedKPPrompt) -> Au
             or source.structured_action.get("current_sanity") != prompt.san_current_sanity
             or source.structured_action.get("previous_sanity") != prompt.san_previous_sanity
             or source.structured_action.get("source_label") != prompt.san_source_label):
-        raise ValueError("未找到可靠关联的原始 SAN 回执；请由 Keeper 人工核对，系统不会猜测补链。")
+        raise ValueError("找不到那次理智损失，请主持人手动处理。")
     return source
 
 
 def require_san_int_source(session: SessionState, prompt: QueuedKPPrompt) -> AuthoritativeAction:
     if prompt.category != "san_aftermath" or (prompt.san_loss_applied or 0) < 5:
-        raise ValueError("这条后续记录没有达到单次损失 5 点的 INT 检定条件。")
+        raise ValueError("这条后续记录没有达到单次损失 5 点的智力检定条件。")
     source = require_san_loss_source(session, prompt)
     if int(source.structured_action.get("current_sanity") or 0) <= 0:
-        raise ValueError("这次 SAN 已归零，请由 Keeper 处理角色状态，而不是再做临时疯狂 INT 检定。")
+        raise ValueError("这次理智已归零，请由主持人处理角色状态，而不是再做临时疯狂智力检定。")
     return source
 
 

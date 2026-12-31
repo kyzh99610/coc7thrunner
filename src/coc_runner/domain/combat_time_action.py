@@ -20,9 +20,9 @@ class KeeperCombatNoRollActionRequest(KeeperNarrationRequest):
     @model_validator(mode="after")
     def only_resolve_timed_action(self) -> "KeeperCombatNoRollActionRequest":
         if self.track_settlement is not None:
-            raise ValueError("无骰战斗操作不能同时登记剧本计量。")
+            raise ValueError("这里不能同时改剧本计数，请分两次做。")
         if self.npc_outcome is not None or self.confirmed_beat_id is not None:
-            raise ValueError("无骰战斗操作只结算声明和完整行动；NPC 状态与重大剧情结果请分别确认。")
+            raise ValueError("这里不能同时改人物状态或剧情，请分两次做。")
         return self
 
 
@@ -31,14 +31,14 @@ def plan_no_roll_combat_action(
 ) -> CombatActionContext:
     combat = session.combat_context
     if session.status != SessionStatus.ACTIVE or combat is None:
-        raise ConflictError("请先开始或恢复本局战斗，再结算无骰操作。")
+        raise ConflictError("现在没有在打的战斗。")
     if combat.started_at != request.combat_started_at or combat.round_number != request.combat_round_number:
-        raise ConflictError("战斗或轮次已经改变，请刷新后核对，不会使用旧表单占用行动。")
+        raise ConflictError("战斗已经往前走了，请看一眼现在轮到谁。")
     if not any(p.actor_id == actor_id and p.kind == ParticipantKind.HUMAN for p in session.participants):
-        raise ValueError("这个入口只用于真人调查员已经提交的战斗操作。")
+        raise ValueError("这里只处理玩家已经交上来的行动。")
     slot = ordinary_combat_action_slot(session, actor_id)
     if slot is None:
-        raise ValueError("所选调查员当前不在进行中的战斗顺序内。")
+        raise ValueError("这位调查员不在这场战斗里。")
     if combat.round_number < combat.action_available_from_round.get(actor_id, 1):
-        raise ConflictError("调查员尚未到可行动轮次，请先由 Keeper 推进顺序。")
+        raise ConflictError("还没轮到这位调查员。")
     return slot

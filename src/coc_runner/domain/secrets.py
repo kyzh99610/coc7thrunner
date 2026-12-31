@@ -192,9 +192,9 @@ def project_current_scene_for_viewer(
     title = current_scene.title
     summary = current_scene.summary
     if title == registered_scene.title:
-        title = "当前地点"
+        title = "现在的地点"
     if summary == registered_scene.summary:
-        summary = "Keeper 尚未公开此地点的详细描述。"
+        summary = "主持人还没有描述这里。"
     return SceneState(
         scene_id=PUBLIC_CURRENT_SCENE_REF,
         title=title,
@@ -530,6 +530,11 @@ def _project_combat_context_for_viewer(
     projected = combat_context.model_copy(deep=True)
     if viewer_role == ViewerRole.INVESTIGATOR:
         projected.departed_action_debts = {}
+        # Whom the opposition could sweep together is the Keeper's plan until they fire.
+        projected.sweep_transition_facts = [
+            fact for fact in projected.sweep_transition_facts
+            if fact.shooter_actor_id not in projected.selected_npc_ids
+        ]
     pending_attack = projected.pending_npc_attack
     if (
         viewer_role != ViewerRole.INVESTIGATOR

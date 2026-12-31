@@ -96,30 +96,30 @@ def visit_cue(session: SessionState, task: NpcInvestigation) -> VisitCue:
     if plan.outcome == "declined":
         return VisitCue("对方选择先不谈；请尊重决定，另择方式或保留私档")
     if not pairing_allowed(session):
-        return VisitCue("当前不能单独交谈")
+        return VisitCue("现在不能单独交谈")
     actor = plan.recipient
     if actor not in known_recipients(session, task):
-        return VisitCue("先核对双方是否相识")
+        return VisitCue("先看看他们认不认识")
     if task.npc_id in session.active_npc_searches:
         return VisitCue("同伴另有查访在身")
     if any(e.npc_id == task.npc_id and npc_schedule_is_due(session, e) for e in session.npc_schedule):
         return VisitCue("先处理这位同伴已到点的日程")
     if any(other.task_id != task.task_id and other.status == "rolled" and other.seek and other.seek.invitation
            and (other.npc_id == task.npc_id or other.seek.recipient == actor) for other in session.npc_investigations):
-        return VisitCue("另一场邀谈尚未结束")
+        return VisitCue("上一次邀谈还没结束")
     scene = investigator_scene(session, actor).scene_id
     if not any(s.scene_id == scene for s in session.scenario.scenes):
-        return VisitCue("请先核对调查员所在的模组地点")
+        return VisitCue("先看看调查员在哪里")
     present = present_investigators_at_scene(session, scene)
     if actor not in present or active_action_block_reason(session, actor):
-        return VisitCue("对方缺席或暂时无法行动")
+        return VisitCue("对方缺席，或者现在动不了")
     if plan.alone and len(present) != 1:
         return VisitCue("等对方落单，现场还有其他调查员")
     try:
         require_investigation_promise(session, task.source_plan_id)
         npc = available_npc_for_investigation(session, task.npc_id)
         if not npc.present_in_scene or not npc.active_scene_id:
-            return VisitCue("先核对同伴的出发地点")
+            return VisitCue("先看看同伴从哪里出发")
         travel = npc.active_scene_id != scene
         if travel:
             plan_npc_relocation(session, npc_id=task.npc_id, target_scene_id=scene)

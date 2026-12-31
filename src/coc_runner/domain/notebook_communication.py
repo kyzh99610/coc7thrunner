@@ -53,9 +53,9 @@ class NotebookShareDecision(BaseModel):
     @model_validator(mode="after")
     def validate_decision(self) -> NotebookShareDecision:
         if self.decision == "approve" and self.final is None:
-            raise ValueError("批准交流前请核对最终摘要。")
+            raise ValueError("同意之前，请先看一遍要给出的内容。")
         if self.decision == "reject" and (self.final is not None or not self.reason.strip()):
-            raise ValueError("不批准时请只填写原因，不交付摘要。")
+            raise ValueError("不同意的话，只写原因就行。")
         return self
 
 
@@ -80,7 +80,7 @@ class SharedNotebookExcerpt(ExcerptContent):
     @classmethod
     def aware_time(cls, value: datetime) -> datetime:
         if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("交流时间必须包含时区。")
+            raise ValueError("交流时间要包含时区。")
         return value
 
 
@@ -103,7 +103,7 @@ class NotebookShareRecord(NotebookShareRequest):
         if self.decided_at is not None:
             times.append(self.decided_at)
         if any(time.tzinfo is None or time.utcoffset() is None for time in times):
-            raise ValueError("交流记录必须保留带时区的时间。")
+            raise ValueError("交流记录要保留带时区的时间。")
         if self.source_snapshot.created_at > self.requested_at:
             raise ValueError("交流来源不能晚于申请。")
         if self.status == "pending":
@@ -125,7 +125,7 @@ class NotebookShareRecord(NotebookShareRequest):
 
 def require_colocated(actor_id: str, targets: list[str], audience: list[str]) -> None:
     if actor_id in targets or not set([actor_id, *targets]).issubset(audience):
-        raise ValueError("只能向同地点且在场的队友交流；有人已离开或缺席，请重聚后再核对。")
+        raise ValueError("要在同一个地方才能给队友看。")
 
 
 def source_entry(record: NotebookShareRecord, entries: list[InvestigatorNotebookEntry]) -> InvestigatorNotebookEntry:
@@ -140,11 +140,11 @@ def prepare_share(
     request: NotebookShareRequest, entry: InvestigatorNotebookEntry, *, audience: list[str], now: datetime,
 ) -> NotebookShareRecord:
     if not request.share_confirmed:
-        raise ValueError("请明确确认只申请交流这段摘要。")
+        raise ValueError("请确认只申请交流这段摘要。")
     if entry.actor_id != request.actor_id:
         raise PermissionError("只能申请交流自己的私人笔记。")
     if request.source_revision != len(entry.revisions):
-        raise ValueError("笔记版本已变化，请刷新并重新核对要交流的摘要。")
+        raise ValueError("笔记刚刚改过，请刷新再试。")
     require_colocated(request.actor_id, request.target_actor_ids, audience)
     return NotebookShareRecord(
         **request.model_dump(), share_id=f"note-share-{uuid4().hex}", source_note_id=entry.note_id,
@@ -160,12 +160,12 @@ def validate_communication_state(
         raise ValueError("交流申请 ID 不可重复。")
     for record in records:
         if record.actor_id not in human_ids or not set(record.target_actor_ids).issubset(actor_ids):
-            raise ValueError("交流申请只能关联当前本团调查员。")
+            raise ValueError("只能写给本局的调查员。")
         source_entry(record, notebooks.get(record.actor_id, []))
     known: dict[str, SharedNotebookExcerpt] = {}
     for actor, entries in communications.items():
         if actor not in actor_ids or len(entries) > MAX_COMMUNICATIONS or len({item.share_id for item in entries}) != len(entries):
-            raise ValueError("交流摘要必须属于本团调查员，且每人至多 1024 条不重复记录。")
+            raise ValueError("交流摘要要属于本团调查员，且每人至多 1024 条不重复记录。")
         for item in entries:
             if item.share_id in known and known[item.share_id] != item:
                 raise ValueError("同一交流的已交付摘要不能互相矛盾。")

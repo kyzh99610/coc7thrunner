@@ -23,7 +23,7 @@ def sqlite_database_file(db_url: str, *, base_dir: Path | None = None) -> Path |
     if asbool(url.query.get("uri", False)):
         location = urlsplit(name)
         if location.scheme != "file" or location.netloc.casefold() not in {"", "localhost"}:
-            raise ValueError("SQLite URI 必须指向本机文件。")
+            raise ValueError("SQLite URI 要指向本机文件。")
         name = unquote(location.path)
         if not name or name == ":memory:":
             return None
@@ -31,7 +31,7 @@ def sqlite_database_file(db_url: str, *, base_dir: Path | None = None) -> Path |
             name = name[1:]
     path = Path(name)
     if path.drive and not path.is_absolute():
-        raise ValueError("SQLite 路径不能使用相对于盘符当前目录的地址。")
+        raise ValueError("数据库路径要写完整，不能只写盘符。")
     return (base_dir or Path.cwd()) / path
 
 

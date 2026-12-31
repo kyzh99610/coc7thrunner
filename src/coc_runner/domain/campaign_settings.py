@@ -16,7 +16,7 @@ class CampaignEra(StrEnum):
 
 
 CAMPAIGN_ERA_LABELS: dict[CampaignEra, str] = {
-    CampaignEra.NINETEEN_EIGHTIES: "1980 年代（房规默认）",
+    CampaignEra.NINETEEN_EIGHTIES: "1980 年代",
     CampaignEra.NINETEEN_TWENTIES: "1920 年代",
     CampaignEra.MODERN: "现代",
 }

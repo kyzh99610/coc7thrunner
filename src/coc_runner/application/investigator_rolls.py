@@ -22,7 +22,7 @@ class InvestigatorRollService:
 
     def _generator(self, creation_request_id: str, purpose: bytes) -> random.Random:
         if re.fullmatch(r"[a-f0-9]{32}", creation_request_id) is None:
-            raise ValueError("人物卡请求标识无效；请重新打开创建页。")
+            raise ValueError("页面过期了，请重新打开创建页。")
         # Keyed seeds prevent duplicate POSTs becoming rerolls, without a cache or DB write.
         seed = hmac.digest(
             self._secret, purpose + b":" + creation_request_id.encode("ascii"),
@@ -49,17 +49,16 @@ class InvestigatorRollService:
         try:
             receipt = InitialInvestigatorLuckRoll.model_validate_json(raw_receipt)
         except ValueError as exc:
-            raise ValueError("初始幸运记录无法核对；没有保存人物卡，请重新取得本机记录。") from exc
+            raise ValueError("幸运的掷骰记录对不上，没有保存。请重新掷。") from exc
         expected = self.luck_for_draft(creation_request_id)
         if receipt.dice != expected.dice or not hmac.compare_digest(receipt.verification_tag or "", expected.verification_tag or ""):
-            raise ValueError("初始幸运记录已变更或不属于当前本地存档；未保存，也不会把外来骰点标为本机已验证。")
+            raise ValueError("幸运的掷骰记录对不上，没有保存。请重新掷。")
         return receipt
 
     def verify(self, creation_request_id: str, raw_receipt: str) -> StandardInvestigatorRoll:
         receipt = StandardInvestigatorRoll.model_validate_json(raw_receipt)
         if receipt != self.for_draft(creation_request_id):
             raise ValueError(
-                "原始骰点记录已变更或不属于当前本地存档；没有保存人物卡。"
-                "请重新开始，或明确改为手工填写以保留当前数值。"
+                "属性的掷骰记录对不上，没有保存。请重新掷，或改成自己填。"
             )
         return receipt

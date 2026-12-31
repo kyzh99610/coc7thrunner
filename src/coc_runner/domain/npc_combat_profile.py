@@ -87,22 +87,22 @@ class ScenarioNpcCombatProfile(BaseModel):
     @model_validator(mode='after')
     def validate_melee_impaling(self) -> ScenarioNpcCombatProfile:
         if self.melee_impaling and self.melee_impaling_extra_expression is None:
-            raise ValueError('可贯穿近战武器必须有已核对的额外伤害骰。')
+            raise ValueError("能贯穿的武器要写清额外伤害。")
         return self
 
 
 def preparation_fields_only(value: object) -> object:
     if isinstance(value, dict):
         if set(value) - ScenarioNpcCombatProfile.model_fields.keys():
-            raise ValueError("NPC 战斗资料只允许初始配置，不能导入当前 HP 或运行状态。")
+            raise ValueError("这里只填开场时的战斗数值，不能带入正在变化的生命值或状态。")
         firearm = value.get("firearm_profile")
         if isinstance(firearm, dict):
             if set(firearm) - ScenarioNpcFirearmProfile.model_fields.keys():
-                raise ValueError("NPC 枪械资料含不支持的运行状态字段。")
+                raise ValueError("人物枪械资料含不支持的运行状态字段。")
             bands = firearm.get("range_damage_bands", [])
             for band in bands if isinstance(bands, list) else []:
                 if isinstance(band, dict) and set(band) - FirearmDamageBand.model_fields.keys():
-                    raise ValueError("NPC 枪械分段只允许射程与伤害。")
+                    raise ValueError("人物枪械分段只允许射程与伤害。")
     return value
 
 
@@ -115,7 +115,7 @@ def bounded_preparation_damage(profile: ScenarioNpcCombatProfile) -> ScenarioNpc
     for expression in expressions:
         for count, sides in re.findall(r"(\d+)d(\d+)", expression.lower()):
             if not (1 <= int(count) <= 100 and 1 <= int(sides) <= 1000):
-                raise ValueError("NPC 伤害骰须为 1–100 个、每个 1–1000 面；请核对录入。")
+                raise ValueError("伤害骰写成 1d6 这样，最多 100 个。")
     return profile
 
 

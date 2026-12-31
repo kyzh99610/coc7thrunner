@@ -26,5 +26,5 @@ def require_source_checks_finished(session: SessionState, source_ids: Iterable[s
     selected = frozenset(source_ids)
     if selected and selected.intersection(pending_check_source_ids(session)):
         raise ConflictError(
-            "所选行动仍有待执行检定；请先由调查员执行，或由 Keeper 明确取消未掷骰请求，再准备草稿或裁定结果。"
+            "这条行动还有一次检定没掷，先掷完或取消。"
         )

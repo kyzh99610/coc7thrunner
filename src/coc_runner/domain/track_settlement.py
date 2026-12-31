@@ -26,11 +26,11 @@ def plan_track_update(
 ) -> TrackUpdate:
     source = session.scenario.authoring_source
     if not source:
-        raise ValueError("本案没有可登记的计量。")
+        raise ValueError("本局没有要记的数。")
     if actor_id is None:
         spec = next((item for item in source.shared_tracks if item.key == key), None)
         if spec is None or scope != ("public" if spec.public else "keeper"):
-            raise ValueError("请核对本案全桌计量和公开范围。")
+            raise ValueError("请看一眼全桌计数和公开给谁。")
         before = session.shared_track_values.get(key, spec.initial)
     else:
         if scope != "personal" or not any(
@@ -39,12 +39,12 @@ def plan_track_update(
             raise ValueError("请选择本局中的一名真人调查员。")
         spec = next((item for item in source.investigator_tracks if item.key == key), None)
         if spec is None:
-            raise ValueError("剧本没有该个人计量。")
+            raise ValueError("剧本里没有这个计数。")
         before = session.investigator_track_values.get(actor_id, {}).get(key, spec.initial)
     if expected is not None and before != expected:
-        raise ConflictError("计量与上次看到的数值不符，请刷新后重新核对。")
+        raise ConflictError("计数刚刚变了，请刷新后再改。")
     if not 0 <= value <= spec.maximum:
-        raise ValueError(f"调整后的计量须在 0 至 {spec.maximum} 之间。")
+        raise ValueError(f"调整后的计数要在 0 至 {spec.maximum} 之间。")
     if before == value:
         raise ValueError("数值没有变化，未记录。")
     return TrackUpdate(key, spec.title, spec.maximum, before, value, actor_id, scope)
@@ -55,14 +55,14 @@ def plan_narration_tracks(
     visibility: VisibilityScope,
 ) -> list[TrackUpdate]:
     if not sources or not all(is_authenticated_player_declaration(session, action) for action in sources):
-        raise ValueError("合并登记只接受由真人调查员本人提交的声明。")
+        raise ValueError("只能合并玩家自己提交的行动。")
     actors = {action.actor_id for action in sources}
     updates = []
     for change in settlement.changes:
         if change.actor_id is not None and change.actor_id not in actors:
-            raise ValueError("只能调整本次勾选声明的调查员本人的计量。")
+            raise ValueError("只能改这次选中的调查员。")
         if change.scope == "public" and visibility != VisibilityScope.PUBLIC:
-            raise ValueError("私语或小组裁定不能同步公开全桌计量，请另行登记。")
+            raise ValueError("只给几个人看的叙述，不能同时公布全桌计数，请分开做。")
         updates.append(plan_track_update(
             session, actor_id=change.actor_id, scope=change.scope, key=change.track_key,
             value=change.expected_value + change.delta, expected=change.expected_value,

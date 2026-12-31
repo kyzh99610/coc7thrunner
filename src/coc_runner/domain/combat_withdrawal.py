@@ -20,43 +20,43 @@ def plan_combat_withdrawal(
     """Consume a Keeper-adjudicated retreat, without rolling or deciding its success."""
     combat = session.combat_context
     if combat is None or combat.status != CombatStatus.ACTIVE:
-        raise ValueError("当前没有进行中的战斗。")
+        raise ValueError("现在没有进行中的战斗。")
     entry = next((item for item in combat.turn_order if item.actor_id == actor_id), None)
     if entry is None or entry.actor_kind != CombatActorKind.INVESTIGATOR:
         raise ValueError("只能撤离仍在战斗顺序中的调查员。")
     if combat.current_actor_id != actor_id:
-        raise ValueError("请等到该调查员的行动位再裁定撤离。")
+        raise ValueError("还没轮到他，不能撤离。")
     if (not 0 <= combat.current_turn_index < len(combat.turn_order)
             or combat.turn_order[combat.current_turn_index].actor_id != actor_id):
         raise ValueError("战斗行动位记录不一致，请先检查存档。")
     if investigator_scene(session, actor_id).scene_id != session.current_scene.scene_id:
-        raise ValueError("撤离者不在当前战斗地点。")
+        raise ValueError("撤离者不在战斗地点。")
     if combat.current_turn_action_recorded:
-        raise ValueError("本行动位已经使用，不能再执行撤离。")
+        raise ValueError("这一轮已经行动过了，下一轮再撤。")
     if any((
         combat.pending_npc_attack, combat.pending_npc_fighting_maneuver,
         combat.pending_investigator_npc_melee_attack,
         combat.pending_investigator_npc_fighting_maneuver,
     )):
-        raise ValueError("请先处理待回应的攻击或战技，再裁定撤离。")
+        raise ValueError("还有攻击没处理完，先处理它。")
     if any(state.pending_damage_context is not None for state in session.character_states.values()):
-        raise ValueError("请先结算待处理伤害，再裁定撤离。")
+        raise ValueError("还有一次命中没有算伤害，先处理它。")
     state = session.character_states[actor_id]
     if state.current_hit_points == 0 or state.is_unconscious or state.death_confirmed or state.is_dying:
-        raise ValueError("失去行动能力的调查员不能自行撤离；请由 Keeper 另行处理救援。")
+        raise ValueError("他动不了，不能自己撤离。")
     attendance = session.participant_attendance.get(actor_id)
     if attendance is not None and attendance.status != ParticipantAttendanceStatus.PRESENT:
-        raise ValueError("缺席的调查员不能执行撤离或救援。")
+        raise ValueError("不在场的调查员不能撤离或救人。")
     if any(effect.effect in {FightingManeuverEffect.RESTRAIN, FightingManeuverEffect.KNOCK_DOWN}
            for effect in state.fighting_maneuver_effects):
-        raise ValueError("请先处理束缚或倒地状态，再裁定撤离。")
+        raise ValueError("他被抓住或倒在地上，先处理。")
     if combat.forfeited_action_counts.get(actor_id, 0):
-        raise ValueError("该调查员的行动仍需跳过，不能用于撤离。")
+        raise ValueError("这位调查员的行动仍需跳过，不能用于撤离。")
 
     departing_ids = {actor_id}
     if assisted_actor_id is not None:
         if assisted_actor_id not in combat_rescue_candidates(session, actor_id):
-            raise ValueError("只能救援同一战斗地点中在场、受伤或失能且未被束缚的真人同伴；不能移动健康同伴或已确认死亡者。")
+            raise ValueError("只能带走身边受伤、动不了、又没被抓住的队友。")
         departing_ids.add(assisted_actor_id)
     remaining = [item for item in combat.turn_order if item.actor_id not in departing_ids]
     remaining_ids = {item.actor_id for item in remaining}
@@ -124,7 +124,7 @@ def plan_combat_withdrawal(
                     next_actor_id=next_available_combat_actor(remaining, index, round_number, data['action_available_from_round']),
                     round_number=round_number)
         return CombatContext.model_validate(data), skipped
-    raise ValueError("战斗中没有仍可行动的角色；请由 Keeper 处理战斗收尾。")
+    raise ValueError("没有能行动的人了，请结束战斗。")
 
 
 def combat_rescue_candidates(session: SessionState, rescuer_id: str) -> tuple[str, ...]:

@@ -50,7 +50,7 @@ class PersonalMemory(BaseModel):
 
     def respond(self, *, decline: bool, subject: str = "", detail: str = "") -> Self:
         if self.status == "recalled" or (decline and self.status == "declined"):
-            raise ValueError("这段回忆已经处理，请刷新核对。")
+            raise ValueError("这段回忆已经处理过了。")
         return type(self)(invitation=self.invitation, revision=f"memory-{uuid4().hex}", question=self.question,
                           recall_plan_id=self.recall_plan_id,
                           status="declined" if decline else "offered", subject=subject, detail=detail)
@@ -110,7 +110,7 @@ def validate_personal_memories(session: SessionState) -> None:
         if (not receipt or receipt.actor_id != writer
                 or not any(a.actor_id == session.keeper_id and a.details == prompt for a in receipts)
                 or (memory.status == "offered" and receipt != receipts[-1])):
-            raise ValueError("私人回忆与本人或守秘人的确认记录不符。")
+            raise ValueError("私人回忆与本人或主持人的确认记录不符。")
         if not memory.event_id:
             continue
         offered = memory.model_copy(update={"status": "offered", "event_id": None}).evidence()
@@ -121,7 +121,7 @@ def validate_personal_memories(session: SessionState) -> None:
                 or event.event_type != EventType.MANUAL_ACTION or not event.is_authoritative
                 or event.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or event.visible_to != [actor]
                 or event.created_at != receipt.created_at):
-            raise ValueError("回忆必须只交付给原调查员。")
+            raise ValueError("回忆要只交付给原调查员。")
         kind = event.structured_payload.get("type")
         if kind == TIMED_PLOT_PRIVATE_NARRATION:
             if not any(p.personal_receipts.get(actor) == memory.event_id

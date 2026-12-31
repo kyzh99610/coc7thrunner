@@ -46,27 +46,27 @@ def _companion_options(candidates: dict[str, str], turn: dict[str, Any]) -> str:
     reserves = "".join(f'<option value="{escape(key, quote=True)}">{escape(name)}</option>'
                        for key, name in candidates.items() if key not in spent)
     if not day:
-        fallback = '<p class="helper">若模组允许失败后补位，请先在团内时钟确认日期。</p>'
+        fallback = '<p class="helper">要用补位的话，先设好剧情日期。</p>'
     elif not reserves:
-        fallback = f'<p class="helper">第 {int(day)} 天：在场候补均已补位。</p>'
+        fallback = f'<p class="helper">第 {int(day)} 天：能补位的同伴都用过了。</p>'
     else:
         fallback = f'''<details><summary>失败后允许另一名同伴补位（第 {int(day)} 天）</summary>
-          <p>仅在模组允许时指定。候补不能同时参加首掷；每天一次，实际掷骰时才消耗。大失败、跨日或已选其他补救时不可用。</p>
-          <label>候补 NPC<select name="relief_npc_id"><option value="">不开放补位</option>{reserves}</select></label>
-          <label>候补的同项技能值<input type="number" name="relief_value" min="1" max="99"></label>
+          <p>剧本允许时才用。候补每天一次，掷骰时才算用掉。大失败不能补救。</p>
+          <label>候补人物<select name="relief_npc_id"><option value="">不开放补位</option>{reserves}</select></label>
+          <label>接替的人这项技能的数值<input type="number" name="relief_value" min="1" max="99"></label>
           <label>候补奖惩骰（奖励为正，惩罚为负）<input type="number" name="relief_modifier" min="-2" max="2" placeholder="0"></label>
           <label class="checkbox-row"><input type="checkbox" name="relief_confirmed" value="true">
-            确认规则允许、候补愿意帮忙，补位结果与技能值沿用本次行动的可见范围。</label>
+            规则允许，候补也愿意帮忙</label>
         </details>'''
     return f'''<details><summary>允许同伴协助调查（可选）</summary>
-      <p>仅限普通技能。必须亲自完成的事请留空。这里只列出在场、空闲且所有能看到这次行动的人都认识的同伴。</p>
-      <label>同行 NPC<select name="companion_npc_id"><option value="">独自检定</option>{options}</select></label>
-      <label>同伴的同项技能值<input type="number" name="companion_value" min="1" max="99"></label>
+      <p>只能用普通技能。要亲自做的事就别选同伴。</p>
+      <label>同行人物<select name="companion_npc_id"><option value="">独自检定</option>{options}</select></label>
+      <label>同伴这项技能的数值<input type="number" name="companion_value" min="1" max="99"></label>
       <label>同伴的奖惩骰<select name="companion_modifier"><option value="">无调整</option>
         <option value="1">1 颗奖励骰</option><option value="2">2 颗奖励骰</option>
         <option value="-1">1 颗惩罚骰</option><option value="-2">2 颗惩罚骰</option></select></label>
-      <label class="checkbox-row"><input type="checkbox" name="allow_delegation" value="true">也允许同伴代掷（必须本人开口时不选）</label>
-      <label class="checkbox-row"><input type="checkbox" name="companion_confirmed" value="true">确认同伴愿意帮忙，允许一起掷。掷骰结果和技能值随本次行动一同展示。</label>
+      <label class="checkbox-row"><input type="checkbox" name="allow_delegation" value="true">也允许同伴代掷（要本人开口就别选）</label>
+      <label class="checkbox-row"><input type="checkbox" name="companion_confirmed" value="true">同伴愿意帮忙，一起掷</label>
     </details>{fallback}'''
 
 
@@ -75,14 +75,13 @@ def _companion_choice(payload: dict[str, Any]) -> str:
     if not offer:
         return ""
     delegate = ('<label class="checkbox-row"><input type="radio" name="companion_choice" value="delegate" required>'
-                '<span><strong>交给同伴代掷</strong><br>只掷同伴的骰。不能花幸运或孤注一掷，不记个人成长。</span></label>'
+                '<span><strong>让对方来掷</strong><br>不能花幸运或孤注一掷，也不会让你的技能成长。</span></label>'
                 if offer.get("allow_delegation") else "")
     return f'''<fieldset><legend>这次怎么查？</legend>
       <label class="checkbox-row"><input type="radio" name="companion_choice" value="solo" required><strong>独自掷</strong></label>
       <label class="checkbox-row"><input type="radio" name="companion_choice" value="together" required>
-        <span><strong>和{escape(offer["npc_name"])}一起掷</strong><br>各掷一次，取较好的成功等级，任一人达标即可。</span></label>
+        <span><strong>和{escape(offer["npc_name"])}一起掷</strong><br>各掷一次，有一个人过就行。</span></label>
       {delegate}
-      <p class="helper">一起掷时，双方的大成功与大失败分别裁定。成长、幸运和孤注一掷只看自己的骰，同伴不陪掷第二次。</p>
     </fieldset>'''
 
 
@@ -105,7 +104,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
     for prompt in prompts:
         forms.append(f'<article class="list-card"><p>{escape(prompt["text"])}</p>'
                      f'<form method="post" action="{url}/{escape(prompt["action_id"], quote=True)}/cancel">'
-                     f'{hidden}<button type="submit">取消检定请求</button></form></article>')
+                     f'{hidden}<button class="button-button" type="submit">不用掷了</button></form></article>')
     if snapshot.get("status") == "active":
         for source in turn.get("pending_actions") or []:
             if source["action_id"] in occupied:
@@ -142,7 +141,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
                 current_skills=state.get("skill_baseline") or {},
             )
             scores = dict(sorted(scores.items(), key=lambda item: (-item[1], item[0])))
-            options = ['<option value="" selected disabled>请选择技能或属性</option>']
+            options = ['<option value="" selected disabled>选一项</option>']
             for kind, values in (("skill", scores), ("attribute", char.get("attributes") or {})):
                 for name, value in values.items():
                     if not isinstance(value, int) or value < 1:
@@ -154,22 +153,21 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
               <p>{escape(source["text"])}</p>{hidden}
               <input type="hidden" name="target_actor_id" value="{escape(source["actor_id"], quote=True)}">
               <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
-              <label>指定技能或属性<select name="check_selection" required>{''.join(options)}</select></label>
-              <label>要求难度<select name="difficulty"><option value="regular">常规 · 完整值</option>
-                <option value="hard">困难 · 二分之一</option><option value="extreme">极难 · 五分之一</option></select></label>
-              <label>奖励／惩罚骰<select name="dice_modifier"><option value="normal">无调整</option>
+              <div class="field-grid"><label>技能或属性<select name="check_selection" required>{''.join(options)}</select></label>
+              <label>难度<select name="difficulty"><option value="regular">常规</option>
+                <option value="hard">困难（减半）</option><option value="extreme">极难（五分之一）</option></select></label>
+              <label>奖惩骰<select name="dice_modifier"><option value="normal">没有</option>
                 <option value="bonus_1">1 颗奖励骰</option><option value="bonus_2">2 颗奖励骰</option>
-                <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label>
-              {f'<label>本次操作预留 AP（由 Keeper 裁定）<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>' if chase_member else ''}
+                <option value="penalty_1">1 颗惩罚骰</option><option value="penalty_2">2 颗惩罚骰</option></select></label></div>
+              {f'<label>花几个行动点<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>' if chase_member else ''}
               {_companion_options(source.get("companion_candidates") or {}, turn)}
-              <button type="submit">锁定检定并交给调查员</button></form>''')
-    return ('<article id="keeper-check-requests" class="list-card"><h3>指定普通检定</h3>'
-            '<p>Keeper 决定技能、难度与奖励／惩罚骰。调查员执行一次；叙事后果仍需人工裁定。</p>'
-            '<p>未加点的常规技能沿用空白人物卡基础值；已登记的当前值优先。不会补造时代专用技能或未登记专长。</p>'
-            + ('<h4>战斗中的其他行动</h4><p>调查、撬锁或临场操作同样需要行动位。仅为当前行动者锁定单项检定，预留本次完整行动；掷骰后先裁定声明的后果，再推进战斗。未掷骰前可取消预留。</p>'
+              <button class="button-button" type="submit">让玩家掷骰</button></form>''')
+    return ('<article id="keeper-check-requests" class="list-card">'
+            '<p class="helper">你选技能和难度，玩家掷一次，结果出来后再由你描述发生了什么。没加点的技能按初始值算。</p>'
+            + ('<p class="helper">战斗中只能要求轮到的人掷骰，会用掉他这一轮的行动。先给出结果，再轮到下一位。</p>'
                if combat_active else '')
-            + ('<h4>追逐中的其他行动</h4><p>先声明调查、开锁或临场操作，再由 Keeper 在你的行动位核对 AP 消耗。预留后不移动；未掷骰可取消返还，掷骰后须先裁定后果才能继续追逐。行动点不会借自下一轮。</p>' if positioned else '')
-            + (''.join(forms) or '<p>当前没有可指定的待处理行动。</p>') + '</article>')
+            + ('<p class="helper">追逐中做别的事要花行动点，花几点由你定。掷骰前可以取消，掷骰后先给出结果再继续追。</p>' if positioned else '')
+            + (''.join(forms) or '<p class="empty">现在没有等检定的行动。玩家提交行动后，可以在这里要求他们掷骰。</p>') + '</article>')
 
 
 def _no_roll_audience_fields(snapshot: dict[str, Any], source: dict[str, Any]) -> str | None:
@@ -195,17 +193,17 @@ def _render_no_roll_chase_action(
     url = f'/app/sessions/{escape(session_id, quote=True)}/keeper/chase/no-roll-action'
     actor_name = next((p.get("display_name") or source["actor_id"] for p in snapshot.get("participants") or []
                        if p["actor_id"] == source["actor_id"]), source["actor_id"])
-    return f'''<details class="list-card"><summary>无骰追逐操作 · Keeper 确认耗时</summary>
+    return f'''<details class="list-card"><summary>不用掷骰的动作</summary>
       <p><strong>{escape(actor_name)}</strong></p>
       <p>{escape(source["text"])}</p>
-      <p>适用于无需检定、但确实需要时间的玩家声明。只扣本人的当前 AP，不移动、不自动开门或公开线索，也不自动结束行动位。结果沿用声明的可见范围。</p>
+      <p>不用检定、但要花时间的事。</p>
       <form class="form-stack" method="post" action="{url}">{hidden}{recipients}
         <input type="hidden" name="chase_id" value="{escape(snapshot["chase_context"]["chase_id"], quote=True)}">
         <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
-        <label>本次操作消耗 AP<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>
-        <label>Keeper 确认的实际结果<textarea name="narration_text" rows="3" maxlength="2000" required></textarea></label>
-        <label class="check-label"><input type="checkbox" name="narration_confirmed" value="true" required>我已核对玩家意图，确认无需掷骰；立即扣除以上 AP，并将这段结果写入正式历史。</label>
-        <button type="submit">确认无骰操作并扣除 AP</button>
+        <label>花几个行动点<input name="chase_action_point_cost" type="number" min="1" max="{int(chase_entry["movement_actions_remaining"])}" value="1" required></label>
+        <label>结果是什么<textarea name="narration_text" rows="3" maxlength="2000" required></textarea></label>
+        <input type="hidden" name="narration_confirmed" value="true" />
+        <button class="button-button" type="submit">确认，扣掉行动点</button>
       </form></details>'''
 
 
@@ -219,29 +217,35 @@ def _render_no_roll_combat_action(
     actor_name = next((p.get("display_name") or source["actor_id"] for p in snapshot.get("participants") or []
                        if p["actor_id"] == source["actor_id"]), source["actor_id"])
     url = f'/app/sessions/{escape(session_id, quote=True)}/keeper/combat/no-roll-action'
-    return f'''<details class="list-card"><summary>无骰战斗操作 · Keeper 确认完整行动</summary>
+    return f'''<details class="list-card"><summary>不用掷骰的动作</summary>
       <p><strong>{escape(actor_name)}</strong></p><p>{escape(source["text"])}</p>
-      <p>仅在 Keeper 确认这项玩家声明无需检定、但占用本次完整行动时使用。结果沿用声明可见范围；不自动移动、开门、造成伤害或公开线索。下一行动位仍由 Keeper 推进。</p>
+      <p>不用检定，但会用掉这一轮的行动。</p>
       <form class="form-stack" method="post" action="{url}">{hidden}{recipients}
         <input type="hidden" name="combat_started_at" value="{escape(combat["started_at"], quote=True)}">
         <input type="hidden" name="combat_round_number" value="{int(combat["round_number"])}">
         <input type="hidden" name="source_player_action_id" value="{escape(source["action_id"], quote=True)}">
-        <label>Keeper 确认的实际结果<textarea name="narration_text" rows="3" maxlength="2000" required></textarea></label>
-        <label class="check-label"><input type="checkbox" name="narration_confirmed" value="true" required>我已核对玩家意图，确认无需掷骰；立即占用本次完整战斗行动，并将结果写入正式历史。</label>
-        <button type="submit">确认无骰操作并占用完整行动</button>
+        <label>结果是什么<textarea name="narration_text" rows="3" maxlength="2000" required></textarea></label>
+        <input type="hidden" name="narration_confirmed" value="true" />
+        <button class="button-button" type="submit">确认，用掉这一轮的行动</button>
       </form></details>'''
 
 
 def no_roll_action_cost_copy(structured: dict[str, Any]) -> str:
     if structured.get("no_roll_combat_task") is True and structured.get("combat_action_consumed") is True:
-        return "无需掷骰，本次完整战斗行动已使用；下一行动位仍由 Keeper 明确推进。"
+        return "不用掷骰，这一轮的行动用掉了。"
     slot = structured.get("chase_action_context")
     if not structured.get("no_roll_chase_task") or not isinstance(slot, dict):
         return ""
     if any(type(slot.get(key)) is not int for key in ("action_point_cost", "action_points_before", "action_points_after")):
-        return "无骰操作的 AP 记录不完整，请 Keeper 核对存档。"
-    return (f'无需掷骰，本次操作消耗 {int(slot["action_point_cost"])} AP'
-            f'（{int(slot["action_points_before"])} → {int(slot["action_points_after"])}）；行动位仍由调查员本人结束。')
+        return "行动点记录不完整，请检查存档。"
+    return (f'不用掷骰，用掉 {int(slot["action_point_cost"])} 个行动点'
+            f'（{int(slot["action_points_before"])} → {int(slot["action_points_after"])}）。')
+
+
+def _dice_line(payload: dict[str, Any]) -> str:
+    dice = [f"{count} 个{label}" for count, label in (
+        (int(payload["bonus_dice"]), "奖励骰"), (int(payload["penalty_dice"]), "惩罚骰")) if count]
+    return f'<p>{"、".join(dice)}</p>' if dice else ""
 
 
 def render_investigator_check_requests(session_id: str, viewer_id: str, view: dict[str, Any]) -> str:
@@ -254,19 +258,19 @@ def render_investigator_check_requests(session_id: str, viewer_id: str, view: di
         url = f'/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/requested-check'
         blocked = view.get('active_check_block_reason')
         disabled = '' if not blocked and (view.get("session_status") or view.get("status")) == "active" else ' disabled'
-        parts.append(f'''<article class="list-card"><h3>Keeper 指定的检定</h3>
+        parts.append(f'''<article class="list-card"><h3>主持人要你掷骰</h3>
           <p>{escape(prompt["text"])}</p>
-          {f'<p>{escape(str(blocked))} 原检定请求仍保留；未执行，可由 Keeper 取消。</p>' if blocked else ''}
-          {'<p>预留本次完整行动：掷骰后无论成功或失败，本行动位均已使用。先等待 Keeper 裁定后果，再进入下一行动位；不会自动解锁线索、开门或造成伤害。</p>' if payload.get('combat_action_context') else ''}
-          {f'<p>预留 {int(payload["chase_action_context"]["action_point_cost"])} AP：未掷骰可请 Keeper 取消；掷骰后不返还，先等待 Keeper 裁定后果，再继续追逐。不会自动移动、开门或公开线索。</p>' if payload.get('chase_action_context') else ''}
-          <p>奖励骰 {int(payload["bonus_dice"])} / 惩罚骰 {int(payload["penalty_dice"])}；不可自行降低难度或换技能。</p>
+          {f'<p>{escape(str(blocked))} </p>' if blocked else ''}
+          {'<p>掷了就用掉这一轮的行动。</p>' if payload.get('combat_action_context') else ''}
+          {f'<p>掷了会花掉 {int(payload["chase_action_context"]["action_point_cost"])} 个行动点。</p>' if payload.get('chase_action_context') else ''}
+          {_dice_line(payload)}
           <form method="post" action="{url}">
             <input type="hidden" name="expected_state_version" value="{int(view.get("state_version") or 0)}">
             <input type="hidden" name="check_prompt_action_id" value="{escape(prompt["action_id"], quote=True)}">
             {_companion_choice(payload)}
-            <button class="button-button" type="submit"{disabled}>执行指定检定</button>
+            <button class="button-button" type="submit"{disabled}>掷骰</button>
           </form></article>''')
-    return '<div id="investigator-requested-checks">' + ''.join(parts) + '</div>'
+    return '<div id="investigator-requested-checks" class="card-list">' + ''.join(parts) + '</div>' if parts else ''
 
 
 def render_relief_choices(session_id: str, viewer_id: str, view: dict[str, Any]) -> str:
@@ -284,13 +288,12 @@ def render_relief_choices(session_id: str, viewer_id: str, view: dict[str, Any])
         name = escape(offer["npc_name"])
         threshold = difficulty_target(offer["skill_value"], payload["difficulty"])
         forms.append(f'''<form class="list-card form-stack" method="post" action="{path}">
-          <h4>{escape(payload["check_label"])}未达标 · {name}可以补位</h4>
-          <p>第 {int(offer["game_day"])} 天 · {difficulty_label(payload["difficulty"])}，同伴技能 {int(offer["skill_value"])}，
-             通过阈值 {threshold}，奖惩骰 {int(offer["dice_modifier"]):+d}。只掷同伴的骰，不记个人成长。</p>
-          <p>无论成败都消耗这名同伴今天唯一一次补位。本次检定不能再花幸运或孤注一掷，后果仍由主持人裁定。</p>
+          <h4>{escape(payload["check_label"])}没过，{name}可以帮你再试一次</h4>
+          <p>{name}的技能 {int(offer["skill_value"])}，要掷出 {threshold} 以下{f'（奖惩骰 {int(offer["dice_modifier"]):+d}）' if int(offer["dice_modifier"]) else ''}。</p>
+          <p class="helper">{name}一天只能帮一次。用了之后，这次就不能再花幸运或孤注一掷。</p>
           <input type="hidden" name="expected_state_version" value="{int(view['state_version'])}">
           <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt["action_id"], quote=True)}">
-          <button class="button-button" name="confirmed" value="true" type="submit">请{name}补位一次</button>
+          <button class="button-button" name="confirmed" value="true" type="submit">请{name}帮忙</button>
         </form>''')
     return '<section id="investigator-companion-relief">' + "".join(forms) + '</section>' if forms else ""
 
@@ -306,21 +309,23 @@ def required_difficulty_copy(structured: dict[str, Any]) -> str:
     rule = f"；{note}" if note else ""
     if "difficulty" not in structured or "required_target" not in structured:
         return rule
-    result = "达到要求" if structured.get("success") else "未达到要求"
+    result = "达到了" if structured.get("success") else "没达到"
     if partner:
         level = difficulty_label(structured["difficulty"])
         if structured.get("companion_choice") == "relief":
-            return (f'；第 {int(structured["relief_day"])} 天 · {partner["name"]}补位 · {level} ≤ '
-                    f'{int(structured["required_target"])}，{result}；今日补位已用' + rule)
+            return (f'；{partner["name"]}在第 {int(structured["relief_day"])} 天替你掷，要掷出{level}（不超过 '
+                    f'{int(structured["required_target"])}），{result}。今天不能再请人替了' + rule)
         if not together:
-            return f'；{partner["name"]}代掷 · {level} ≤ {int(structured["required_target"])}，{result}；本人未掷骰' + rule
-        best = {"companion": "同伴较好", "investigator": "本人较好", "tie": "双方同级"}[partner["best"]]
+            return f'；{partner["name"]}替你掷，要掷出{level}（不超过 {int(structured["required_target"])}），{result}' + rule
+        best = {"companion": "同伴掷得更好", "investigator": "你掷得更好", "tie": "两人一样好"}[partner["best"]]
         grade = {"critical_success": "大成功", "extreme_success": "极难成功", "hard_success": "困难成功",
                  "success": "成功", "failure": "失败", "fumble": "大失败"}[other["outcome"]]
-        return (f'；一起掷 · {level}，本人阈值 {structured["required_target"]}；'
-                f'{partner["name"]} {other["total"]}/{other["target"]}（{grade}，阈值 {partner["required_target"]}）；'
-                f'原骰{best}，本次调查{result}。双方特殊后果分别裁定' + rule)
+        return (f'；两人一起掷，要掷出{level}（你不超过 {structured["required_target"]}，'
+                f'{partner["name"]}不超过 {partner["required_target"]}）；'
+                f'{partner["name"]} {other["total"]}/{other["target"]} {grade}；{best}，{result}' + rule)
     cost = ((structured.get('chase_action_context') or {}).get('action_point_cost')
             if structured.get('chase_action_consumed') else None)
-    return (f'；要求{difficulty_label(structured["difficulty"])} ≤ {int(structured["required_target"])}，{result}' + rule
-            + (f'；本次操作消耗 {int(cost)} AP，叙事后果由 Keeper 确认' if cost is not None else ''))
+    # An ordinary roll already says success or failure; only a harder one needs its own line.
+    harder = structured["difficulty"] != "regular"
+    return ((f'；要掷出{difficulty_label(structured["difficulty"])}（不超过 {int(structured["required_target"])}），{result}'
+             if harder else "") + rule + (f'；用掉 {int(cost)} 个行动点' if cost is not None else ''))

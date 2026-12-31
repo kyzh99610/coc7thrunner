@@ -45,7 +45,7 @@ def response_blocker(session: SessionState, actor: str, entry: TimedPlotEntry) -
     if not any(o.personal_ending_group == entry.decision_group and o.scene_id == place
                and not keeper_outcome_deadline_blocker(session, o)
                for beat in session.scenario.beats if (o := beat.keeper_outcome)):
-        return "这次抉择的时限已过。仍可向守秘人说明你的打算。"
+        return "这次抉择的时限已过。仍可向主持人说明你的打算。"
     return ""
 
 
@@ -71,7 +71,7 @@ def validate_personal_answers(session: SessionState) -> None:
                 or audit.details.get("control_type") != TIMED_PLOT_RESOLUTION or audit.details.get("decision") != "narrate"):
             continue
         if eid in delivered:
-            raise ValueError("同一次个人抉择存在重复的守秘人交付记录。")
+            raise ValueError("同一次个人抉择存在重复的主持人交付记录。")
         delivered[eid] = audit
     for entry in session.timed_plot:
         if not entry.decision_group:
@@ -81,11 +81,11 @@ def validate_personal_answers(session: SessionState) -> None:
             record = delivered.get(eid)
             if (not question or question.actor_id != session.keeper_id or not record
                     or record.subject_id != entry.plan_id or record.created_at != question.created_at):
-                raise ValueError("个人抉择缺少对应的守秘人交付记录。")
+                raise ValueError("个人抉择缺少对应的主持人交付记录。")
             receipt = record.details
             if entry.additional_decision_scene_ids:
                 if receipt.get("decision_actor_id") != actor or receipt.get("decision_scene_id") != entry.decision_scene_for(actor):
-                    raise ValueError("个人抉择的接收人或地点与守秘人交付记录不一致。")
+                    raise ValueError("个人抉择的接收人或地点与主持人交付记录不一致。")
             elif "decision_actor_id" in receipt or "decision_scene_id" in receipt:
                 raise ValueError("单地点个人抉择不能包含分队交付记录。")
     for source in answers.values():
@@ -103,7 +103,7 @@ def validate_personal_answers(session: SessionState) -> None:
                 or answer.visible_to != [actor] or order[eid] >= order[answer.event_id]
                 or answer.structured_payload.get(ANSWER_TO) != eid
                 or answer.structured_payload.get("authoritative_action_id") != source.action_id):
-            raise ValueError("个人回应须由收到该段叙事的调查员本人在交付后私下提交。")
+            raise ValueError("只有收到这段话的调查员本人能回应。")
     branches = {b.beat_id: o for b in session.scenario.beats
                 if (o := b.keeper_outcome) and o.personal_ending_group in groups}
     choices = investigator_personal_ending_choices(session)
@@ -121,5 +121,5 @@ def validate_personal_answers(session: SessionState) -> None:
                 or result.visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or result.visible_to != [reply.actor_id]
                 or order[reply.canonical_event_id or ""] >= order[event.event_id]
                 or (reply.actor_id, group) not in choices or (reply.actor_id, group) in decided):
-            raise ValueError("个人结局必须与本人在本组的唯一回应和守秘人裁定一致。")
+            raise ValueError("个人结局要与本人在本组的唯一回应和主持人裁定一致。")
         decided.add((reply.actor_id, group))

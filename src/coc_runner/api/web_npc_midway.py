@@ -41,7 +41,7 @@ def _review_forms(
     parts = []
     for actor, reply in letter.replies.items():
         name = escape(names[actor])
-        status = DECISIONS.get(reply.decision, "等你裁定")
+        status = DECISIONS.get(reply.decision, "等你决定")
         parts.append(f'<h4>{name}私下回信 · {status}</h4>'
                      f'<blockquote style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(reply.words)}</blockquote>')
         if reply.event_id:
@@ -49,37 +49,35 @@ def _review_forms(
             parts.append(f'<p style="overflow-wrap:anywhere">{escape(text)}</p>')
             continue
         if snapshot.get("status") == "completed":
-            parts.append('<p>本案结束，未确认送达。</p>')
+            parts.append('<p>本局结束了，没有送到。</p>')
             continue
-        reason = snapshot.get("midway_reply_blockers", {}).get(reply.revision, "请核对身份和最新进度。")
+        reason = snapshot.get("midway_reply_blockers", {}).get(reply.revision, "请检查身份和最新进度。")
         options = '<option value="missed">没能送到</option>'
         if not reason:
             options += '<option value="delivered">送达，不改变检定</option>'
             if task.can_reward_reply:
-                options += (f'<option value="helped">确有帮助 · 奖励一骰'
+                options += (f'<option value="helped">有帮助 · 加 1 个奖励骰'
                             f'（净奖惩 {task.dice_modifier:+} → {task.dice_modifier + 1:+}）</option>')
             else:
-                reason = "已有回信加骰或已达上限，其他回信仍可送到。"
+                reason = "奖励骰已经用上了，别的回信还能送到。"
         draft = current.get("feedback", "") if current.get("revision") == reply.revision else ""
         parts.append(
             f'<form method="post" class="form-stack" action="{action}/reply" data-review-midway>{hidden}'
             f'<input type="hidden" name="revision" value="{reply.revision}">'
-            f'<p>{escape(reason or "仅查访结束前可送达。确实改善条件时，整次查访最多采纳一份帮助。")}</p>'
-            f'<label>回信是否赶上？<select name="decision" required><option value="">请核对联络</option>{options}</select></label>'
+            f'<p>{escape(reason or "查访结束前才能帮忙，最多算一次。")}</p>'
+            f'<label>回信赶上了吗？<select name="decision" required><option value="">请检查联络</option>{options}</select></label>'
             f'<label>私下告诉{name}发生了什么<textarea name="feedback" maxlength="400" required rows="2" '
             f'placeholder="若加骰，说明这句话如何帮上了忙。不要提前透露结果。">{escape(draft)}</textarea></label>'
-            f'<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>'
-            f'已核对联络、时机和奖惩，只告知{name}</label>'
-            f'<button class="button-button secondary" type="submit">裁定{name}的回信</button></form>'
+            f'<input type="hidden" name="confirmed" value="true" />'
+            f'<button class="button-button secondary" type="submit">处理{name}的回信</button></form>'
         )
     return "".join(parts)
 
 
 def midway_field(field: str, value: str) -> str:
-    return (f'<label>中途报信草稿（可空，仅主持人）<textarea name="{escape(field)}" '
+    return (f'<label>中途报信草稿（可空，只有主持人看得到）<textarea name="{escape(field)}" '
             f'maxlength="400" rows="2">{escape(value)}</textarea></label>'
-            '<p class="helper">留一句路上的见闻或问题。查访过半后、到点前可以改写并发送一次；'
-            '不填则跳过。填写后按计划推进会在过半和到点时停下；报信不掷骰，也不发放线索。</p>')
+            '<p class="helper">写一句路上的见闻或问题，走到一半时可以发出去。不填就跳过。不掷骰，也不给线索。</p>')
 
 
 def render_midway(
@@ -89,7 +87,7 @@ def render_midway(
     if not task.midway_message:
         return ""
     draft = current.get("message") if current.get("step") == "midway" else None
-    saved = (f'<p>这次没有发送，请核对未发出的文字：</p><blockquote>{escape(draft)}</blockquote>'
+    saved = (f'<p>这次没有发送，请检查未发出的文字：</p><blockquote>{escape(draft)}</blockquote>'
              if draft else "")
     names = {p["actor_id"]: p["display_name"] for p in snapshot["participants"]}
     if receipt := task.midway_receipt:
@@ -106,9 +104,9 @@ def render_midway(
         return saved
     audience = snapshot.get("midway_choices", {}).get(task.task_id)
     if audience is None:
-        return saved + '<p>暂时无法报信，请核对同伴的所在地点和行动状态。</p>'
+        return saved + '<p>现在不能报信，看看同伴在哪。</p>'
     if not audience:
-        return saved + '<p>暂时没有已认识该同伴、能接收来信的调查员。</p>'
+        return saved + '<p>现在没有认识他、又能收信的调查员。</p>'
     choices = "".join(
         f'<label class="checkbox-line"><input type="checkbox" name="recipient__{escape(key)}" value="true" />'
         f'{escape(names[key])}</label>' for key in audience
@@ -119,10 +117,8 @@ def render_midway(
         '<label>同伴捎来的话<textarea name="message" rows="3" required maxlength="400">'
         + escape(draft if draft is not None else task.midway_message) + '</textarea></label>'
         '<p class="helper">还没有检定结果。可以不发，照常推进到查访结束。</p>'
-        '<label class="checkbox-line"><input type="checkbox" name="contact_confirmed" value="true" required />'
-        '已核对联络途径，消息能送达</label>'
-        '<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required />'
-        '内容与收件人已核对，没有提前交付调查结果</label>'
+        '<input type="hidden" name="contact_confirmed" value="true" />'
+        '<input type="hidden" name="confirmed" value="true" />'
         '<button class="button-button secondary" type="submit">只向选中的人报信</button></form>'
     )
 
@@ -147,7 +143,7 @@ def personal_reply_controls(session: SessionState, actor: str, url: str) -> dict
             controls[letter.event_id] = content + f'<p style="overflow-wrap:anywhere">{escape(event.text)}</p>'
             continue
         if session.status == SessionStatus.COMPLETED:
-            controls[letter.event_id] = content + ("<p>本案结束，未确认送达。</p>" if reply else "")
+            controls[letter.event_id] = content + ("<p>本局结束了，没有送到。</p>" if reply else "")
             continue
         hidden = (f'<input type="hidden" name="letter_id" value="{escape(letter.event_id)}">'
                   f'<input type="hidden" name="revision" value="{reply.revision if reply else ""}">'
@@ -155,20 +151,18 @@ def personal_reply_controls(session: SessionState, actor: str, url: str) -> dict
         form = f'<form action="{escape(url)}/midway-reply" method="post" autocomplete="off" class="form-stack">{hidden}'
         if reply:
             label = "改写或撤回" if can_write else "撤回回信"
-            content += (f'<p>等待守秘人裁定 · 尚未确认送达</p>'
+            content += (f'<p>等主持人决定 · 还没送到</p>'
                         f'<details class="list-card"><summary>{label}</summary>')
         if can_write:
             content += (
                 form + '<input type="hidden" name="choice" value="write">'
                 f'<label>给同伴捎一句话<textarea name="words" rows="2" required maxlength="240" '
                 f'placeholder="说说怎样联络、你想提醒什么。">{escape(reply.words if reply else "")}</textarea></label>'
-                '<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>'
-                '仅交给守秘人判断能否赶上，不代替行动，不发给其他人。</label>'
+                '<input type="hidden" name="confirmed" value="true" />'
                 f'<button class="button-button secondary" type="submit">{"改写回信" if reply else "私下回信"}</button></form>')
         if reply:
             content += (form + '<input type="hidden" name="choice" value="withdraw">'
-                        '<label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required>'
-                        '确认撤回，不再送出</label><button class="button-button ghost" type="submit">撤回回信</button></form></details>')
+                        '<input type="hidden" name="confirmed" value="true" /><button class="button-button ghost" type="submit">撤回回信</button></form></details>')
         controls[letter.event_id] = content
     return controls
 

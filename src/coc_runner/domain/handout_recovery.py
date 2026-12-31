@@ -50,7 +50,7 @@ class MissingCopy:
                 return None
             if step.choice in {"retry", "withdraw"}:
                 return MissingCopy(self.loss, hint=step.text if step.choice == "retry" else self.hint)
-        raise ValueError("没有对应的待处理重查，或已重复提交。")
+        raise ValueError("这次重找已经处理过了。")
 
 
 Copies = dict[tuple[str, str], MissingCopy]

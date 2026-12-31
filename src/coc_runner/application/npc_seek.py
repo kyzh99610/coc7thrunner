@@ -36,7 +36,7 @@ def arrange_visit(
     if step == "seek" and isinstance(request, KeeperSeekRequest):
         if (task.letter or plan or not clock or session.status != SessionStatus.ACTIVE
                 or request.recipient not in known_recipients(session, task)):
-            raise ConflictError("请核对查访、收件人和现有安排。")
+            raise ConflictError("情况变了，请重新选要找谁。")
         task.seek = VisitPlan(recipient=request.recipient, interval=request.interval, alone=request.alone,
                               start=request.start, end=request.end)
     elif step == "dismiss" and plan:
@@ -48,13 +48,13 @@ def arrange_visit(
         cue = visit_cue(session, task)
         if (not cue.ready or cue.scene_id != request.scene_id or request.recipient != plan.recipient
                 or cue.travel != request.arrival_confirmed):
-            raise ConflictError("碰面条件已改变，或尚未核对行程。请刷新并检查地点、时间与听众。")
+            raise ConflictError("见面的时间、地点或人变了，请刷新再试。")
         _, clue = _clue_effects(service, session, task, [plan.recipient], share=request.enclose_clue)
         name = next(n.name for n in session.scenario.npcs if n.npc_id == task.npc_id)
         message = request.message
         if request.record_statement:
             if len(session.npc_conversations) >= 512 or max(len(task.npc_id), len(cue.scene_id)) > 120:
-                raise ValueError("无法再登记这条证言，请取消勾选，仅当面回报。")
+                raise ValueError("这段话记不下了，请取消勾选，只当面说。")
             name, message = conversation_text(name), conversation_text(message)
         offer = AddressedReport(scene_id=cue.scene_id, recipient=plan.recipient, sender=name,
                                 message=message, clock=clock, enclosure=enclosure_digest(clue) if clue else None,
@@ -62,11 +62,11 @@ def arrange_visit(
         if cue.travel:
             service._stage_npc_relocation(session, task.npc_id, KeeperNpcRelocationRequest(
                 operator_id=session.keeper_id, expected_state_version=expected, target_scene_id=cue.scene_id,
-                reason="同伴查访后主动来找调查员，已核对行程。", relocation_confirmed=True,
+                reason="同伴查访后主动来找调查员。", relocation_confirmed=True,
             ), language, now)
         task.seek = plan.model_copy(update={"invitation": offer, "outcome": "waiting"})
         if not visit_still_live(session, task):
-            raise ConflictError("暂不能向这位调查员邀谈，未移动人物。")
+            raise ConflictError("现在不能找这位调查员谈，人物没有移动。")
         audit, subject = AuditActionType.NPC_VISIT, offer.letter_id
         details = {"step": "seal", "recipient": plan.recipient, **offer.approval(task)}
     else:
@@ -87,7 +87,7 @@ def answer_visit(
     task = next((t for t in session.npc_investigations if t.seek and t.seek.invitation
                  and t.seek.invitation.letter_id == invitation_id and t.seek.recipient == actor), None)
     if not task or not task.seek or not task.seek.invitation or not visit_still_live(session, task):
-        raise ConflictError("当前没有这场邀谈。")
+        raise ConflictError("现在没有这场邀谈。")
     offer = task.seek.invitation
     now = datetime.now(timezone.utc)
     if decision == "decline":
@@ -103,4 +103,4 @@ def answer_visit(
                         delivery="visit", narration=offer.message, recipients=[actor], effects=effects, clue=clue, now=now,
                         testimony_scene=offer.scene_id if offer.record_statement else None)
     else:
-        raise ValueError("请亲自选择是否交谈。")
+        raise ValueError("请选择要不要谈。")

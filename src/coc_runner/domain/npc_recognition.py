@@ -52,7 +52,7 @@ def check_encounter(session: SessionState, npc_id: str, name: str, request: Keep
     actor = request.private_listener_id
     if (not change or not actor or not request.recognition_confirmed or request.kind != NpcConversationKind.STATEMENT
             or request.approach_plan_id or request.investigation_plan_id or request.publish_to_witnesses):
-        raise ValueError("请单独确认双方的相认经过，不能同时登记邀约、任务或公开对话。")
+        raise ValueError("没有保存，请再确认一次。")
     available_npc_for_investigation(session, npc_id)
     memory = next((r for r in session.npc_conversations if r.record_id == change.memory_id), None)
     _verify_change(recognition_gaps(session).get((npc_id, actor)), memory, change, npc_id, name, actor)
@@ -74,14 +74,14 @@ def recognition_reply(
                                  or request.investigation_plan_id and any(
                                      p.plan_id == request.investigation_plan_id and p.personal_invitation
                                      for p in session.scenario.npc_investigation_plans)):
-        raise ValueError("人物还没有认出对方，不能凭旧交情处理私约或个人邀约。请先核对相认经过。")
+        raise ValueError("他还没认出对方，请先让他们相认。")
     if not request.restore_recognition:
         return None
     if (not gap or not gap.recognition or not reminder_matches(gap, source)
             or not is_authenticated_player_declaration(session, source)
             or request.kind != NpcConversationKind.STATEMENT or request.pledge_decision
             or request.investigation_plan_id or request.clue_seen):
-        raise ValueError("相认需要本人在事后私下引用当时的旧话，不能同时改变约定或登记出示。")
+        raise ValueError("要先由玩家私下提起当时说过的话。")
     available_npc_for_investigation(session, npc_id)
     return RecognitionBeat(kind="recognized", memory_id=gap.recognition.memory_id)
 
@@ -153,7 +153,7 @@ def validate_recognition(session: SessionState) -> None:
                         raise ValueError("不能用相认变故之前的旧声明代替本人回应。")
                 last = positions[event.event_id]
             elif record.source_session_id not in archives:
-                raise ValueError("相认经过缺少前案来源。")
+                raise ValueError("相认经过缺少上一场来源。")
             if change.kind == "recognized":
                 del gaps[key]
             else:

@@ -30,7 +30,7 @@ def load_module_timed_plot(session: SessionState) -> None:
         return
     if session.timed_plot:
         if {entry.plan_id for entry in session.timed_plot} != {plan.plan_id for plan in session.scenario.timed_plot}:
-            raise ValueError("本局固定事件与模组计划不一致，不能覆盖已保存的安排。")
+            raise ValueError("本局定时事件与剧本计划不一致，不能覆盖已保存的安排。")
         return
     session.timed_plot = [TimedPlotEntry.model_validate({
         **plan.model_dump(), "game_day": clock.game_day + plan.game_day - 1,
@@ -44,21 +44,21 @@ def advance_to_next_timed_plot(
     service._validate_keeper_world_time_mutation(session, language=language)
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     if not request.advance_confirmed:
-        raise ValueError("请明确确认桌上已经过这段时间。")
+        raise ValueError("请确认桌上已经过这段时间。")
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if any(timed_plot_is_due(clock, entry) for entry in session.timed_plot):
-        raise ValueError("先处理已到点的固定事件，再使用下一个时点快捷入口。")
+        raise ValueError("先处理已到点的定时事件，再使用下一个时点快捷入口。")
     stop = next_timed_plot_stop(clock, session.timed_plot)
     if stop is None:
-        raise ValueError("没有可以在本次时间范围内抵达的固定事件时点。")
+        raise ValueError("这段时间里没有要发生的事。")
     pending = bool(inspect_player_turn(session).source_actions)
     if pending:
         if not stop.checkpoint_count:
-            raise ConflictError("还有调查员声明等待裁定，不能快捷跳时。请先处理声明，或手动推进确实已过的时间。")
+            raise ConflictError("还有人的行动没给结果，先处理完再跳时间。")
         if not request.keep_pending_actions_confirmed:
-            raise ValueError("请明确确认只推进到停点，所有待裁定行动继续保留。")
+            raise ValueError("请确认只推进到停点，所有还没处理的行动继续保留。")
     elif request.keep_pending_actions_confirmed:
-        raise ValueError("当前没有待裁定行动，请刷新后核对下一时点。")
+        raise ValueError("现在没有等你处理的行动。")
     # Reuse the guarded write and its version check; the public receipt must not reveal event labels.
     return service.advance_keeper_world_time(session_id, KeeperWorldTimeAdvanceRequest(
         operator_id=request.operator_id, language_preference=language, expected_state_version=expected,
@@ -71,47 +71,47 @@ def resolve_timed_plot(
 ) -> KeeperTimedPlotResponse:
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.confirmed:
-        raise ValueError("请在已开始的团中核对事件，并明确确认本次处理。")
+        raise ValueError("开局之后才能处理定时事件。")
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     entry = next((entry for entry in session.timed_plot if entry.plan_id == plan_id), None)
     if entry is None:
-        raise LookupError("找不到本局这条固定事件，请先设置游戏时钟。")
+        raise LookupError("找不到本局这条定时事件，请先设置剧情时间。")
     if entry.status != "pending":
-        raise ValueError("这条固定事件已处理，不能重复记录。")
+        raise ValueError("这件事已经处理过了。")
 
     narrated = request.decision == "narrate"
     personal = narrated and entry.individual_narration
     if personal and entry.decision_group and not service.has_role_isolation(session_id):
-        raise PermissionError("请先启用角色隔离，再向本人发布个人抉择。")
+        raise PermissionError("给每人发了加入码以后，才能私下问个人抉择。")
     recipient = request.recipient_actor_id
     if recipient is not None and not personal:
         raise ValueError("只有个人事件的发布可以填写单独接收者。")
     if request.expected_track_value is not None and not (personal and entry.track_branch):
-        raise ValueError("只有分支事件的个人发布需要核对计量。")
+        raise ValueError("这件事不用看计数。")
     readings = dict(entry.track_at_delivery)
     shared = entry.shared_at_delivery
     if request.expected_shared_value is not None and not (narrated and entry.shared_branch):
-        raise ValueError("只有发布全桌计量分支时才需要核对全桌数值。")
+        raise ValueError("这件事不用看计数。")
     visible_to: list[str] = []
     scope = VisibilityScope.KP_ONLY
     recorded_time = None
     if narrated:
         clock = session.canonical_state.world_time_state if session.canonical_state else None
         if clock is None or not timed_plot_is_due(clock, entry):
-            raise ValueError("此事件尚未到点；如已不适用，可以提前跳过。")
+            raise ValueError("时间还没到。不需要了可以跳过。")
         shared = entry.shared_reading(session)
         if request.expected_shared_value != shared:
-            raise ConflictError("请重新核对本事件采用的全桌计量和主持提示，再确认发布。")
+            raise ConflictError("计数变了，请再看一眼要发哪一段。")
         recorded_time = RecordedWorldTime(game_day=clock.game_day, minute_of_day=clock.minute_of_day,
                                           calendar_date=game_calendar_date(clock.calendar_day_one, clock.game_day))
         scope = VisibilityScope.PUBLIC
         if personal:
             if recipient is None or recipient not in personal_timed_plot_recipients(session, entry):
-                raise ValueError("请选择尚未收到这条事件且在场的一名真人调查员。")
+                raise ValueError("请选择还没收到这条事件且在场的一名真人调查员。")
             if entry.track_branch:
                 value = entry.track_branch.current_value(session, recipient)
                 if request.expected_track_value != value:
-                    raise ConflictError("请重新核对这名调查员当前的个人计量与分支提示，再确认发布。")
+                    raise ConflictError("计数变了，请再看一眼要发哪一段。")
                 readings[recipient] = value
             visible_to = [recipient]
             scope = VisibilityScope.INVESTIGATOR_PRIVATE
@@ -128,7 +128,7 @@ def resolve_timed_plot(
     event = SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=scope, visible_to=visible_to,
-        text=request.text if narrated else f"已跳过固定事件「{entry.title}」：{request.text}",
+        text=request.text if narrated else f"已跳过定时事件「{entry.title}」：{request.text}",
         structured_payload={"type": payload_type},
         is_authoritative=True, language_preference=language, created_at=now, recorded_world_time=recorded_time,
     )

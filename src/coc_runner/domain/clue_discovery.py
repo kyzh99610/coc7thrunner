@@ -83,9 +83,9 @@ def no_check_discovery_block_reason(
     *, has_rule_evidence: bool, check_requested: bool, under_review: bool,
 ) -> str | None:
     if has_rule_evidence:
-        return "这条行动已经检定，必须保留最终骰点裁定，不能改为无需检定。"
+        return "这条行动已经掷过了，不能再改成不用掷。"
     if check_requested:
-        return "仍有待执行的检定请求；请先执行或由 Keeper 取消，不能直接免除。"
+        return "还有要掷的检定，先掷完或取消。"
     if under_review:
-        return "关联草稿仍在审查；请先审阅或退回，不能绕过审查。"
+        return "有一份草稿还没看，先处理它。"
     return None

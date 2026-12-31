@@ -54,14 +54,14 @@ async def read_json_file_upload(
         allowed_content_types=_ALLOWED_JSON_CONTENT_TYPES,
         error_code_prefix="json_file_upload",
         error_scope="json_file_upload",
-        file_label=" JSON 备份文件",
+        file_label=" 备份文件",
     )
     try:
         decoded = upload.content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise _upload_error(
             "json_file_upload_invalid_utf8",
-            "JSON 备份文件必须使用 UTF-8 编码。",
+            "这个文件读不出来，可能被别的软件改过编码。",
             field_name=field_name,
         ) from exc
     try:
@@ -69,13 +69,13 @@ async def read_json_file_upload(
     except json.JSONDecodeError as exc:
         raise _upload_error(
             "json_file_upload_invalid_json",
-            "JSON 备份文件无法解析，未导入任何存档。",
+            "这个文件读不出来，没有导入。",
             field_name=field_name,
         ) from exc
     if not isinstance(payload, dict):
         raise _upload_error(
             "json_file_upload_root_not_object",
-            "JSON 备份文件的顶层必须是对象。",
+            "这不是本程序导出的文件。",
             field_name=field_name,
         )
     return ParsedJsonFileUpload(

@@ -64,7 +64,7 @@ def resolve_ollama_model_selection(configured_model: str | None) -> OllamaModelS
 
 
 class Settings(BaseModel):
-    app_name: str = "CoC Runner MVP"
+    app_name: str = "克苏鲁跑团桌"
     db_url: str = Field(default=DEFAULT_LOCAL_DB_URL)
     default_language: LanguagePreference = LanguagePreference.ZH_CN
     behavior_memory_limit: int = Field(default=5, ge=1)
@@ -78,8 +78,6 @@ class Settings(BaseModel):
     dice_backend_mode: Literal["local", "dice_style_subprocess"] = "local"
     dice_subprocess_timeout_seconds: float = Field(default=3.0, gt=0)
     dice_style_provider_command: tuple[str, ...] = ()
-    enable_internal_ai_table_loop_api: bool = False
-    enable_internal_ai_sandbox_shell: bool = False
 
     @field_validator("local_llm_provider", mode="before")
     @classmethod
@@ -135,10 +133,4 @@ def get_settings() -> Settings:
             os.getenv("COC_RUNNER_DICE_SUBPROCESS_TIMEOUT_SECONDS", "3.0")
         ),
         dice_style_provider_command=dice_style_provider_command,
-        enable_internal_ai_sandbox_shell=os.getenv(
-            "COC_RUNNER_ENABLE_INTERNAL_AI_SANDBOX_SHELL", ""
-        )
-        .strip()
-        .lower()
-        in {"1", "true", "yes", "on"},
     )

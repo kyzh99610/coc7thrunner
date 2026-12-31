@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+
 from coc_runner.application.campaign_thread_continuation import (
     CAMPAIGN_THREAD_CONTINUATION_CATEGORY,
 )
@@ -28,6 +30,47 @@ from coc_runner.domain.models import (
     SessionStatus,
     VisibilityScope,
 )
+
+
+_BLOCKER_LABELS = {
+    "session_not_active_or_paused": "还没开局",
+    "source_session_not_completed": "这一场还没有结束",
+    "scenario_resolution_missing": "这一场还没有选结局",
+    "active_development_phase": "幕间成长还没结束",
+    "active_combat": "战斗还没结束",
+    "active_chase": "追逐还没结束",
+    "pending_draft": "还有草稿没审",
+    "unresolved_player_turn": "还有玩家行动没给结果",
+    "pending_san_check": "还有理智检定没掷",
+    "pending_combined_skill_check": "还有组合检定没掷",
+    "pending_opposed_check": "还有对抗检定没掷",
+    "open_push_check": "还有孤注一掷没处理完",
+    "pending_clue_share_request": "还有线索分享没回复",
+    "pending_npc_conversation_share": "还有转述请求没回复",
+    "active_keeper_prompt": "还有待办没处理",
+    "active_san_aftermath": "还有理智后续没结束",
+    "human_investigator_count_invalid": "要有 1–4 名调查员",
+    "character_state_missing": "人物状态缺失",
+    "investigator_death_confirmed": "已经死亡，只能退场",
+    "unresolved_wound_state": "还在昏迷或濒死",
+    "pending_damage": "还有伤害没算",
+    "character_import_review_pending": "导入的人物卡还没看",
+    "unresolved_skill_development": "还有技能没做成长检定",
+    "active_san_aftermath_condition": "理智后续还没结束",
+    "investigator_san_zero": "理智归零，只能退场",
+    "investigator_permanent_insanity": "永久疯狂，只能退场",
+}
+
+
+def blocker_label(code: str, names: Mapping[str, str] | None = None) -> str:
+    """What still has to be settled, in words the Keeper can act on."""
+    blocker, _, actor_id = code.partition(":")
+    label = _BLOCKER_LABELS[blocker]
+    return f"{(names or {}).get(actor_id, '一名调查员')}：{label}" if actor_id else label
+
+
+def blocked_message(codes: Iterable[str], names: Mapping[str, str] | None = None) -> str:
+    return "先处理完再继续：" + "；".join(blocker_label(code, names) for code in codes) + "。"
 
 
 def scenario_resolution_blocking_prompts(session: SessionState) -> tuple[QueuedKPPrompt, ...]:

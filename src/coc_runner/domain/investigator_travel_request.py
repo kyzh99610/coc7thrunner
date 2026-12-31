@@ -43,7 +43,7 @@ class KeeperGroupTravelConfirmationRequest(KeeperLiveControlRequest):
         if len(set(value)) != len(value) or any(
             not 1 <= len(source) <= 120 or source.strip() != source for source in value
         ):
-            raise ValueError("同行请求必须来自不同声明。")
+            raise ValueError("同一个人只能发一次同行请求。")
         return value
 
 
@@ -65,7 +65,7 @@ def known_travel_destination(session: SessionState, actor_id: str, scene_id: str
 def travel_request_reference(session: SessionState, actor_id: str, scene_id: str) -> TravelRequestReference:
     target = known_travel_destination(session, actor_id, scene_id)
     if target is None:
-        raise ValueError("只能选择自己已知、且与当前不同的普通地点；行动尚未提交。")
+        raise ValueError("请选一个你知道的、别的地点。")
     return {"destination_scene_id": target.scene_id, "destination_title": target.title}
 
 

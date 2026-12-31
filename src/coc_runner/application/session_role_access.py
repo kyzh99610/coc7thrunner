@@ -51,13 +51,13 @@ class SessionRoleAccessService:
     def code_for(self, session_id: str, role: str) -> str:
         secret = self._repository.credential_secret_for(session_id, role)
         if secret is None:
-            raise LookupError("会话尚未启用角色访问。")
+            raise LookupError("这个团没有给玩家发加入码，不能用私人内容。")
         return self._code(secret, session_id, role)
 
     def initial_code_for(self, session_id: str, role: str) -> str:
         secret = self._repository.secret_for(session_id)
         if secret is None:
-            raise LookupError("会话尚未启用角色访问。")
+            raise LookupError("这个团没有给玩家发加入码，不能用私人内容。")
         return self._code(secret, session_id, role)
 
     @staticmethod
@@ -71,12 +71,12 @@ class SessionRoleAccessService:
     def rotate_code(self, session_id: str, role: str, expected_code: str) -> str:
         secret = self._repository.credential_secret_for(session_id, role)
         if secret is None:
-            raise LookupError("会话尚未启用角色访问。")
+            raise LookupError("这个团没有给玩家发加入码，不能用私人内容。")
         if len(expected_code) != 64 or any(char not in "0123456789abcdef" for char in expected_code) or not hmac.compare_digest(self._code(secret, session_id, role), expected_code):
-            raise ValueError("加入码已变化；请刷新邀请页后核对，不要重复提交旧页面。")
+            raise ValueError("加入码刚刚换过，请刷新页面看新的。")
         replacement = secrets.token_bytes(32)
         if not self._repository.replace_credential_secret(session_id, role, secret, replacement):
-            raise ValueError("加入码已变化；请刷新邀请页后核对，不要重复提交旧页面。")
+            raise ValueError("加入码刚刚换过，请刷新页面看新的。")
         logger.info("Session role credential rotated", extra={"session_id": session_id, "role": role})
         return self._code(replacement, session_id, role)
 

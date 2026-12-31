@@ -66,8 +66,8 @@ def saved_review_receipt(session: SessionState, audit_id: str) -> dict[str, Any]
             "authoritative_action": {"action_id": action.action_id},
             "final_text": reviewed.final_text,
         })
-        message = ("已批准草稿行动并写入权威历史。" if decision == "approve"
-                   else "已采用修改后的草稿行动并写入权威历史。")
+        message = ("采用了草稿。" if decision == "approve"
+                   else "改过草稿后采用了。")
     else:
         # Rejections have audit entries, not ReviewedAction records. An old audit
         # must not impersonate a later rejection of the same rollback-restored draft.
@@ -81,8 +81,8 @@ def saved_review_receipt(session: SessionState, audit_id: str) -> dict[str, Any]
                                 if item.draft_id == audit.details.get("replacement_draft_id")), None)
             if replacement is None or replacement.supersedes_draft_id != draft_id:
                 return None
-        message = ("已拒绝草稿行动，未写入权威历史。" if decision == "reject"
-                   else "已保存替代草稿；仍需 Keeper 单独审查，尚未采用为正式结果。")
+        message = ("退回了草稿。" if decision == "reject"
+                   else "新草稿存好了，还要主持人看过才会采用。")
     payload["message"] = message
     return {
         "kind": "draft_review", "target_id": draft_id,

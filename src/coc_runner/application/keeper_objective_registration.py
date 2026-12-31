@@ -17,7 +17,7 @@ def register_keeper_objective(
     service: SessionService, session_id: str, request: KeeperObjectiveCreateRequest,
 ) -> KeeperLiveControlResponse:
     if not isinstance(request, KeeperObjectiveCreateRequest):
-        raise ValueError("登记目标需要当前版本、地点、目标文字、依据与单独确认。")
+        raise ValueError("请写好目标和原因，再试一次。")
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     scene, definition = plan_improvised_objective(session, request)
@@ -30,7 +30,7 @@ def register_keeper_objective(
         origin=ObjectiveOrigin.SCENE, source_action_id=source_id, trigger_reason="keeper_improvised_objective",
     ))
     session.progress_state.last_updated_at = now
-    text = f"临场调查目标已登记（仅 Keeper）：{definition.text}"
+    text = f"新目标（只有主持人能看到）：{definition.text}"
     service._append_keeper_live_control_record(
         session=session, operator_id=request.operator_id, current_time=now, language=language,
         target_id=definition.objective_id, control_type="objective_register", event_text=text,

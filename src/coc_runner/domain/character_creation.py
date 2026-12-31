@@ -7,15 +7,6 @@ from enum import StrEnum
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from coc_runner.domain.models import CharacterAttributes
-from coc_runner.domain.investigator_finances import (
-    INVESTIGATOR_FINANCIAL_ERA_LABELS,
-    INVESTIGATOR_LIVING_STANDARD_LABELS,
-    InvestigatorFinancialEra,
-    InvestigatorFinancialProfile,
-    InvestigatorLivingStandard,
-    calculate_investigator_financial_profile,
-    format_usd_cents as _format_usd_cents,
-)
 
 
 class OccupationPointFormula(StrEnum):
@@ -215,6 +206,17 @@ def effective_investigator_skill_scores(
             scores[name] = int(value)
     return scores
 
+
+def weapon_skill_value(skill_name: str, *, attributes: CharacterAttributes, skills: Mapping[str, int]) -> int | None:
+    """What this card scores with a weapon: its own skill line, or the untrained value."""
+    key = _effective_skill_key(skill_name)
+    for name, value in skills.items():
+        if _effective_skill_key(name) == key:
+            return value
+    expected = resolve_expected_skill_base_value(skill_name, attributes=attributes)
+    return expected.expected_base_value if expected else None
+
+
 _STANDARD_SPECIALIZATION_BASE_VALUES: dict[str, dict[str, int]] = {
     "格斗": {
         "斗殴": 25,
@@ -347,7 +349,7 @@ def review_investigator_credit_rating(
     keeper_override_used: bool = False,
 ) -> InvestigatorCreditRatingReview:
     if not 0 <= occupation_minimum <= occupation_maximum <= 99:
-        raise ValueError("职业信用评级范围必须满足 0 ≤ 下限 ≤ 上限 ≤ 99。")
+        raise ValueError("职业信用评级范围要满足 0 ≤ 下限 ≤ 上限 ≤ 99。")
 
     credit_allocations = [
         item
@@ -359,7 +361,7 @@ def review_investigator_credit_rating(
         issues.append(
             InvestigatorCreditRatingIssue(
                 issue_kind=CreditRatingIssueKind.MISSING,
-                message_zh="人物卡必须明确填写一项信用评级。",
+                message_zh="人物卡要写信用评级。",
             )
         )
     elif len(credit_allocations) > 1:
@@ -402,8 +404,8 @@ def review_investigator_credit_rating(
                         CreditRatingIssueKind.MINIMUM_NOT_PAID_WITH_OCCUPATION_POINTS
                     ),
                     message_zh=(
-                        "必须先用职业技能点把信用评级提高到职业下限，"
-                        "之后才能投入兴趣点。"
+                        "要先用职业技能点把信用评级加到职业下限，"
+                        "才能再投兴趣点。"
                     ),
                 )
             )
@@ -462,7 +464,7 @@ def resolve_expected_skill_base_value(
         return InvestigatorSkillBaseValueExpectation(
             expected_base_value=attributes.dexterity // 2,
             rule=SkillBaseValueRule.DEXTERITY_HALF,
-            rule_label="敏捷 DEX ÷ 2，向下取整",
+            rule_label="敏捷敏捷 ÷ 2，向下取整",
         )
     if skill_key == _skill_key("母语") or _skill_specialization(
         skill_key,
@@ -607,7 +609,7 @@ def calculate_occupation_skill_point_budget(
             raise ValueError("使用 EDU × 4 时不应再选择职业加成属性。")
         return attributes.education * 4
     if bonus_attribute is None:
-        raise ValueError("使用 EDU × 2 + 属性 × 2 时必须选择职业加成属性。")
+        raise ValueError("使用 EDU × 2 + 属性 × 2 时要选择职业加成属性。")
     return attributes.education * 2 + getattr(attributes, bonus_attribute.value) * 2
 
 

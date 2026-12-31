@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import re
 import zipfile
+from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from pydantic import ValidationError
@@ -24,11 +26,6 @@ from coc_runner.application.imported_character_review import (
     ImportedCharacterReviewDraft,
     build_reviewed_imported_character,
 )
-from coc_runner.application.scenario_card_registration import (
-    build_scenario_card_source_registration,
-    is_supported_scenario_template_card,
-    scan_scenario_character_card_files,
-)
 from coc_runner.application.template_card_import import (
     parse_character_sheet_xlsx_bytes,
     parse_coc7th_template_card_source,
@@ -36,27 +33,10 @@ from coc_runner.application.template_card_import import (
 from knowledge.ingest import KnowledgeIngestor
 from knowledge.retrieval import KnowledgeRetriever
 from knowledge.schemas import (
-    CharacterImportReview,
-    CharacterSheetExtraction,
-    CharacterSheetImportRequest,
-    CharacterSheetImportResponse,
-    FileIngestRequest,
-    FileIngestResponse,
-    KnowledgeSourceRegistration,
-    KnowledgeSourceResponse,
-    KnowledgeSourceState,
-    KnowledgeSourceFormat,
-    KnowledgeIngestStatus,
-    KnowledgeSourceKind,
-    RuleChunk,
-    RuleQueryRequest,
-    RuleQueryResult,
-    ScenarioCardRegistrationStatus,
-    ScenarioCardSourceRegistrationItem,
-    ScenarioCardSourceRegistrationRequest,
-    ScenarioCardSourceRegistrationResponse,
-    TextIngestRequest,
-    TextIngestResponse,
+    CharacterImportReview, CharacterSheetExtraction, CharacterSheetImportRequest,
+    CharacterSheetImportResponse, FileIngestRequest, FileIngestResponse, KnowledgeSourceRegistration,
+    KnowledgeSourceResponse, KnowledgeSourceState, KnowledgeSourceFormat, KnowledgeIngestStatus,
+    KnowledgeSourceKind, RuleQueryRequest, RuleQueryResult, TextIngestRequest, TextIngestResponse,
 )
 
 from coc_runner.domain.errors import ConflictError
@@ -95,115 +75,6 @@ class KnowledgeService:
             source=source,
         )
 
-    def register_scenario_character_sources(
-        self,
-        request: ScenarioCardSourceRegistrationRequest,
-    ) -> ScenarioCardSourceRegistrationResponse:
-        try:
-            scan_result = scan_scenario_character_card_files(request.scenario_root_path)
-        except FileNotFoundError as exc:
-            raise LookupError(
-                self._message(
-                    "scenario_card_root_not_found",
-                    scenario_root_path=request.scenario_root_path,
-                )
-            ) from exc
-        except NotADirectoryError as exc:
-            raise ValueError(
-                self._message(
-                    "scenario_card_root_not_directory",
-                    scenario_root_path=request.scenario_root_path,
-                )
-            ) from exc
-        items: list[ScenarioCardSourceRegistrationItem] = []
-        for card in scan_result.cards:
-            if card.failure_message is not None:
-                items.append(
-                    ScenarioCardSourceRegistrationItem(
-                        category=card.category,
-                        file_name=card.file_name,
-                        relative_path=card.relative_path,
-                        file_path=str(card.file_path),
-                        status=ScenarioCardRegistrationStatus.FAILED,
-                        template_profile_detected=card.template_profile_detected,
-                        message=card.failure_message,
-                    )
-                )
-                continue
-            if not is_supported_scenario_template_card(card):
-                items.append(
-                    ScenarioCardSourceRegistrationItem(
-                        category=card.category,
-                        file_name=card.file_name,
-                        relative_path=card.relative_path,
-                        file_path=str(card.file_path),
-                        status=ScenarioCardRegistrationStatus.FAILED,
-                        template_profile_detected=card.template_profile_detected,
-                        message=self._message(
-                            "scenario_card_template_not_supported",
-                            file_name=card.file_name,
-                        ),
-                    )
-                )
-                continue
-
-            register_request = build_scenario_card_source_registration(
-                card,
-                scenario_root_path=scan_result.scenario_root_path,
-            )
-            existing_source = self.repository.get_source(register_request.source_id)
-            if existing_source is not None:
-                items.append(
-                    ScenarioCardSourceRegistrationItem(
-                        category=card.category,
-                        file_name=card.file_name,
-                        relative_path=card.relative_path,
-                        file_path=str(card.file_path),
-                        status=ScenarioCardRegistrationStatus.SKIPPED,
-                        source_id=existing_source.source_id,
-                        source_title_zh=existing_source.source_title_zh,
-                        template_profile_detected=card.template_profile_detected,
-                        message=self._message("scenario_card_source_already_registered"),
-                    )
-                )
-                continue
-
-            created_source = self.ingestor.register_source(register_request)
-            items.append(
-                ScenarioCardSourceRegistrationItem(
-                    category=card.category,
-                    file_name=card.file_name,
-                    relative_path=card.relative_path,
-                    file_path=str(card.file_path),
-                    status=ScenarioCardRegistrationStatus.REGISTERED,
-                    source_id=created_source.source_id,
-                    source_title_zh=created_source.source_title_zh,
-                    template_profile_detected=card.template_profile_detected,
-                    message=self._message("source_registered"),
-                )
-            )
-
-        registered_count = sum(
-            item.status == ScenarioCardRegistrationStatus.REGISTERED for item in items
-        )
-        skipped_count = sum(
-            item.status == ScenarioCardRegistrationStatus.SKIPPED for item in items
-        )
-        failed_count = sum(
-            item.status == ScenarioCardRegistrationStatus.FAILED for item in items
-        )
-        return ScenarioCardSourceRegistrationResponse(
-            message=self._message(
-                "scenario_card_sources_registered",
-                registered_count=registered_count,
-                skipped_count=skipped_count,
-                failed_count=failed_count,
-            ),
-            scenario_root_path=str(scan_result.scenario_root_path),
-            sidecars_directory_present=scan_result.sidecars_directory_present,
-            items=items,
-        )
-
     def ingest_text(
         self,
         request: TextIngestRequest,
@@ -238,9 +109,9 @@ class KnowledgeService:
             or source.character_sheet_revisions
         ):
             if source.character_sheet_extraction is None or source.character_sheet_review is None:
-                raise ValueError("上传人物卡的提取资料不完整，请重新上传原始 XLSX 文件。")
+                raise ValueError("人物卡没读完整，请重新上传 XLSX。")
             return CharacterSheetImportResponse(
-                message="已读取保存的人物卡；可由 Keeper 在复核页修订，或上传修改后的 XLSX 作为新来源。",
+                message="人物卡读好了。要改就在检查页改，或者改好 XLSX 再传一次。",
                 source=source,
                 extraction=source.character_sheet_extraction,
                 review=source.character_sheet_review,
@@ -260,7 +131,7 @@ class KnowledgeService:
             update={"character_sheet_review": review}
         )
         if not self.repository.save_source_if_unchanged(updated_source, expected_source=source):
-            raise ConflictError("人物卡已在提取期间被更新；没有覆盖较新版本。请重新打开资料页。")
+            raise ConflictError("人物卡刚刚变了，请重新打开。")
         return CharacterSheetImportResponse(
             message=self._message("character_sheet_imported"),
             source=updated_source,
@@ -323,15 +194,14 @@ class KnowledgeService:
                 build_structured_error_detail(
                     code="character_sheet_upload_parse_failed",
                     message=(
-                        "无法从这份 XLSX 中提取完整人物卡。请确认已使用项目随附的"
-                        " COC七版规则空白卡.xlsx，填写姓名与八项核心属性后再导入。"
+                        "这份 XLSX 里读不出完整的人物卡。请用“COC七版规则空白卡.xlsx”，写上姓名和八项属性再传。"
                     ),
                     scope="character_sheet_upload",
                     field_name="character_sheet_file",
                 )
             ) from exc
         review = self._build_character_import_review(extraction)
-        upload_warning = "本地 XLSX 上传只生成候选人物卡；Keeper 必须在建局前复核提取结果。"
+        upload_warning = "从表格读出来的人物卡，开团前请先看一遍对不对。"
         if upload_warning not in review.warnings:
             review = review.model_copy(
                 update={
@@ -385,7 +255,7 @@ class KnowledgeService:
             existing, draft, expected_fingerprint=expected_fingerprint,
         )
         if not self.repository.save_source_if_unchanged(candidate, expected_source=existing):
-            raise ConflictError("保存时人物卡发生变化；没有覆盖新版本。请重新打开复核页。")
+            raise ConflictError("人物卡刚刚变了，这次没有保存。请重新打开。")
         return candidate
 
     def create_manual_investigator(
@@ -432,8 +302,7 @@ class KnowledgeService:
                 build_structured_error_detail(
                     code="manual_character_edit_stale",
                     message=(
-                        "这张人物卡已在另一个页面更新；当前表单没有覆盖较新的内容。"
-                        "请重新打开编辑页后再修改。"
+                        "这张人物卡在别的页面改过了，这次没有保存。请重新打开编辑页再改。"
                     ),
                     scope="manual_investigator_edit",
                     source_id=source_id,
@@ -446,7 +315,7 @@ class KnowledgeService:
             raise ValueError(
                 build_structured_error_detail(
                     code="manual_character_edit_source_mismatch",
-                    message="人物卡编辑请求与来源 ID 不一致，当前不会覆盖原记录。",
+                    message="这不是同一张人物卡，没有保存。请重新打开编辑页。",
                     scope="manual_investigator_edit",
                     source_id=source_id,
                     candidate_source_id=candidate.source_id,
@@ -468,7 +337,7 @@ class KnowledgeService:
             raise ValueError(
                 build_structured_error_detail(
                     code="manual_character_edit_revision_invalid",
-                    message="人物卡编辑版本无效，当前不会覆盖原记录。",
+                    message="编辑页太旧了，没有保存。请重新打开编辑页。",
                     scope="manual_investigator_edit",
                     source_id=source_id,
                 )
@@ -510,8 +379,7 @@ class KnowledgeService:
                 build_structured_error_detail(
                     code="manual_character_edit_race",
                     message=(
-                        "保存时检测到人物卡已发生变化；当前表单没有覆盖新版本。"
-                        "请重新打开编辑页后再修改。"
+                        "这张人物卡刚刚被改过，这次没有保存。请重新打开编辑页再改。"
                     ),
                     scope="manual_investigator_edit",
                     source_id=source_id,
@@ -547,8 +415,7 @@ class KnowledgeService:
             build_structured_error_detail(
                 code="manual_character_creation_request_conflict",
                 message=(
-                    "这次人物创建请求已经保存过不同内容；未覆盖现有人物卡。"
-                    "请返回创建页重新开始。"
+                    "这张人物卡已经用别的内容存过了。请回到创建页重新开始。"
                 ),
                 scope="manual_investigator_creation",
                 source_id=candidate.source_id,
@@ -579,7 +446,7 @@ class KnowledgeService:
         raise ConflictError(
             build_structured_error_detail(
                 code="character_sheet_upload_identity_conflict",
-                message="相同上传标识已被其他资料占用；当前没有覆盖现有记录。",
+                message="这个文件已经传过了，原来的资料没有动。",
                 scope="character_sheet_upload",
                 source_id=existing.source_id,
             )
@@ -588,17 +455,13 @@ class KnowledgeService:
     def get_source(self, source_id: str) -> KnowledgeSourceState:
         return self._load_source(source_id)
 
+    def delete_source(self, source_id: str) -> None:
+        """Games keep their own copy of a card, so nothing at the table changes."""
+        if not self.repository.delete_source(source_id):
+            raise LookupError(self._message("source_not_found", source_id=source_id))
+
     def list_sources(self) -> list[KnowledgeSourceState]:
         return self.repository.list_sources()
-
-    def get_source_preview(
-        self,
-        source_id: str,
-        *,
-        limit: int = 3,
-    ) -> tuple[KnowledgeSourceState, list[RuleChunk]]:
-        source = self._load_source(source_id)
-        return source, self.repository.list_chunks(source_id=source_id)[:limit]
 
     def query_rules(
         self,
@@ -621,6 +484,56 @@ class KnowledgeService:
         }
         return result
 
+    def save_note(
+        self, *, title: str, kind: KnowledgeSourceKind, text: str, source_id: str | None = None,
+    ) -> KnowledgeSourceState:
+        """Add a keeper-written note, or replace the text of an existing one."""
+        title, text = title.strip(), text.strip()
+        if kind == KnowledgeSourceKind.CHARACTER_SHEET or not title or not text:
+            raise ValueError("请填写标题和内容。")
+        if len(title) > 120 or len(text) > 20_000:
+            raise ValueError("标题最多 120 字，内容最多 20000 字。太长就拆成几条。")
+        if source_id is None:
+            source_id = f"note-{uuid4().hex}"
+            source = self.ingestor.register_source(KnowledgeSourceRegistration(
+                source_id=source_id, document_identity=source_id, source_kind=kind,
+                source_title_zh=title, default_visibility=VisibilityScope.KP_ONLY, is_authoritative=False,
+            ))
+        else:
+            source = self._load_source(source_id)
+            if source.source_kind == KnowledgeSourceKind.CHARACTER_SHEET:
+                raise ValueError("人物卡请在人物卡页面修改。")
+            source = source.model_copy(update={"source_title_zh": title, "source_kind": kind})
+        saved, _ = self.ingestor.ingest_text(source, text)
+        return saved
+
+    def _notes(self) -> list[KnowledgeSourceState]:
+        return [source for source in self.list_sources()
+                if source.source_kind != KnowledgeSourceKind.CHARACTER_SHEET and source.raw_text]
+
+    def count_notes(self) -> int:
+        return len(self._notes())
+
+    def search_notes(self, query: str, *, limit: int = 8) -> list[tuple[KnowledgeSourceState, str]]:
+        """Find the paragraphs that share the most wording with a question."""
+        def terms(value: str) -> set[str]:
+            found: set[str] = set()
+            for word in re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", value.lower()):
+                found.update({word} if word.isascii() or len(word) == 1
+                             else {word[i:i + 2] for i in range(len(word) - 1)})
+            return found
+
+        wanted = terms(query)
+        matches: list[tuple[int, KnowledgeSourceState, str]] = []
+        for source in self._notes():
+            in_title = len(wanted & terms(source.source_title_zh or ""))
+            for paragraph in filter(None, (line.strip() for line in (source.raw_text or "").splitlines())):
+                score = 2 * len(wanted & terms(paragraph)) + in_title
+                if score:
+                    matches.append((score, source, paragraph))
+        matches.sort(key=lambda match: -match[0])
+        return [(source, paragraph) for _, source, paragraph in matches[:limit]]
+
     def _load_source(self, source_id: str) -> KnowledgeSourceState:
         source = self.repository.get_source(source_id)
         if source is None:
@@ -642,9 +555,9 @@ class KnowledgeService:
         )
         if placeholder_skills:
             warnings.append(
-                "检测到未填写的模板占位技能："
+                "这些技能还没写具体是什么："
                 + "、".join(placeholder_skills)
-                + "，需要人工确认后再补全。"
+                + "。请补上具体名字。"
             )
 
         formula_dependent_fields = sorted(
@@ -656,13 +569,13 @@ class KnowledgeService:
         )
         if formula_dependent_fields:
             warnings.append(
-                "以下字段依赖公式但缺少缓存值："
+                "这几格是公式，读不到算好的数："
                 + "、".join(formula_dependent_fields)
-                + "。请在 Excel 中重新计算后复核。"
+                + "。请在 Excel 里重新算一遍再导入。"
             )
 
         if any(field.startswith("summary_sheet:") for field in ambiguous_fields):
-            warnings.append("未检测到简化卡摘要页，本次导入仅依据人物卡主表。")
+            warnings.append("没有找到简化卡那一页，只读了主表。")
 
         unsupported_weapon_rows = [
             field
@@ -671,11 +584,11 @@ class KnowledgeService:
         ]
         if unsupported_weapon_rows:
             warnings.append(
-                "检测到无法安全解释的武器栏；该行不会进入战斗系统，请由 Keeper 对照人物卡复核。"
+                "有一行武器读不懂，战斗里用不了它。请对照人物卡手动补上。"
             )
 
         if extraction.template_profile == self.ingestor.INTEGRATED_CHARACTER_WORKBOOK_PROFILE:
-            warnings.append("简化卡与辅助表当前仅作补充参考，仍需 KP 人工复核关键字段。")
+            warnings.append("简化卡只读到一部分，请主持人把空着的补上。")
 
         occupation_mismatch_warnings = [
             field for field in ambiguous_fields if field.startswith("occupation_helper_mismatch:")
@@ -689,17 +602,17 @@ class KnowledgeService:
         for field in ambiguous_fields:
             if field.startswith("occupation_helper_sequence_not_found:"):
                 sequence_id = field.split(":", maxsplit=1)[1]
-                warnings.append(f"职业列表中未找到职业序号 {sequence_id}，请人工核对职业模板。")
+                warnings.append(f"职业列表中未找到职业序号 {sequence_id}，请自己看看职业。")
             if field.startswith("occupation_helper_name_not_found:"):
                 occupation_name = field.split(":", maxsplit=1)[1]
-                warnings.append(f"辅助表中未找到职业“{occupation_name}”，请人工核对。")
+                warnings.append(f"辅助表中未找到职业“{occupation_name}”，请自己看看。")
             if field.startswith("occupation_skill_expectation_missing:"):
                 missing_skills = [skill for skill in field.split(":")[1:] if skill]
                 if missing_skills:
                     warnings.append(
-                        "辅助表职业模板期望本职技能可能包括："
+                        "这个职业的本职技能可能还包括："
                         + "、".join(missing_skills[:4])
-                        + "。当前人物卡未可靠匹配这些技能，建议人工复核。"
+                        + "。卡上没找到，请自己看看。"
                     )
 
         return CharacterImportReview(
@@ -753,12 +666,12 @@ class KnowledgeService:
             "text_ingested": "文本知识已入库",
             "file_ingested": "文件知识已入库",
             "character_sheet_imported": "角色卡已导入",
-            "source_not_found": "未找到知识源 {source_id}",
+            "source_not_found": "没有找到这份资料",
             "scenario_card_root_not_found": "未找到 scenario 母文件夹 {scenario_root_path}",
             "scenario_card_root_not_directory": "scenario_root_path {scenario_root_path} 不是可扫描的目录",
             "scenario_card_sources_registered": "已按 scenario 目录完成角色卡资料扫描：{registered_count} 条已登记，{skipped_count} 条跳过，{failed_count} 条失败。",
-            "scenario_card_source_already_registered": "知识源已存在，当前不会自动同步或覆盖已登记 source。",
-            "scenario_card_template_not_supported": "文件 {file_name} 不是受支持的固定模板卡家族，当前不会登记。",
+            "scenario_card_source_already_registered": "知识源已存在，不会自动同步或覆盖已登记 source。",
+            "scenario_card_template_not_supported": "文件 {file_name} 不是受支持的固定模板卡家族，不会登记。",
         }
         en_messages = {
             "source_registered": "Knowledge source registered",

@@ -6,17 +6,19 @@ import os
 import re
 import secrets
 from dataclasses import dataclass
-from html import escape
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.engine import make_url
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
+from coc_runner.api.web_navigation import seen_by_keeper
 from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_player_form
+from coc_runner.api.web_app_assets import ASSET_PREFIX
+from coc_runner.api.web_app_layout import render_message_page
 
 
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
@@ -25,35 +27,31 @@ LOCAL_CAPABILITY_MAX_AGE_SECONDS = 8 * 60 * 60
 SESSION_ROLE_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _SESSION_PATH = re.compile(
-    r"^/(?:app/|playtest/)?sessions/(?P<session_id>[^/?#]+)(?:/|$)"
+    r"^/(?:app/)?sessions/(?P<session_id>[^/?#]+)(?:/|$)"
 )
 _INVESTIGATOR_PATH = re.compile(
-    r"^/(?:app|playtest)/sessions/[^/?#]+/investigator/(?P<actor_id>[^/?#]+)(?:/|$)"
+    r"^/app/sessions/[^/?#]+/investigator/(?P<actor_id>[^/?#]+)(?:/|$)"
 )
 _JOIN_PATH = re.compile(r"^/app/sessions/[^/?#]+/join$")
 _KEEPER_GLOBAL_PREFIXES = (
     "/app/scenarios/",
     "/app/knowledge",
-    "/playtest/knowledge",
+    "/app/rules",
+    "/rules/",
     "/knowledge/",
-    "/app/experimental-ai-demo",
     "/app/investigators/",
 )
 _KEEPER_GLOBAL_PATHS = frozenset(
     {
         "/app/setup",
-        "/playtest/sessions/create",
         "/sessions/start",
         "/sessions/import",
-        "/app/scenario-scaffold",
-        "/app/bounded-sequence-review",
         "/app/local-ai",
     }
 )
 _SETUP_PATHS = frozenset(
     {
         "/app/setup",
-        "/playtest/sessions/create",
         "/sessions/start",
         "/sessions/import",
     }
@@ -265,14 +263,14 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         if guest is not None:
             if not guest.accepts_connection(request):
                 return _rejection_response(request, code="investigator_guest_untrusted_connection",
-                                           message="请从可信局域网使用主持人给出的 HTTPS 玩家入口。")
+                                           message="请用主持人发给你的链接进来。")
             if request.url.path == "/app/sessions" and request.method == "GET":
                 return RedirectResponse(guest.join_path, status_code=303, headers={
                     "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                 })
             if not guest.allows(request) or request.query_params.getlist("session_id"):
                 return _rejection_response(request, code="investigator_guest_scope",
-                                           message="玩家入口只开放当前团的调查员工作区。", join_href=guest.join_path)
+                                           message="玩家入口只能打开现在这个团。", join_href=guest.join_path)
             request.state.investigator_guest = True
         elif _is_in_process_test_request(request, host):
             return await call_next(request)
@@ -280,8 +278,11 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             return _rejection_response(
                 request,
                 code="local_web_untrusted_host",
-                message="请求目标不是受信任的本机地址，已拒绝。",
+                message="请从启动器打开页面。",
             )
+
+        if request.url.path.startswith(ASSET_PREFIX) and request.method == "GET":
+            return await call_next(request)
 
         request.state.local_cookie_namespace = self._cookie_namespace
         origin_host = f"[{host}]" if ":" in host else host
@@ -307,7 +308,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
                     return _rejection_response(
                         request,
                         code="session_role_invalid_scope",
-                        message="会话标识无效。",
+                        message="没有找到这个团。",
                     )
                 role_error = self._session_role_error(
                     request,
@@ -328,11 +329,11 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
                 return _rejection_response(
                     request,
                     code="local_web_capability_invalid",
-                    message="本地会话凭证已失效，请重新打开页面后再试。",
+                    message="页面放得太久，刚才没有提交成功。请返回上一页，刷新后再试。",
                 )
             if guest is not None and not await valid_player_form(request):
                 return _rejection_response(request, code="investigator_guest_invalid_form",
-                                           message="请使用玩家页面的普通表单；请求格式无效或过长。")
+                                           message="这次提交读不出来，请回到页面重新填。")
 
         context_id, context_cookie = self._resolve_context_for_safe_request(request)
         response = await call_next(request)
@@ -383,14 +384,14 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             return _rejection_response(
                 request,
                 code="session_role_unavailable",
-                message="角色访问检查暂不可用，已拒绝访问主持人资料。",
+                message="暂时没法确认你是不是主持人。重新打开程序再试。",
             )
         if not access.protected_session_ids() or has_local_keeper_access(request, access):
             return None
         return _rejection_response(
             request,
             code="local_keeper_role_required",
-            message="此本地资料只供主持人查看；请先用主持人恢复码加入已有团。",
+            message="这里只有主持人能看。请先用主持人的加入码进入。",
         )
 
     @staticmethod
@@ -410,19 +411,20 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             return _rejection_response(
                 request,
                 code="session_role_unavailable",
-                message="角色访问检查暂不可用，已拒绝访问会话。",
+                message="暂时没法确认你的身份。重新打开程序再试。",
             )
         session_id = scope.value.removeprefix("session:")
         if not access.is_protected(session_id):
             if guest:
                 return _rejection_response(request, code="investigator_guest_missing_session",
-                                           message="这个团没有启用独立角色加入码。")
+                                           message="这个团没有加入码，请找主持人。")
             return None
         if guest and _JOIN_PATH.fullmatch(request.url.path):
             return None
         role = session_role_from_request(request, access, session_id)
         actor_match = _INVESTIGATOR_PATH.match(request.url.path)
         actor_id = unquote(actor_match.group("actor_id")) if actor_match else None
+        seen_by_keeper.set(not guest and role == "keeper")
         if (not guest and role == "keeper") or (
             not require_keeper and actor_id is not None and role == actor_id and role != "keeper"
         ):
@@ -430,7 +432,7 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
         return _rejection_response(
             request,
             code="session_role_required",
-            message="此团需要对应的角色加入码；当前浏览器没有访问该视图的权限。",
+            message="这个浏览器还没有入座。请用你在这个团的加入码进入。",
             join_href=f"/app/sessions/{quote(session_id, safe='')}/join",
         )
 
@@ -570,22 +572,22 @@ def _same_origin_error(request: Request, request_host: str) -> str | None:
     referer = request.headers.get("referer")
     candidate = origin or referer
     if not candidate:
-        return "请求缺少同源证明，操作未执行。请重新打开本地页面后再试。"
+        return "没有执行。请从启动器重新打开页面再试。"
     if candidate == "null":
-        return "请求来源不受信任，操作已拒绝。"
+        return "这个请求不是从本程序的页面发来的，没有执行。"
     try:
         parsed = urlsplit(candidate)
         request_port = request.url.port or _default_port(request.url.scheme)
         candidate_port = parsed.port or _default_port(parsed.scheme)
     except ValueError:
-        return "请求来源格式无效，操作已拒绝。"
+        return "这个请求不是从本程序的页面发来的，没有执行。"
     if (
         parsed.scheme != request.url.scheme
         or parsed.hostname is None
         or parsed.hostname.lower() != request_host
         or candidate_port != request_port
     ):
-        return "请求来源不受信任，操作已拒绝。"
+        return "这个请求不是从本程序的页面发来的，没有执行。"
     return None
 
 
@@ -604,20 +606,14 @@ def _rejection_response(
     message: str,
     join_href: str | None = None,
 ) -> Response:
-    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-CoC-Reason": code}
     if _prefers_html(request):
-        join_link = (
-            f'<p><a href="{escape(join_href, quote=True)}">使用加入码进入此团</a></p>'
-            if join_href is not None
-            else ""
-        )
-        return HTMLResponse(
-            "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
-            f"<title>本地请求已拒绝</title><body><h1>操作未执行</h1><p>{escape(message)}</p>"
-            f"{join_link}<p>请返回本地页面，刷新后再试。</p></body></html>",
-            status_code=403,
-            headers=headers,
-        )
+        links = [("用加入码进入", join_href)] if join_href else []
+        if not getattr(request.state, "investigator_guest", False):
+            links.append(("返回我的团", "/app/sessions"))
+        page = render_message_page(message, status_code=403, links=links)
+        page.headers.update(headers)
+        return page
     return JSONResponse(
         {
             "detail": {
@@ -632,6 +628,6 @@ def _rejection_response(
 
 
 def _prefers_html(request: Request) -> bool:
-    if request.url.path.startswith(("/app", "/playtest")):
+    if request.url.path == "/" or request.url.path.startswith("/app"):
         return True
     return "text/html" in request.headers.get("accept", "").lower()

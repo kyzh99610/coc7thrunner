@@ -26,7 +26,7 @@ class ScenarioTrack(BaseModel):
     @model_validator(mode="after")
     def bounded_initial_value(self) -> Self:
         if self.initial > self.maximum:
-            raise ValueError("计量的初值不能超过上限。")
+            raise ValueError("一开始的数不能比上限大。")
         return self
 
 
@@ -57,9 +57,9 @@ class NarrationTrackChange(BaseModel):
     @model_validator(mode="after")
     def check_target(self) -> Self:
         if (self.scope == "personal") != (self.actor_id is not None):
-            raise ValueError("只有个人计量需要指定调查员。")
+            raise ValueError("只有个人计数要选调查员。")
         if not self.confirmed or not self.delta:
-            raise ValueError("请填写非零增减量并逐项确认，不改的计量留空。")
+            raise ValueError("写加几或减几，不改的留空。")
         return self
 
 
@@ -72,7 +72,7 @@ class NarrationTrackSettlement(BaseModel):
     @model_validator(mode="after")
     def unique_targets(self) -> Self:
         if len({(item.actor_id, item.track_key) for item in self.changes}) != len(self.changes):
-            raise ValueError("同一人或全桌的同一项计量只能结算一次。")
+            raise ValueError("同一项计数写了两次。")
         return self
 
 

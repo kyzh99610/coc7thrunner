@@ -20,8 +20,8 @@ def _at(minute: int) -> str:
 
 def _arrange(form: str, options: str) -> str:
     return ('<details><summary>让同伴主动找人</summary>'
-            '<p>按团内时间，从两人最近一次有记录的当面交流算起；没有记录则从查访出发算起。'
-            '到点只提醒主持人核对行程，不会自动移动或交付消息。</p>'
+            '<p>从两人上次见面算起，没见过就从出发算起。'
+            '</p>'
             f'{form}<label>找谁<select name="recipient" required><option value="">选择一位调查员</option>'
             f'{options}</select></label>'
             '<label>至少间隔几分钟<input type="number" name="interval" min="0" max="1440" value="60" required></label>'
@@ -29,30 +29,29 @@ def _arrange(form: str, options: str) -> str:
             '<option value="no">其他调查员在场也可私聊</option></select></label>'
             '<p>每日可碰面时段，可跨午夜。两项都填 00:00 表示不限时。</p>'
             '<label>最早从<input type="time" name="start" value="00:00" required></label>'
-            '<label>到此时为止（不含）<input type="time" name="end" value="00:00" required></label>'
-            + _confirm("按这个时段与条件提醒我。", "记下找人安排") + '</details>')
+            '<label>到几点为止<input type="time" name="end" value="00:00" required></label>'
+            + _confirm("到时候提醒我。", "记下找人安排") + '</details>')
 
 
 def _invite(session: SessionState, task: NpcInvestigation, cue: VisitCue, form: str, draft: str) -> str:
     site = next(s.title for s in session.scenario.scenes if s.scene_id == cue.scene_id)
-    travel = ('<label class="checkline"><input type="checkbox" name="arrival_confirmed" value="true" required>'
-              f'同伴知道去向，路程已经走完，确认移到{escape(site)}。不自动走时。</label>'
+    travel = ('<input type="hidden" name="arrival_confirmed" value="true" />'
               if cue.travel else f'<p>双方已在{escape(site)}。</p>')
     attachment = ""
     if task.succeeded:
         clue = next((c for c in session.scenario.clues if c.clue_id == task.clue_id), None)
         if clue:
             attachment = ('<label class="checkline"><input type="checkbox" name="enclose_clue" value="true">'
-                          f'听取时一并交付：{escape(clue.title)}</label><p>{escape(clue.text)}</p>')
+                          f'听完后会收到：{escape(clue.title)}</label><p>{escape(clue.text)}</p>')
     else:
-        attachment = '<p>检定未达难度，可以说说遇到的麻烦、请求帮助或另指方向，不交付线索。</p>'
+        attachment = '<p>检定没成功。可以说遇到的麻烦、请人帮忙或指个方向，不给线索。</p>'
     return (f'{form}<input type="hidden" name="scene_id" value="{escape(cue.scene_id)}">'
             f'<input type="hidden" name="recipient" value="{escape(task.seek.recipient)}">{travel}'
             '<label>对方愿意听时才说的原话<textarea name="message" rows="3" maxlength="600" required>'
             f'{escape(draft)}</textarea></label>{attachment}'
             '<label class="checkline"><input type="checkbox" name="record_statement" value="true">'
-            '听取后记为本人可追问的证言，不视为已证实。</label>'
-            + _confirm("仅向本人发出邀谈，听取后才交付上述内容。其他在场者可能看见同伴。", "让同伴上前邀谈"))
+            '听完会记成证言，之后可以追问。</label>'
+            + _confirm("只邀他一个人谈，他听了才会收到内容。旁边的人可能看见同伴。", "让同伴上前邀谈"))
 
 
 def keeper_visit_controls(session: SessionState, values: Mapping[str, str]) -> dict[str, Any]:
@@ -91,17 +90,17 @@ def keeper_visit_controls(session: SessionState, values: Mapping[str, str]) -> d
         body = f'<h4>{name} 想找 {who}</h4><p>{window} · {conditions} · 至少间隔 {plan.interval} 分钟</p>'
         if plan.invitation:
             label = "等本人回应"
-            body += ('<p>走时、离场、暂停或现场条件改变后，邀谈将失效。</p>'
+            body += ('<p>时间过了、有人离开或情况变了，这次邀谈就不算了。</p>'
                      + _message(plan.invitation))
             if plan.invitation.enclosure:
-                body += '<p>听取后同时交付关联线索。</p>'
+                body += '<p>听完后同时收到线索。</p>'
             if plan.invitation.record_statement:
                 body += '<p>听取后才记为证言。</p>'
         else:
             cue = cues[task.task_id]
             if plan.outcome == "interrupted":
-                body += '<p>上次邀谈已中断，原话和附件未交付。再谈须重新确认。</p>'
-            label = cue.blocker or (f'{format_elapsed_minutes(cue.minutes)}后再核对' if cue.minutes else "可上前邀谈")
+                body += '<p>上次没谈成，话和东西都没有给出去。要再谈就重新安排。</p>'
+            label = cue.blocker or (f'{format_elapsed_minutes(cue.minutes)}后再看' if cue.minutes else "可上前邀谈")
             if not cue.blocker:
                 since = ("按查访出发时刻计" if cue.since_contact is None else
                          f"距上次当面交流 {cue.since_contact} 分钟")
@@ -115,7 +114,7 @@ def keeper_visit_controls(session: SessionState, values: Mapping[str, str]) -> d
                 body += _invite(session, task, cue, form("invite"), draft)
         if session.status in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
             notices.append(f'<li><a href="#{task.task_id}">{name} 找 {who} · {escape(label)}</a></li>')
-            body += form("dismiss") + _confirm("结束安排并撤回未交付的内容，不撤销移动和检定。", "结束找人安排")
+            body += form("dismiss") + _confirm("结束安排，收回还没给出的内容。已经移动和掷骰的不变。", "结束找人安排")
         controls[task.task_id] = body
     notice = ('<section class="surface"><h3>同伴找人</h3><ul>' + "".join(notices) + '</ul></section>'
               if notices else "")
@@ -145,7 +144,7 @@ def investigator_visits_from_npcs(session: SessionState, actor: str) -> tuple[st
                                            + _message(offer) + note + '</article>')
         elif visit_still_live(session, task):
             invitations += (
-                f'<h3>{name}想和你谈谈</h3><p>只向你说。走时、离场或现场条件变化后，需重新邀谈。</p>'
+                f'<h3>{name}想和你谈谈</h3><p>只对你说。时间过了、有人离开或情况变了，要重新约。</p>'
                 f'<form method="post" action="{url}/answer-visit" autocomplete="off">'
                 f'<input type="hidden" name="expected_state_version" value="{session.state_version}">'
                 f'<input type="hidden" name="invitation_id" value="{offer.letter_id}">'

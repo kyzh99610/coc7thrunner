@@ -25,13 +25,13 @@ def _activity_block_reason(
 ) -> str | None:
     state = session.character_states.get(actor_id)
     if state is None:
-        return f'你的当前伤势记录缺失，请先由 Keeper 检查存档；未进行{label}。'
+        return f'你的伤势记录不见了，现在不能{label}。请让主持人检查一下存档。'
     if state.death_confirmed:
-        return f'你的角色已确认死亡，不能执行{label}；请由 Keeper 核对后续安排。'
+        return f'你的角色已经死亡，不能{label}。'
     if state.is_dying or state.rescue_window_open:
-        return f'你当前仍需抢救，不能执行{label}；请等待同伴救助与 Keeper 处理伤势。'
+        return f'你正在等人抢救，不能{label}。'
     if state.is_unconscious or state.current_hit_points <= 0:
-        return f'你当前处于昏迷或无法行动，不能执行{label}；请等待 Keeper 处理伤势。'
+        return f'你昏迷了，或者动不了，不能{label}。'
     if any(
         prompt.category == 'combat_follow_up'
         and prompt.combat_actor_id == actor_id
@@ -39,10 +39,10 @@ def _activity_block_reason(
         and prompt.status in {'pending', 'acknowledged'}
         for prompt in session.progress_state.queued_kp_prompts
     ):
-        return f'你的重伤意识尚待 Keeper 裁定，暂不能执行{label}；请先处理本次伤势待办。'
+        return f'先处理完重伤后的体质检定，才能{label}。'
     attendance = session.participant_attendance.get(actor_id)
     if check_attendance and attendance is not None and attendance.status == 'absent':
-        return f'你当前暂时缺席，不能执行{label}；请先让 Keeper 核对在场状态。'
+        return f'你现在暂时缺席，不能{label}。回来了就告诉主持人。'
     return None
 
 

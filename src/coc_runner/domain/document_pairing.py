@@ -54,7 +54,7 @@ class Invitation:
         if actor not in self.pair.actors or not isinstance(choice, str) or choice not in (
             {"withdraw"} if actor in self.accepted else {"accept", "decline"}
         ):
-            raise ValueError("请核对自己的共读邀请和当前答复。")
+            raise ValueError("这次一起看的邀请已经变了，请刷新。")
 
     def can_accept(self, session: SessionState, actor: str, revised: bool | None) -> bool:
         return (actor in self.pair.actors and actor not in self.accepted and self.pair.revised == revised
@@ -118,7 +118,7 @@ def _check_invite(
         if previous != pair.revised:
             raise ValueError("共读译者没有取得对应版本。")
     elif previous is not None or pair.score < page.reading.minimum:
-        raise ValueError("共读译者的语言依据无效。")
+        raise ValueError("一起读的人不会这门语言。")
 
 
 def pairing_history(
@@ -152,7 +152,7 @@ def pairing_history(
                 history.completed.append(invite.pair)
             if any(i.pair.clue_id == receipt.clue_id and set(i.pair.actors).intersection(receipt.readers)
                    for i in pending.values()):
-                raise ValueError("尚有共读邀请，不能重复交付。")
+                raise ValueError("还有一份一起读的邀请没处理完。")
             for actor in receipt.readers:
                 prior[receipt.clue_id, actor] = receipt.revised
             continue

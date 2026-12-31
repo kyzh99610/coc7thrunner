@@ -20,9 +20,9 @@ class KeeperChaseNoRollActionRequest(KeeperNarrationRequest):
     @model_validator(mode="after")
     def only_resolve_timed_action(self) -> "KeeperChaseNoRollActionRequest":
         if self.track_settlement is not None:
-            raise ValueError("无骰追逐操作不能同时登记剧本计量。")
+            raise ValueError("无骰追逐操作不能同时登记剧本计数。")
         if self.npc_outcome is not None or self.confirmed_beat_id is not None:
-            raise ValueError("无骰追逐操作只结算声明和 AP；NPC 状态与重大剧情结果请分别确认。")
+            raise ValueError("这里不能同时改人物状态或剧情，请分两次做。")
         return self
 
 
@@ -30,12 +30,12 @@ def plan_no_roll_chase_action(
     session: SessionState, *, actor_id: str, chase_id: str, cost: int,
 ) -> ChaseActionContext:
     if session.status != SessionStatus.ACTIVE:
-        raise ConflictError("请先恢复会话，再结算无骰追逐操作。")
+        raise ConflictError("本局暂停了，先继续本局。")
     if session.chase_context is None or session.chase_context.chase_id != chase_id:
-        raise ConflictError("追逐已经改变，请刷新后核对；不会使用旧表单扣除 AP。")
+        raise ConflictError("桌面刚刚变了，这次没有保存。看一眼最新情况再试。")
     if type(cost) is not int or not 1 <= cost <= 12:
-        raise ValueError("无骰追逐操作的 AP 消耗必须为 1–12 的整数。")
+        raise ValueError("行动点要填 1–12 的整数。")
     slot = ordinary_chase_action_slot(session, actor_id, cost=cost)
     if slot is None:
-        raise ValueError("无骰 AP 操作仅用于当前定位式追逐中的真人参与者。")
+        raise ValueError("只有正在追逐的玩家才能用行动点做事。")
     return slot

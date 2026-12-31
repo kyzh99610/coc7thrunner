@@ -1,59 +1,87 @@
+"""Choosing whether the keeper's drafts may be written by a model on this computer, and which one."""
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from html import escape
+import re
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from coc_runner.api.web_app_layout import render_web_app_shell
 from coc_runner.api.dependencies import set_local_llm_service
+from coc_runner.api.web_app_layout import render_web_app_shell
+from coc_runner.api.web_forms import read_form_payload
 from coc_runner.application.local_ai_configuration import (
-    LocalAIConfiguration, SavedLocalAIConfiguration, read_installed_models,
+    DEFAULT_ENDPOINT, InstalledModel, LocalAIConfiguration, SavedLocalAIConfiguration, read_installed_models,
 )
 from coc_runner.domain.errors import ConflictError
 
 
-router = APIRouter(prefix="/app/local-ai", tags=["web-app"])
-PROVIDERS = {"ollama": "Ollama（已安装的本地模型）", "openai_compatible": "本机 OpenAI 兼容服务", "llamacpp": "本机 llama.cpp 服务"}
+HERE = "/app/local-ai"
+router = APIRouter(prefix=HERE, tags=["web-app"])
+PROVIDERS = {"ollama": "Ollama", "openai_compatible": "LM Studio 等兼容 OpenAI 的软件", "llamacpp": "llama.cpp"}
+
+
+def _hidden(values: Mapping[str, str]) -> str:
+    return "".join(f'<input type="hidden" name="{name}" value="{escape(value, quote=True)}" />' for name, value in values.items())
+
+
+def _choices(models: Sequence[InstalledModel], where: Mapping[str, str], in_use: str) -> str:
+    if not models:
+        return ('<section class="surface"><h2>连上了，但里面还没有能用的模型</h2>'
+                "<p>先在那个软件里下载一个会说中文的模型，再回来找一次。</p></section>")
+    cards = "".join(
+        f'<button class="choice-card" type="submit" name="model" value="{escape(model.name, quote=True)}" '
+        f'aria-pressed="{str(model.name == in_use).lower()}"><strong>{escape(model.name)}</strong>'
+        f"<span>{escape(model.note)}</span></button>" for model in models)
+    return (f'<section class="surface"><h2>点一个就开始用</h2><p class="helper">越大写得越好，也越慢。</p>'
+            f'<form method="post" action="{HERE}">{_hidden({**where, "operation": "enable"})}<div class="choice-grid">{cards}</div></form></section>')
 
 
 def _page(
-    saved: SavedLocalAIConfiguration, *, message: str = "", models: list[str] | None = None,
-    values: LocalAIConfiguration | None = None, status_code: int = 200,
+    saved: SavedLocalAIConfiguration, *, problem: str = "", models: Sequence[InstalledModel] | None = None,
+    form: Mapping[str, str] | None = None, status_code: int = 200,
 ) -> HTMLResponse:
     from coc_runner.api.routes.web_app import _render_sidebar
-    config = values or saved.configuration
-    options = ''.join(f'<option value="{key}"{" selected" if key == config.provider else ""}>{escape(label)}</option>'
-                      for key, label in PROVIDERS.items())
-    choices = ''.join(f'<option value="{escape(model, quote=True)}"></option>' for model in models or [])
     active = saved.configuration
-    state = f'已启用：{PROVIDERS[active.provider]} · {active.model}' if active.enabled else '人工主持模式（本地 AI 未启用）'
-    warning = ('保存的模型设置损坏或不受支持，已安全停用；原存档仍可人工游玩。请重新核对并保存设置。'
-               if not saved.configuration_valid else '')
-    body = f'''<header class="page-header"><p class="eyebrow">可选辅助</p><h1>本地 AI 设置</h1>
-      <p>不用设置环境变量。连接本机已经运行的服务，为主持人准备可编辑草稿；不用 AI 也能继续游玩。</p>
-      <a href="/app/sessions" class="button-link">返回会话列表</a></header>
-      <section class="surface" id="local-ai-current"><h2>{escape(state)}</h2>
-      <p>{escape(message)}</p><p>{escape(warning)}</p>
-      <p>这些设置属于本机工作台，重启后继续使用；保存、启用和页面刷新都不会生成叙事。每次生成仍须在主持台选中声明并单独确认。</p></section>
-      <section class="surface"><h2>连接已运行的本地模型</h2>
-      <form method="post" action="/app/local-ai" class="form-stack">
-        <input type="hidden" name="revision" value="{saved.revision}" />
-        <label>服务类型<select name="provider">{options}</select></label>
-        <label>本机服务地址<input name="base_url" value="{escape(config.base_url, quote=True)}" placeholder="http://127.0.0.1:11434" maxlength="200" required /></label>
-        <p class="helper">填写服务根地址或 /v1 地址，不是 /api/generate、/completion 等生成接口。只接受 localhost、127.0.0.1 或 ::1，不需要密钥。</p>
-        <label>模型名称<input name="model" list="installed-models" value="{escape(config.model, quote=True)}" placeholder="先检查模型列表，再选择已安装的模型" maxlength="120" autocomplete="off" /></label>
-        <datalist id="installed-models">{choices}</datalist>
-        <label class="checkbox-line"><input type="checkbox" name="confirmed" value="true" required /> 我确认这是本机已运行的服务，并同意本次检查或启用；不会自动启动或下载模型。</label>
-        <div class="button-row"><button name="operation" value="inspect" type="submit" class="button-button secondary">检查连接并列出模型</button>
-        <button name="operation" value="enable" type="submit" class="button-button">启用并保存设置</button></div>
-      </form><p class="helper">检查只读取一次模型列表，不做试生成、不重试、不保存服务原始响应。无法读取列表时可填写已知模型名称；实际生成失败仍可人工裁定。首次模型加载可能较慢，每次请求有超时限制。</p></section>
-      <section class="surface"><h2>随时切回人工主持</h2><p>停用不会删除已有草稿或已审定记录。正在等待的旧模型请求不会在停用后写入新草稿。</p>
-      <form method="post" action="/app/local-ai"><input type="hidden" name="revision" value="{saved.revision}" />
-        <button name="operation" value="disable" type="submit" class="button-button secondary">停用 AI，继续人工主持</button></form></section>'''
-    return render_web_app_shell(title="本地 AI 设置", sidebar_html=_render_sidebar(active_section="local_ai"),
+    revision = {"revision": str(saved.revision)}
+    typed = {"provider": active.provider, "base_url": active.base_url or DEFAULT_ENDPOINT, "model": active.model}
+    for key in typed:
+        written = str((form or {}).get(key) or "")
+        # An address may carry a password by mistake: that one is not shown again.
+        if written and not (key == "base_url" and re.search(r"[@?#]", written)):
+            typed[key] = written
+    options = "".join(f'<option value="{key}"{" selected" if key == typed["provider"] else ""}>{escape(label)}</option>'
+                      for key, label in PROVIDERS.items())
+    find = (f'<form method="post" action="{HERE}">{_hidden({**revision, "provider": active.provider, "base_url": active.base_url or DEFAULT_ENDPOINT})}'
+            '<button name="operation" value="inspect" type="submit" class="button-button{tone}">{label}</button></form>')
+    if active.enabled:
+        now = (
+            f"<h2>正在用 {escape(active.model)}</h2><p>在主持台点“用 AI 起草”时才会用到，写出来的先给主持人看。第一次用要多等一会儿。</p>"
+            f'<div class="toolbar">{find.format(tone=" secondary", label="换一个模型")}'
+            f'<form method="post" action="{HERE}">{_hidden(revision)}'
+            '<button name="operation" value="disable" type="submit" class="button-button ghost">不用了</button></form></div>')
+    else:
+        now = (
+            "<h2>现在没有用 AI</h2>"
+            + ("" if saved.configuration_valid else "<p>之前的设置读不出来了，请重新选。</p>")
+            + "<p>先在这台电脑上装好并打开 Ollama（一个免费的软件，不用联网也能用），再点下面。</p>"
+            f'<div class="toolbar">{find.format(tone="", label="找找这台电脑上的模型")}</div>')
+    body = f"""<header class="page-head"><h1>本地 AI</h1><p>让这台电脑上的 AI 帮主持人写草稿。不用它也能玩。</p></header>
+      {f'<section class="detail-error" role="alert"><h2>没有成功</h2><p>{escape(problem)}</p></section>' if problem else ""}
+      <section class="surface">{now}</section>
+      {_choices(models, {**revision, "provider": typed["provider"], "base_url": typed["base_url"]}, active.model if active.enabled else "") if models is not None else ""}
+      <section class="surface"><details{" open" if form and models is None else ""}><summary>不是 Ollama，或者地址不一样</summary>
+        <form method="post" action="{HERE}" class="form-stack">{_hidden(revision)}
+          <div class="field-grid wide"><label>用的软件<select name="provider">{options}</select></label>
+          <label>地址（只能是这台电脑）<input name="base_url" value="{escape(typed["base_url"], quote=True)}" maxlength="200" required /></label>
+          <label>模型名字（可以先找再选）<input name="model" value="{escape(typed["model"], quote=True)}" maxlength="120" autocomplete="off" /></label></div>
+          <div class="toolbar"><button name="operation" value="inspect" type="submit" class="button-button secondary">到这个地址找模型</button>
+          <button name="operation" value="enable" type="submit" class="button-button secondary">就用上面写的</button></div>
+        </form></details></section>"""
+    return render_web_app_shell(title="本地 AI", sidebar_html=_render_sidebar(active_section="local_ai"),
                                 body_html=body, status_code=status_code)
 
 
@@ -65,32 +93,30 @@ def settings_page(request: Request) -> HTMLResponse:
 
 @router.post("", response_class=HTMLResponse)
 async def settings_submit(request: Request) -> Response:
-    from coc_runner.api.routes.web_app import _read_form_payload
-    form = await _read_form_payload(request)
+    form = await read_form_payload(request)
     service = request.app.state.local_ai_configuration
     try:
         revision = form.get("revision") or ""
         if not revision.isascii() or not revision.isdecimal() or not 0 <= int(revision) <= 2**53 - 1:
-            raise ValueError("设置版本无效，请重新打开页面。")
+            raise ValueError("这一页放得太久了，请重新打开。")
         operation = form.get("operation")
         if operation == "disable":
             configuration = service.current().configuration.model_copy(update={"enabled": False})
-        else:
-            if operation not in {"inspect", "enable"} or form.get("confirmed") != "true":
-                raise ValueError("请先明确确认本次本机服务操作。")
+        elif operation in {"inspect", "enable"}:
             if operation == "enable" and not (form.get("model") or "").strip():
-                raise ValueError("启用前请选择模型；可以先检查已安装模型列表。")
+                raise ValueError("请先选一个模型。")
             configuration = LocalAIConfiguration(
                 enabled=operation == "enable", provider=form.get("provider") or "ollama",
                 base_url=form.get("base_url") or "", model=form.get("model") or "",
             )
+        else:
+            raise ValueError("没有这个操作，什么都没有改。")
         if operation == "inspect":
             models = await run_in_threadpool(read_installed_models, configuration)
-            return _page(service.current(), values=configuration, models=models,
-                         message=f"找到 {len(models)} 个可选模型。请选择名称后，再单独启用并保存。")
+            return _page(service.current(), models=models, form=form)
         await run_in_threadpool(service.save, int(revision), configuration,
                                 lambda llm: set_local_llm_service(request.app, llm))
-        return RedirectResponse("/app/local-ai", status_code=303)
+        return RedirectResponse(HERE, status_code=303)
     except (ValueError, ConflictError) as exc:
-        message = "设置格式无效；仅接受本机地址和合法模型名称，不接受密钥。" if isinstance(exc, ValidationError) else str(exc)
-        return _page(service.current(), message=message, status_code=409 if isinstance(exc, ConflictError) else 400)
+        problem = "地址或模型名字不对。地址只能是这台电脑，例如 http://127.0.0.1:11434。" if isinstance(exc, ValidationError) else str(exc)
+        return _page(service.current(), problem=problem, form=form, status_code=409 if isinstance(exc, ConflictError) else 400)

@@ -36,6 +36,7 @@ from coc_runner.domain.models import (
     SessionStatus,
     VisibilityScope,
 )
+from coc_runner.domain.npc_attitude import same_attitude
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.investigation_memory import archive_investigation_findings
 from coc_runner.domain.scenario_beat_outcome import personal_endings_by_investigator
@@ -364,11 +365,11 @@ def build_campaign_world_memory(
                 runtime.present_in_scene
                 or runtime.active_scene_id is not None
                 or runtime.state_tags
-                or final_stance != npc.initial_attitude
+                or not same_attitude(final_stance, npc.initial_attitude)
                 or combat_changed
             )
             or runtime is None
-            and final_stance != npc.initial_attitude
+            and not same_attitude(final_stance, npc.initial_attitude)
         )
         if not meaningful:
             continue

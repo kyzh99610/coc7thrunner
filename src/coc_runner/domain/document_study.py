@@ -108,10 +108,10 @@ def verified_study(
                     or request.get("difficulty") != rule.study_difficulty or type(value) is not int
                     or request.get("required_target") != difficulty_target(value, rule.study_difficulty)
                     or not any(a.action_id == source_id and private_declaration(a, actor) for a in actions)):
-                raise ValueError("个人查阅检定请求无效或重复。")
+                raise ValueError("这次查阅已经处理过了。")
             before = positions.get(prompt.canonical_event_id, -1)
             if sum(n for i, n in ticks if i < before) != rule.study_minutes:
-                raise ValueError("查阅时间未足，不能提前检定。")
+                raise ValueError("看的时间还不够，不能检定。")
             if not receipts:
                 progress = StudyProgress(spent, StudyCheck(prompt.action_id, request["required_target"]))
                 continue
@@ -119,7 +119,7 @@ def verified_study(
             try:
                 receipt = effective_rule_check_receipt(actions, initial)
             except ConflictError as exc:
-                raise ValueError("查阅检定出现重复结算。") from exc
+                raise ValueError("同一次查阅检定处理了两次。") from exc
             result_at = positions.get(receipt.canonical_event_id, -1)
             if (not before < positions.get(initial.canonical_event_id, -1) <= result_at
                     or any(before < i <= result_at for i, _ in ticks)
@@ -130,5 +130,5 @@ def verified_study(
                 prompt.action_id, request["required_target"], receipt.action_id, total, passed, source_id in closed,
             ))
     if spent > progress.required_minutes(rule):
-        raise ValueError("同一份资料重复结算了查阅时间。")
+        raise ValueError("同一份资料的查阅时间算了两次。")
     return progress

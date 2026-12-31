@@ -73,7 +73,7 @@ class CompanionCare(BaseModel):
             return
         prior = self.conditions.get(npc_id)
         if prior and prior.unavailable(elapsed):
-            raise ConflictError("同伴尚未恢复，不能再进行调查。")
+            raise ConflictError("同伴还没恢复，不能再进行调查。")
         self.conditions[npc_id] = CompanionCondition(
             name=name, marks=prior.marks if prior else 0,
             pending=CompanionMishap(evidence_id=evidence_id, source=source, skill=skill, total=roll.total),
@@ -89,14 +89,14 @@ class CompanionCare(BaseModel):
         pending = condition.pending
         marks = condition.marks
         if choice in {"clear", "waive"} and not reason.strip():
-            raise ValueError("请写明本次人工裁定的原因，仅主持人可见。")
+            raise ValueError("请写一句理由，只有主持人看得到。")
         if choice == "clear":
             if pending or evidence_id or not (marks or condition.remaining(elapsed)):
-                raise ConflictError("请先裁定大失败，或刷新后确认是否仍需清除伤势。")
+                raise ConflictError("先处理大失败，再看伤势要不要清掉。")
             updated = CompanionCondition(name=condition.name)
         else:
             if not pending or pending.evidence_id != evidence_id:
-                raise ConflictError("该次同伴大失败已裁定或记录已变化。")
+                raise ConflictError("这次大失败已经处理过了，看一眼最新情况。")
             expected = "rest" if pending.total == 100 else "mark"
             if choice not in {expected, "waive"}:
                 raise ValueError("请按照这次同伴的实际骰点选择后果。")

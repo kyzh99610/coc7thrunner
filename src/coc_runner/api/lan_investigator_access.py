@@ -8,16 +8,18 @@ from urllib.parse import parse_qsl
 from fastapi import Request
 from starlette.requests import ClientDisconnect
 
+from coc_runner.api.web_app_assets import ASSET_PREFIX
+
 
 _PRIVATE_NETWORKS = tuple(ip_network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _SEGMENT = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}"
 _PAGE_NAMES = frozenset({
-    "", "live", "character-card", "character-card.json", "case-history", "recap", "recap/export",
+    "", "changes", "character-card", "character-card.json", "case-history", "recap", "recap/export",
     "investigation-map", "investigation-map.json", "attendance-return", "consultations", "personal-decisions", "memories",
 })
 # Do not authorize new investigator routes implicitly on the network listener.
 _FORM_NAMES = frozenset({
-    "action", "action/withdraw", "action-workcopy", "attendance-return", "attribute-check", "skill-check", "combined-skill-check",
+    "action", "action/withdraw", "attendance-return", "attribute-check", "skill-check", "combined-skill-check",
     "requested-check", "companion-relief", "opposed-check", "san-check", "clue-share-requests", "notebook",
     "consultations", "memories", "midway-reply", "open-letter", "answer-visit", "retrace", "field-visits",
     "luck-spends", "push-check-requests", "development/luck", "development/skill", "chase/action",
@@ -40,9 +42,9 @@ def private_ipv4(value: str) -> IPv4Address:
     try:
         addr = ip_address(value)
     except ValueError as exc:
-        raise ValueError("请输入有效的私有局域网 IPv4 地址。") from exc
+        raise ValueError("地址要像 192.168.1.20 这样。") from exc
     if not isinstance(addr, IPv4Address) or not any(addr in network for network in _PRIVATE_NETWORKS):
-        raise ValueError("玩家入口必须使用明确的私有局域网 IPv4 地址。")
+        raise ValueError("玩家入口要用局域网地址。")
     return addr
 
 
@@ -58,11 +60,11 @@ class LanInvestigatorAccess:
 
     def __post_init__(self) -> None:
         if str(private_ipv4(self.host)) != self.host:
-            raise ValueError("玩家入口必须使用规范的局域网地址。")
+            raise ValueError("地址要像 192.168.1.20 这样。")
         if not 1024 <= self.port <= 65535:
-            raise ValueError("玩家入口需要一个明确的非系统端口。")
+            raise ValueError("端口请填 1024 到 65535 之间的数字。")
         if not valid_session_id(self.session_id):
-            raise ValueError("请选择一个有效的跑团。")
+            raise ValueError("先选一个团。")
 
     @property
     def authority(self) -> str:
@@ -91,6 +93,8 @@ class LanInvestigatorAccess:
 
     def allows(self, request: Request) -> bool:
         path, method = request.url.path, request.method.upper()
+        if path.startswith(ASSET_PREFIX):
+            return method == "GET"
         raw_path = request.scope.get("raw_path")
         if isinstance(raw_path, bytes) and raw_path != path.encode("utf-8"):
             return False

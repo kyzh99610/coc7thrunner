@@ -15,7 +15,7 @@ from coc_runner.domain.combat import (
 )
 from coc_runner.domain.development import cthulhu_mythos_skill_value
 from coc_runner.domain.dice import compute_damage_bonus_expression, d100_success_thresholds
-from coc_runner.domain.investigator_finances import format_usd_cents
+from coc_runner.domain.investigator_finances import INVESTIGATOR_FINANCIAL_ERA_LABELS, format_usd_cents
 from coc_runner.domain.models import InvestigatorView, ParticipantKind, ViewerRole
 from coc_runner.domain.sanity_condition import KIND_LABELS, PHASE_LABELS
 from coc_runner.domain.character_background import CharacterBackground
@@ -169,7 +169,7 @@ def build_investigator_card_export(view: InvestigatorView) -> InvestigatorCardEx
         inventory=list(state.inventory), weapons=weapons,
         background=state.background_dossier.current if state.background_dossier else None,
         finances=CardFinances(
-            era=finance.era.value, living_standard=finance.living_standard_label,
+            era=INVESTIGATOR_FINANCIAL_ERA_LABELS[finance.era], living_standard=finance.living_standard_label,
             cash=format_usd_cents(finance.current_cash_cents),
             other_assets=format_usd_cents(finance.other_assets_cents, open_ended=finance.other_assets_open_ended),
             spending_level=format_usd_cents(finance.spending_level_cents),

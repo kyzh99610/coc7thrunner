@@ -66,13 +66,13 @@ class InvestigatorWorkCopy(BaseModel):
     def validate_fields(self) -> Self:
         for key, value in self.fields.items():
             if key not in CHARACTER_WORKCOPY_LIMITS or len(value) > CHARACTER_WORKCOPY_LIMITS[key]:
-                raise ValueError("人物草稿字段无效或过长；未保存。")
+                raise ValueError("文字太长了，没有保存。请缩短一些再试。")
         if re.fullmatch(r"[a-f0-9]{32}", self.fields.get("creation_request_id", "")) is None:
-            raise ValueError("人物草稿标识无效；请从创建人物卡入口开始。")
+            raise ValueError("请从“创建人物卡”开始。")
         if self.fields.get("external_roll_reference"):
             StandardInvestigatorRoll.model_validate_json(self.fields["external_roll_reference"])
             if self.fields.get("standard_roll_receipt"):
-                raise ValueError("不能同时保存本机骰点凭据和外来骰点参考。")
+                raise ValueError("属性不能既算在这里掷的，又算带来的。")
         local_luck = (InitialInvestigatorLuckRoll.model_validate_json(self.fields["luck_roll_receipt"])
                       if self.fields.get("luck_roll_receipt") else None)
         external_luck = (InitialInvestigatorLuckRoll.model_validate_json(self.fields["external_luck_reference"])
@@ -83,29 +83,29 @@ class InvestigatorWorkCopy(BaseModel):
             from coc_runner.domain.character_point_buy import InvestigatorPointBuy
             InvestigatorPointBuy.model_validate_json(self.fields["point_buy_allocation"])
             if self.fields.get("standard_roll_receipt") or self.fields.get("external_roll_reference"):
-                raise ValueError("购点草案不能同时保留原始掷骰记录。")
+                raise ValueError("草稿里不能同时有掷骰和买点的记录。")
         count = self.fields.get("skill_grid_row_count", "")
         if count and (not count.isascii() or not count.isdecimal() or not 0 <= int(count) <= 60):
-            raise ValueError("技能行数无效；未保存。")
+            raise ValueError("技能那几行有问题，没有保存。")
         row_indexes = [int(key.split("_")[2]) for key in self.fields if key.startswith("skill_row_")]
         if row_indexes:
             needed = max(row_indexes) + 1
             if count and int(count) < needed:
-                raise ValueError("技能行数与已填写内容不符；未保存。")
+                raise ValueError("技能那几行有问题，没有保存。")
             if not count:
                 self.fields["skill_grid_row_count"] = str(needed)
         if len(json.dumps({"format": self.format, "fields": self.fields}, ensure_ascii=False).encode("utf-8")) > MAX_CHARACTER_WORKCOPY_BYTES:
-            raise ValueError("人物草稿过大；未保存。")
+            raise ValueError("文字太长了，没有保存。请缩短一些再试。")
         return self
 
     @classmethod
     def import_archive(cls, content: bytes, *, creation_request_id: str) -> Self:
         if len(content) > MAX_CHARACTER_WORKCOPY_BYTES:
-            raise ValueError("人物草稿备份不能超过 128 KiB。")
+            raise ValueError("人物草稿备份不能超过 128 KB。")
 
         def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
             if len({key for key, _ in pairs}) != len(pairs):
-                raise ValueError("人物草稿备份含重复字段；未载入。")
+                raise ValueError("这份备份读不出来，没有载入。")
             return dict(pairs)
 
         try:

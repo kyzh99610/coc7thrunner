@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+import errno
 from pathlib import Path
-import os
 import socket
 import ssl
 
 from starlette.responses import PlainTextResponse
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from coc_runner.api.lan_investigator_access import LanInvestigatorAccess
-from coc_runner.packaged_runtime import ensure_runtime_output_streams
+from coc_runner.local_server import ParentWatch, RunRecord, serve_supervised
 from coc_runner.windows_player_network import require_windows_private_player_network
 
 
@@ -44,71 +44,86 @@ def _verify_player_certificate(server: ssl.SSLContext, certificate: Path, host: 
 
 def validate_player_tls(certificate: Path, key: Path, *, host: str) -> None:
     if not certificate.is_file() or not key.is_file() or certificate.resolve() == key.resolve():
-        raise ValueError("请选择局域网 HTTPS 证书及独立的私钥文件。")
+        raise ValueError("证书和私钥要选两个不同的文件。")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         context.load_cert_chain(str(certificate), str(key), password=lambda: "")
     except (ssl.SSLError, OSError) as exc:
-        raise ValueError("证书与私钥无法配对、读取或已加密；没有打开玩家入口。") from exc
+        raise ValueError("这对证书和私钥用不了：可能不配对，或者设了密码。") from exc
     try:
         _verify_player_certificate(context, certificate, host)
     except ssl.SSLCertVerificationError as exc:
-        raise ValueError(f"证书对 {host} 无效。请核对证书的 IP 地址和有效期；没有打开玩家入口。") from exc
+        raise ValueError(f"这张证书不能用在 {host}，或者已经过期。") from exc
     except (ssl.SSLError, OSError) as exc:
-        raise ValueError("无法用所选证书建立 HTTPS；请更换证书和私钥。没有打开玩家入口。") from exc
+        raise ValueError("这张证书用不了，请换一张。") from exc
 
 
-def run_player_runtime(settings: LanInvestigatorAccess, *, certificate: Path, key: Path) -> int:
-    ensure_runtime_output_streams()
-    require_windows_private_player_network(settings.host)
-    validate_player_tls(certificate, key, host=settings.host)
+def listen_for_players(access: LanInvestigatorAccess) -> socket.socket:
+    """Take exactly the chosen address and port, without touching the firewall."""
+    endpoint = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        endpoint.bind((access.host, access.port))
+    except OSError as exc:
+        endpoint.close()
+        error = getattr(exc, "winerror", None) or exc.errno
+        if error in {errno.EADDRNOTAVAIL, 10049}:
+            message = "这个地址不是这台电脑的。请从列表里重新选。"
+        elif error in {errno.EADDRINUSE, 10048}:
+            message = f"端口 {access.port} 有别的程序在用。换一个端口再试。"
+        elif error in {errno.EACCES, 10013}:
+            message = f"系统不让用端口 {access.port}。换一个端口再试。"
+        else:
+            message = "这个地址暂时用不了。看看网络连着没有，再试一次。"
+        raise ValueError(message) from exc
+    return endpoint
 
-    import uvicorn
 
-    from coc_runner.config import get_settings
-    from coc_runner.main import create_app
+def _network_still_trusted(host: str) -> bool:
+    try:
+        require_windows_private_player_network(host)
+    except ValueError:
+        return False
+    return True
 
-    ready = os.environ.get("COC_RUNNER_PLAYER_READY_FILE")
-    target = Path(ready) if ready else None
-    if target is not None and target.parent != Path.cwd() / ".tmp":
-        raise ValueError("玩家入口准备文件超出本地临时目录。")
 
-    app = create_app(get_settings(), investigator_guest=settings)
+def serve_players(
+    access: LanInvestigatorAccess, *, certificate: Path, key: Path, record: RunRecord, parent: ParentWatch | None,
+) -> int:
+    """Open one table's player pages, and nothing else, to a trusted home network."""
+    def build() -> ASGIApp:
+        from coc_runner.config import get_settings
+        from coc_runner.main import create_app
 
-    async def trusted_player_app(scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            try:
-                require_windows_private_player_network(settings.host)
-            except ValueError:
-                response = PlainTextResponse("玩家入口已关闭：所选网络不再是 Windows 专用网络。",
-                                             status_code=503, headers={"Cache-Control": "no-store"})
+        app = create_app(get_settings(), investigator_guest=access)
+
+        async def trusted_player_app(scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] == "http" and not _network_still_trusted(access.host):
+                response = PlainTextResponse(
+                    "主持人的网络变了，玩家入口已经关上。", status_code=503, headers={"Cache-Control": "no-store"},
+                )
                 await response(scope, receive, send)
                 return
-        await app(scope, receive, send)
+            await app(scope, receive, send)
 
-    class PlayerServer(uvicorn.Server):
-        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            require_windows_private_player_network(settings.host)
-            await super().startup(sockets=sockets)
-            if self.started and target is not None:
-                with target.open("x", encoding="ascii") as stream:
-                    stream.write(str(os.getpid()))
+        return trusted_player_app
 
-        async def on_tick(self, counter: int) -> bool:
-            if counter % 10 == 0:
-                try:
-                    require_windows_private_player_network(settings.host)
-                except ValueError:
-                    self.should_exit = True
-            return await super().on_tick(counter)
-
-    server = PlayerServer(uvicorn.Config(
-        trusted_player_app, host=settings.host, port=settings.port,
-        loop="asyncio", http="h11", ws="none", proxy_headers=False, access_log=False, log_level="warning",
-        ssl_certfile=str(certificate), ssl_keyfile=str(key), ssl_keyfile_password="",
-        ssl_version=ssl.PROTOCOL_TLS_SERVER,
-        timeout_keep_alive=5, timeout_graceful_shutdown=5, limit_concurrency=32, server_header=False,
-    ))
-    server.run()
-    return 0 if server.started else 1
+    try:
+        require_windows_private_player_network(access.host)
+        validate_player_tls(certificate, key, host=access.host)
+        endpoint = listen_for_players(access)
+    except ValueError as exc:
+        record.write("failed", message=str(exc))
+        return 1
+    with endpoint:
+        return serve_supervised(
+            build, record=record, parent=parent, sockets=[endpoint],
+            still_allowed=lambda: _network_still_trusted(access.host), proxy_headers=False, server_header=False,
+            ssl_certfile=str(certificate), ssl_keyfile=str(key), ssl_keyfile_password="",
+            ssl_version=ssl.PROTOCOL_TLS_SERVER, timeout_keep_alive=5, timeout_graceful_shutdown=2,
+            limit_concurrency=32,
+        )

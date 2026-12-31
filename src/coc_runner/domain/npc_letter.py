@@ -108,11 +108,11 @@ def validate_letters(session: SessionState) -> None:
     stamps = [r for r in session.audit_log if r.action in (AuditActionType.NPC_LETTER, AuditActionType.NPC_VISIT)]
     humans = {p.actor_id for p in session.participants if p.kind == ParticipantKind.HUMAN}
     if any(t.seek and t.seek.recipient not in humans for t in session.npc_investigations):
-        raise ValueError("邀谈对象必须是本团真人调查员。")
+        raise ValueError("要谈的人得是本团的调查员。")
     if not (stamps or reports or tasks):
         return
     if len(letters) != len(tasks) or len(reports) != sum(t.status == "reported" for t in tasks):
-        raise ValueError("私人回报与查访回执不符。")
+        raise ValueError("私人回报与查访记录不符。")
     if any(r.action == AuditActionType.ROLLBACK for r in session.audit_log):
         stamps = [r for r in stamps if r.subject_id in letters]
     seals = {}
@@ -163,7 +163,7 @@ def validate_letters(session: SessionState) -> None:
                 or letter.enclosure and (not task.succeeded or not task.clue_id)
                 or letter.record_statement and not task.seek
                 or seals[key].action != action or seals[key].details != expected):
-            raise ValueError("私人回报与原查访、接收人或守秘人的确认不符。")
+            raise ValueError("私人回报与原查访、接收人或主持人的确认不符。")
         if task.status == "reported":
             event = reports.pop(task.report_event_id, None)
             receipt = opened.get(key)

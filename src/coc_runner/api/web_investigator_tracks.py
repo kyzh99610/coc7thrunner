@@ -8,8 +8,8 @@ from urllib.parse import quote
 def render_own_investigator_tracks(view: dict[str, Any]) -> str:
     sections = []
     for field, anchor, title, caption in (
-        ("public_shared_tracks", "shared", "全桌计量", "所有人共用同一份进度，由 Keeper 核对后更新。"),
-        ("own_investigator_tracks", "own", "本案个人计量", "只有你和 Keeper 能看见这些数值，不会自动替你作出选择。"),
+        ("public_shared_tracks", "shared", "全桌计数", "全桌共用。"),
+        ("own_investigator_tracks", "own", "本局个人计数", ""),
     ):
         entries = view.get(field) or []
         if entries:
@@ -35,16 +35,16 @@ def render_keeper_shared_tracks(session_id: str, snapshot: dict[str, Any], *, op
         key, maximum = int(spec["key"]), int(spec["maximum"])
         current = int(values.get(str(key), values.get(key, spec["initial"])))
         public = spec.get("public", False)
-        scope = "全桌公开" if public else "仅 Keeper"
+        scope = "全桌公开" if public else "只有主持人看得到"
         lines = [f'<h4>{escape(spec["title"])} · {current} / {maximum} <span class="tag">{scope}</span></h4>']
         if spec.get("keeper_note"):
             lines.append(f'<p>主持提示：{escape(spec["keeper_note"])}</p>')
         if key in latest:
             record = latest[key]
-            lines.append(f'<p class="helper">上次登记：{int(record["before"])} → {int(record["after"])} · '
+            lines.append(f'<p class="helper">上次记录：{int(record["before"])} → {int(record["after"])} · '
                          f'{escape(record["keeper_reason"])}</p>')
         if active:
-            confirm = "确认向全桌公布本项名称和数值变化" if public else "确认只记在幕后，不通知玩家"
+            confirm = "向全桌公布名称和变化" if public else "只记在幕后，不告诉玩家"
             lines.append(f"""
               <form class="form-stack" method="post" action="{endpoint}">
                 <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
@@ -52,13 +52,13 @@ def render_keeper_shared_tracks(session_id: str, snapshot: dict[str, Any], *, op
                 <input type="hidden" name="track_key" value="{key}" />
                 <input type="hidden" name="public" value="{str(public).lower()}" />
                 <label>调整后的数值<input type="number" name="value" value="{current}" min="0" max="{maximum}" required /></label>
-                <label>登记原因（仅 Keeper）<input name="reason" maxlength="300" required /></label>
-                <label class="checkbox-row"><input type="checkbox" name="confirmed" value="true" required />{confirm}</label>
-                <button type="submit" class="button-button secondary">登记全桌计量</button>
+                <label>原因（只有主持人看得到）<input name="reason" maxlength="300" required /></label>
+                <input type="hidden" name="confirmed" value="true" />
+                <button type="submit" class="button-button secondary">改全桌计数</button>
               </form>""")
         rows.append('<article class="list-card">' + ''.join(lines) + '</article>')
-    return ('<section id="keeper-shared-tracks" class="list-card"><h3>本案全桌计量</h3>'
-            '<p>整桌共用一个数值。推进时钟不会自动改数，登记也不会自动发布剧情或决定结局。</p>'
+    return ('<section id="keeper-shared-tracks" class="list-card"><h3>本局全桌计数</h3>'
+            '<p>整桌共用一个数值。</p>'
             + ''.join(rows) + '</section>')
 
 
@@ -83,24 +83,22 @@ def render_keeper_investigator_tracks(session_id: str, snapshot: dict[str, Any],
             key, maximum = int(spec["key"]), int(spec["maximum"])
             current = int(current_values.get(str(key), current_values.get(key, spec["initial"])))
             title = escape(spec["title"])
-            note = f'<p>仅 Keeper：{escape(spec["keeper_note"])}</p>' if spec.get("keeper_note") else ""
+            note = f'<p>只给主持人看：{escape(spec["keeper_note"])}</p>' if spec.get("keeper_note") else ""
             rows.append(f"""
             <form class="form-stack" method="post" action="{endpoint}">
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">
               <input type="hidden" name="expected_state_version" value="{version}">
               <input type="hidden" name="actor_id" value="{escape(actor_id, quote=True)}">
               <input type="hidden" name="track_key" value="{key}">
-              <h5>{title} · 当前 {current} / {maximum}</h5>{note}
+              <h5>{title} · 现在 {current} / {maximum}</h5>{note}
               <label>调整后的数值<input type="number" name="value" value="{current}" min="0" max="{maximum}" required{disabled}></label>
-              <label>仅 Keeper：登记原因<input name="reason" maxlength="300" required{disabled}></label>
-              <label class="checkbox-row"><input type="checkbox" name="confirmed" value="true" required{disabled}>
-                我确认此人的实际结果，只登记计量</label>
-              <button class="button-button secondary" type="submit"{disabled}>登记个人计量</button>
+              <label>原因（只有你看得到）<input name="reason" maxlength="300" required{disabled}></label>
+              <input type="hidden" name="confirmed" value="true" />
+              <button class="button-button secondary" type="submit"{disabled}>改个人计数</button>
             </form>""")
         groups.append(f'<details class="list-card"><summary>{escape(person["display_name"])}</summary>'
                       + ''.join(rows) + '</details>')
-    return ('<article id="keeper-investigator-tracks" class="list-card"><h3>本案个人计量</h3>'
-            '<p>每人独立登记。玩家只看到自己的数值；原因仅 Keeper 可见。</p>'
-            '<p>此操作不会自动检定、扣 HP 或 SAN、移动角色或决定结局。</p>'
-            + ('' if allowed else '<p>本案未开始或已结束，只读。</p>')
+    return ('<article id="keeper-investigator-tracks" class="list-card"><h3>本局个人计数</h3>'
+            '<p>每人一份，玩家只看得到自己的。</p>'
+            + ('' if allowed else '<p>开场之后、结束之前才能改。</p>')
             + ''.join(groups) + '</article>')

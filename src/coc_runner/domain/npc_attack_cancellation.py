@@ -50,7 +50,7 @@ def npc_attack_cancellation_choices(session: SessionState) -> list[dict[str, obj
                 'sweep' if targets else 'firearm' if pending.attack_mode == 'firearm' else 'melee')
         if pending.created_at.utcoffset() is None:
             choices.append({'binding': None, 'npc_name': pending.npc_display_name,
-                'availability_error': '原声明时间缺少时区，无法唯一核对；请先检查存档。没有猜测性撤回，也未修改原记录。'})
+                'availability_error': '存档里这次攻击的时间不对，没有撤回。请到启动器里检查存档。'})
             continue
         binding = NpcAttackBinding(context_id=combat.started_at.isoformat(), attack_kind=kind,
             npc_id=pending.npc_id, target_actor_ids=target_ids,
@@ -69,17 +69,17 @@ def validate_npc_attack_cancellation(
     session: SessionState, request: KeeperNpcAttackCancelRequest,
 ) -> tuple[str, SessionEvent]:
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not request.cancel_confirmed:
-        raise ValueError('请明确确认撤回进行中或暂停会话内尚未结算的 NPC 攻击。')
+        raise ValueError("请勾选确认，再撤回这次攻击。")
     binding = NpcAttackBinding.model_validate(request.model_dump(include=set(NpcAttackBinding.model_fields)))
     if sum(c['binding'] == binding.model_dump(mode='json') for c in npc_attack_cancellation_choices(session)) != 1:
-        raise ConflictError('NPC 攻击声明或轮次已经变化；没有撤回其他声明。')
+        raise ConflictError("情况变了，没有收回。请刷新再试。")
     combat = session.combat_context
     assert combat is not None
     if (combat.pending_investigator_npc_melee_attack or combat.pending_investigator_npc_fighting_maneuver
             or (combat.pending_npc_attack is not None and combat.pending_npc_fighting_maneuver is not None)):
-        raise ConflictError('当前存在冲突的待执行声明，请先核对存档；没有猜测性撤回。')
+        raise ConflictError("还有别的攻击没处理完，没有收回。")
     if any(s.pending_damage_context is not None for s in session.character_states.values()):
-        raise ConflictError('请先结算已经产生的待处理伤害；本入口不能撤销旧伤害。')
+        raise ConflictError("已经打中了，要先算伤害，不能收回。")
     field, source_type = NPC_DECLARATIONS[request.attack_kind]
     pending = getattr(combat, field)
     sources = [event for event in session.timeline
@@ -90,5 +90,5 @@ def validate_npc_attack_cancellation(
         and (event.structured_payload.get('target_actor_ids') if request.attack_kind == 'sweep'
              else [event.structured_payload.get('target_actor_id')]) == request.target_actor_ids]
     if len(sources) != 1:
-        raise ConflictError('无法唯一核对原始 NPC 声明；没有猜测性撤回。')
+        raise ConflictError("找不到原来的攻击，没有收回。")
     return field, sources[0]

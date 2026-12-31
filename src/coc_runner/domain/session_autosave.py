@@ -24,7 +24,7 @@ class StoredAutosave(AutosaveSummary):
     def validated_session(self) -> SessionState:
         session = SessionState.model_validate(self.snapshot_payload)
         if session.session_id != self.session_id or session.state_version != self.version:
-            raise ValueError("自动存档的来源或版本不一致，未执行恢复。")
+            raise ValueError("这份自动存档对不上，没有恢复。")
         return session
 
 

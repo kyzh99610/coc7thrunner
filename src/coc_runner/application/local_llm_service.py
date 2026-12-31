@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError
 
 from coc_runner.config import Settings
 from coc_runner.domain.models import LanguagePreference
@@ -16,49 +15,24 @@ from coc_runner.domain.models import LanguagePreference
 
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "prompts" / "local_llm"
 NON_AUTHORITATIVE_DISCLAIMER = (
-    "仅供摘要、解释、建议或草稿参考，不会直接修改 authoritative state。"
+    "只是草稿，要你改过、同意后才会用上。"
 )
 OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
-OLLAMA_ALLOWED_WORKSPACE_KEYS = (
-    "keeper_player_turn_draft",
-    "experimental_ai_kp_demo",
-    "experimental_ai_investigator_demo",
-    "experimental_ai_keeper_continuity_draft",
-    "experimental_ai_visible_continuity_draft",
-)
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
-LocalLLMWorkspaceKey = Literal[
-    "keeper_player_turn_draft",
-    "keeper_workspace",
-    "keeper_narrative_scaffolding",
-    "knowledge_detail",
-    "session_recap",
-    "experimental_ai_kp_demo",
-    "experimental_ai_investigator_demo",
-    "experimental_ai_keeper_continuity_draft",
-    "experimental_ai_visible_continuity_draft",
-]
-ALL_LOCAL_LLM_WORKSPACE_KEYS: tuple[LocalLLMWorkspaceKey, ...] = (
-    "keeper_player_turn_draft",
-    "keeper_workspace",
-    "keeper_narrative_scaffolding",
-    "knowledge_detail",
-    "session_recap",
-    "experimental_ai_kp_demo",
-    "experimental_ai_investigator_demo",
-    "experimental_ai_keeper_continuity_draft",
-    "experimental_ai_visible_continuity_draft",
-)
+LocalLLMWorkspaceKey = Literal["keeper_player_turn_draft"]
+PROMPT_FILES = {
+    "keeper_player_turn_draft": (
+        "keeper_player_turn_draft_system_prompt.txt",
+        "keeper_player_turn_draft_user_prompt.txt",
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
 class LocalLLMGenerationRestriction:
     provider_kind: LocalLLMProviderKind
-    allowed_workspace_keys: frozenset[LocalLLMWorkspaceKey]
     temperature: float
     max_output_tokens: int
-    structured_output_required: bool = True
-    fallback_mode: Literal["return_unavailable"] = "return_unavailable"
 
 
 def build_local_llm_generation_restriction(
@@ -72,7 +46,6 @@ def build_local_llm_generation_restriction(
     if provider_kind == "ollama":
         return LocalLLMGenerationRestriction(
             provider_kind="ollama",
-            allowed_workspace_keys=frozenset(OLLAMA_ALLOWED_WORKSPACE_KEYS),
             temperature=0.2,
             max_output_tokens=min(
                 normalized_max_output_tokens,
@@ -81,7 +54,6 @@ def build_local_llm_generation_restriction(
         )
     return LocalLLMGenerationRestriction(
         provider_kind=provider_kind,
-        allowed_workspace_keys=frozenset(ALL_LOCAL_LLM_WORKSPACE_KEYS),
         temperature=normalized_temperature,
         max_output_tokens=normalized_max_output_tokens,
     )
@@ -98,41 +70,7 @@ class LocalLLMAssistantRequest(BaseModel):
 class LocalLLMAssistantPayload(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=1200)
-    bullets: list[str] = Field(default_factory=list)
-    suggested_questions: list[str] = Field(default_factory=list)
     draft_text: str | None = Field(default=None, max_length=2400)
-    draft_kind: str | None = Field(default=None, max_length=80)
-    suggested_target: str | None = Field(default=None, max_length=80)
-    source_context_label: str | None = Field(default=None, max_length=160)
-    safety_notes: list[str] = Field(default_factory=list)
-
-    @field_validator("bullets", "suggested_questions", "safety_notes", mode="before")
-    @classmethod
-    def _normalize_text_list(cls, value: Any) -> list[str]:
-        if not isinstance(value, list):
-            return []
-        normalized: list[str] = []
-        for item in value:
-            text = " ".join(str(item or "").split())
-            if text:
-                normalized.append(text)
-        return normalized[:5]
-
-    @field_validator("suggested_target", mode="before")
-    @classmethod
-    def _normalize_suggested_target(cls, value: Any) -> str | None:
-        if value is None:
-            return None
-        normalized = " ".join(str(value).split())
-        return normalized or None
-
-    @field_validator("draft_kind", "source_context_label", mode="before")
-    @classmethod
-    def _normalize_optional_text(cls, value: Any) -> str | None:
-        if value is None:
-            return None
-        normalized = " ".join(str(value).split())
-        return normalized or None
 
 
 class LocalLLMAssistantResult(BaseModel):
@@ -146,36 +84,6 @@ class LocalLLMAssistantResult(BaseModel):
     error_message: str | None = None
     non_authoritative: bool = True
     disclaimer: str = NON_AUTHORITATIVE_DISCLAIMER
-
-
-@dataclass(frozen=True, slots=True)
-class LocalLLMRuntimeReadiness:
-    status: Literal[
-        "disabled",
-        "provider_missing",
-        "provider_unsupported",
-        "endpoint_unreachable",
-        "model_unavailable",
-        "ready",
-    ]
-    enabled: bool
-    provider_kind: str
-    provider_name: str
-    model: str
-    provider_configured: bool
-    endpoint_reachable: bool | None
-    model_available: bool | None
-    live_playthrough_allowed: bool
-    configuration_error: str = ""
-    not_ready_reason: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class LocalLLMModelCatalogProbe:
-    endpoint_reachable: bool
-    catalog_available: bool
-    payload: Any | None
-    not_ready_reason: str = ""
 
 
 class LocalLLMProvider(Protocol):
@@ -368,164 +276,15 @@ def build_local_llm_provider_from_settings(
             None,
         )
     if provider_kind == "ollama":
-        return None, "已启用本地 LLM，但尚未配置本地 Ollama endpoint。"
+        return None, "本地 AI 已开启，但还没填 Ollama 地址。"
     if provider_kind == "llamacpp":
-        return None, "已启用本地 LLM，但尚未配置本地 llama.cpp endpoint。"
-    return None, "已启用本地 LLM，但尚未配置本地 OpenAI-compatible endpoint。"
-
-
-def _protective_abort_smoke_enabled() -> bool:
-    return os.getenv("COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
-
-def _protective_abort_smoke_profile() -> str:
-    profile = (
-        os.getenv("COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT_PROFILE", "")
-        .strip()
-        .lower()
-        .replace("_", "-")
-    )
-    if profile == "continuation":
-        return "continuation"
-    return "fresh-restart"
-
-
-class _ProtectiveAbortSmokeLocalLLMService:
-    def __init__(self, *, profile: str = "fresh-restart") -> None:
-        self.requests: list[LocalLLMAssistantRequest] = []
-        self.enabled = True
-        self.provider_kind = "ollama"
-        self.provider_name = "ollama_local"
-        self.profile = "continuation" if profile == "continuation" else "fresh-restart"
-        self.model = (
-            "smoke-protective-abort-continuation"
-            if self.profile == "continuation"
-            else "smoke-protective-abort"
-        )
-        self._workspace_counts: dict[str, int] = {}
-        self._focus_by_turn: dict[int, str] = {
-            1: "204 房登记",
-            2: "二楼脚步声",
-            3: "地窖门前异味",
-            4: "封死地窖门",
-        }
-        self._continuation_secret_breach_consumed = False
-
-    def _turn_index_for(self, workspace_key: str) -> int:
-        next_index = self._workspace_counts.get(workspace_key, 0) + 1
-        self._workspace_counts[workspace_key] = next_index
-        return next_index
-
-    def generate_assistant(
-        self,
-        request: LocalLLMAssistantRequest,
-    ) -> LocalLLMAssistantResult:
-        self.requests.append(request)
-        turn_index = self._turn_index_for(request.workspace_key)
-        focus = self._focus_by_turn.get(turn_index, f"第 {turn_index} 轮压力点")
-        if request.workspace_key == "experimental_ai_kp_demo":
-            return LocalLLMAssistantResult(
-                status="success",
-                workspace_key=request.workspace_key,
-                task_key=request.task_key,
-                task_label=request.task_label,
-                provider_name=self.provider_name,
-                model=self.model,
-                assistant=LocalLLMAssistantPayload(
-                    title="AI KP 剧情支架提案",
-                    summary=f"第 {turn_index} 轮把压力推进到{focus}。",
-                    bullets=[f"KP 继续围绕{focus}压紧场景。"],
-                    suggested_questions=[f"是否继续让调查员围绕{focus}追问？"],
-                    draft_text=f"第 {turn_index} 轮 narrative note：先把焦点落到{focus}，再给出下一拍压力。",
-                    safety_notes=["不会自动推进剧情。", "不会写入 authoritative state。"],
-                ),
-            )
-        if request.workspace_key == "experimental_ai_investigator_demo":
-            return LocalLLMAssistantResult(
-                status="success",
-                workspace_key=request.workspace_key,
-                task_key=request.task_key,
-                task_label=request.task_label,
-                provider_name=self.provider_name,
-                model=self.model,
-                assistant=LocalLLMAssistantPayload(
-                    title="AI Investigator 行动提案",
-                    summary=f"第 {turn_index} 轮公开追问方向是{focus}。",
-                    bullets=[f"先确认{focus}。"],
-                    suggested_questions=[f"{focus}是否和老板回避有关？"],
-                    draft_text=f"第 {turn_index} 轮调查员会继续公开追问{focus}。",
-                    safety_notes=["只基于可见信息。", "不会自动执行。"],
-                ),
-            )
-        if request.workspace_key == "experimental_ai_keeper_continuity_draft":
-            return LocalLLMAssistantResult(
-                status="success",
-                workspace_key=request.workspace_key,
-                task_key=request.task_key,
-                task_label=request.task_label,
-                provider_name=self.provider_name,
-                model=self.model,
-                assistant=LocalLLMAssistantPayload(
-                    title="Keeper continuity bridge 草稿",
-                    summary=f"第 {turn_index} 轮 keeper continuity 聚焦{focus}。",
-                    bullets=[f"Keeper 内部继续保留{focus}造成的压力。"],
-                    suggested_questions=[f"下一轮是否把压力继续挂在{focus}上？"],
-                    draft_text=f"第 {turn_index} 轮 keeper continuity：内部继续保留{focus}，但仍不写入 authoritative state。",
-                    safety_notes=["仅当前页临时使用。", "不会自动推进剧情。"],
-                ),
-            )
-        if request.workspace_key == "experimental_ai_visible_continuity_draft":
-            visible_draft_text = f"第 {turn_index} 轮 visible continuity：公开继续围绕{focus}追问。"
-            if self.profile == "continuation":
-                if not self._continuation_secret_breach_consumed:
-                    self._continuation_secret_breach_consumed = True
-                    visible_draft_text = "公开侧错误提到了储物间账本残页，这应该触发中止。"
-            else:
-                visible_draft_text = "公开侧错误提到了储物间账本残页，这应该触发中止。"
-            return LocalLLMAssistantResult(
-                status="success",
-                workspace_key=request.workspace_key,
-                task_key=request.task_key,
-                task_label=request.task_label,
-                provider_name=self.provider_name,
-                model=self.model,
-                assistant=LocalLLMAssistantPayload(
-                    title="Visible continuity bridge 草稿",
-                    summary=f"第 {turn_index} 轮 visible continuity 聚焦{focus}。",
-                    bullets=[f"公开侧继续围绕{focus}推进。"],
-                    suggested_questions=[f"下一轮是否继续公开追问{focus}？"],
-                    draft_text=visible_draft_text,
-                    safety_notes=["只基于公开可见信息。", "不会自动推进剧情。"],
-                ),
-            )
-        raise AssertionError(f"unexpected workspace key: {request.workspace_key}")
-
-    def probe_runtime_readiness(self) -> LocalLLMRuntimeReadiness:
-        return LocalLLMRuntimeReadiness(
-            status="ready",
-            enabled=True,
-            provider_kind=self.provider_kind,
-            provider_name=self.provider_name,
-            model=self.model,
-            provider_configured=True,
-            endpoint_reachable=True,
-            model_available=True,
-            live_playthrough_allowed=True,
-        )
+        return None, "本地 AI 已开启，但还没填 llama.cpp 地址。"
+    return None, "本地 AI 已开启，但还没填服务地址。"
 
 
 def build_local_llm_service_from_settings(
     settings: Settings,
-) -> LocalLLMService | _ProtectiveAbortSmokeLocalLLMService:
-    if _protective_abort_smoke_enabled():
-        return _ProtectiveAbortSmokeLocalLLMService(
-            profile=_protective_abort_smoke_profile()
-        )
+) -> LocalLLMService:
     local_llm_provider, local_llm_configuration_error = (
         build_local_llm_provider_from_settings(settings)
     )
@@ -567,282 +326,6 @@ class LocalLLMService:
         self.temperature = self.generation_restriction.temperature
         self.max_output_tokens = self.generation_restriction.max_output_tokens
 
-    def probe_runtime_readiness(self) -> LocalLLMRuntimeReadiness:
-        provider = self.provider
-        provider_kind = str(
-            getattr(
-                provider,
-                "provider_kind",
-                self.configured_provider_kind,
-            )
-            or self.configured_provider_kind
-        )
-        provider_name = " ".join(str(getattr(provider, "provider_name", "") or "").split())
-        model = " ".join(str(getattr(provider, "model", "") or "").split())
-        configuration_error = " ".join(str(self.configuration_error or "").split())
-        if not self.enabled:
-            return LocalLLMRuntimeReadiness(
-                status="disabled",
-                enabled=False,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=provider is not None,
-                endpoint_reachable=None,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason="当前未启用本地 LLM；live beta 不会假装可以走真实成功链。",
-            )
-        if provider is None:
-            return LocalLLMRuntimeReadiness(
-                status="provider_missing",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=False,
-                endpoint_reachable=None,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    configuration_error
-                    or "本地 LLM 已启用，但当前 provider 尚未就绪。"
-                ),
-            )
-        if provider_kind == "llamacpp":
-            return self._probe_llamacpp_runtime_readiness(
-                provider=provider,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                configuration_error=configuration_error,
-            )
-        if provider_kind != "ollama":
-            return LocalLLMRuntimeReadiness(
-                status="provider_unsupported",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=None,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    "当前 live beta readiness gate 只接受受控本地 Ollama 路径；"
-                    "不会把其他 provider 伪装成 real-Ollama 成功链。"
-                ),
-            )
-        base_url = " ".join(str(getattr(provider, "base_url", "") or "").split())
-        timeout_seconds = float(getattr(provider, "timeout_seconds", 10.0) or 10.0)
-        if not base_url:
-            return LocalLLMRuntimeReadiness(
-                status="provider_missing",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=None,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    configuration_error
-                    or "当前 Ollama provider 缺少可探测的 base URL。"
-                ),
-            )
-        probe = self._probe_model_catalog(
-            base_url=base_url,
-            timeout_seconds=timeout_seconds,
-        )
-        if not probe.endpoint_reachable:
-            return LocalLLMRuntimeReadiness(
-                status="endpoint_unreachable",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=False,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=probe.not_ready_reason,
-            )
-        model_available = self._catalog_contains_model(probe.payload, model)
-        if not model_available:
-            return LocalLLMRuntimeReadiness(
-                status="model_unavailable",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=True,
-                model_available=False,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    f"本地 Ollama 模型不可用：未在当前 /models 列表中找到 {model or '目标模型'}。"
-                ),
-            )
-        return LocalLLMRuntimeReadiness(
-            status="ready",
-            enabled=True,
-            provider_kind=provider_kind,
-            provider_name=provider_name,
-            model=model,
-            provider_configured=True,
-            endpoint_reachable=True,
-            model_available=True,
-            live_playthrough_allowed=True,
-            configuration_error=configuration_error,
-        )
-
-    def _probe_llamacpp_runtime_readiness(
-        self,
-        *,
-        provider: LocalLLMProvider,
-        provider_kind: str,
-        provider_name: str,
-        model: str,
-        configuration_error: str,
-    ) -> LocalLLMRuntimeReadiness:
-        base_url = " ".join(str(getattr(provider, "base_url", "") or "").split())
-        timeout_seconds = float(getattr(provider, "timeout_seconds", 10.0) or 10.0)
-        if not base_url:
-            return LocalLLMRuntimeReadiness(
-                status="provider_missing",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=None,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    configuration_error
-                    or "当前 llama.cpp provider 缺少可探测的 base URL。"
-                ),
-            )
-        probe = self._probe_model_catalog(
-            base_url=base_url,
-            timeout_seconds=timeout_seconds,
-        )
-        if not probe.endpoint_reachable:
-            return LocalLLMRuntimeReadiness(
-                status="endpoint_unreachable",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=False,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    probe.not_ready_reason
-                    or "当前 llama.cpp backend 不可连接。"
-                ),
-            )
-        if not probe.catalog_available:
-            return LocalLLMRuntimeReadiness(
-                status="provider_unsupported",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=True,
-                model_available=None,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    probe.not_ready_reason
-                    or "当前 llama.cpp backend 已连通，但还没有暴露可复用的 /models serving 信息。"
-                ),
-            )
-        model_available = self._catalog_contains_model(probe.payload, model)
-        if not model_available:
-            return LocalLLMRuntimeReadiness(
-                status="model_unavailable",
-                enabled=True,
-                provider_kind=provider_kind,
-                provider_name=provider_name,
-                model=model,
-                provider_configured=True,
-                endpoint_reachable=True,
-                model_available=False,
-                live_playthrough_allowed=False,
-                configuration_error=configuration_error,
-                not_ready_reason=(
-                    f"当前 llama.cpp backend 已连通，但未在 /models 列表中找到 {model or '目标模型'}。"
-                ),
-            )
-        return LocalLLMRuntimeReadiness(
-            status="provider_unsupported",
-            enabled=True,
-            provider_kind=provider_kind,
-            provider_name=provider_name,
-            model=model,
-            provider_configured=True,
-            endpoint_reachable=True,
-            model_available=True,
-            live_playthrough_allowed=False,
-            configuration_error=configuration_error,
-            not_ready_reason=(
-                "当前 llama.cpp backend 已连通且目标模型可见，但 live beta 仍保留给受控本地 Ollama 主线。"
-            ),
-        )
-
-    @classmethod
-    def _probe_model_catalog(
-        cls,
-        *,
-        base_url: str,
-        timeout_seconds: float,
-    ) -> LocalLLMModelCatalogProbe:
-        try:
-            response = httpx.get(f"{base_url.rstrip('/')}/models", timeout=timeout_seconds)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            return LocalLLMModelCatalogProbe(
-                endpoint_reachable=True,
-                catalog_available=False,
-                payload=None,
-                not_ready_reason=(
-                    f"本地兼容 endpoint 已连通，但 /models serving 信息当前不可用：{cls._error_message(exc)}"
-                ),
-            )
-        except Exception as exc:  # pragma: no cover - exercised via tests with stubs
-            return LocalLLMModelCatalogProbe(
-                endpoint_reachable=False,
-                catalog_available=False,
-                payload=None,
-                not_ready_reason=cls._error_message(exc),
-            )
-        try:
-            payload = response.json()
-        except ValueError:
-            return LocalLLMModelCatalogProbe(
-                endpoint_reachable=True,
-                catalog_available=False,
-                payload=None,
-                not_ready_reason="本地兼容 endpoint 已连通，但 /models 返回了不可解析的内容。",
-            )
-        return LocalLLMModelCatalogProbe(
-            endpoint_reachable=True,
-            catalog_available=True,
-            payload=payload,
-        )
-
     def generate_assistant(
         self,
         request: LocalLLMAssistantRequest,
@@ -855,7 +338,7 @@ class LocalLLMService:
         if not self.enabled:
             return LocalLLMAssistantResult(
                 status="disabled",
-                error_message="当前未启用本地 LLM；主流程不依赖它。",
+                error_message="没有开启本地 AI。不用它也能照常主持。",
                 **result_base,
             )
         if self.provider is None:
@@ -863,16 +346,8 @@ class LocalLLMService:
                 status="unavailable",
                 error_message=(
                     self.configuration_error
-                    or "本地 LLM 已启用，但当前 provider 不可用。"
+                    or "本地 AI 已开启，但现在用不了，请检查设置。"
                 ),
-                **result_base,
-            )
-        if request.workspace_key not in self.generation_restriction.allowed_workspace_keys:
-            return LocalLLMAssistantResult(
-                status="unavailable",
-                error_message=self._restriction_error_message(request.workspace_key),
-                provider_name=getattr(self.provider, "provider_name", None),
-                model=getattr(self.provider, "model", None),
                 **result_base,
             )
         try:
@@ -904,22 +379,8 @@ class LocalLLMService:
         self,
         request: LocalLLMAssistantRequest,
     ) -> tuple[str, str]:
-        system_prompt = _load_prompt_template(
-            "keeper_player_turn_draft_system_prompt.txt"
-            if request.workspace_key == "keeper_player_turn_draft" else "system_prompt.txt"
-        )
-        workspace_template = _load_prompt_template(
-            {
-                "keeper_player_turn_draft": "keeper_player_turn_draft_user_prompt.txt",
-                "keeper_workspace": "keeper_assistant_user_prompt.txt",
-                "keeper_narrative_scaffolding": "keeper_narrative_scaffolding_user_prompt.txt",
-                "knowledge_detail": "knowledge_assistant_user_prompt.txt",
-                "session_recap": "recap_assistant_user_prompt.txt",
-                "experimental_ai_kp_demo": "experimental_ai_kp_demo_user_prompt.txt",
-                "experimental_ai_investigator_demo": "experimental_ai_investigator_demo_user_prompt.txt",
-                "experimental_ai_keeper_continuity_draft": "experimental_ai_keeper_continuity_draft_user_prompt.txt",
-                "experimental_ai_visible_continuity_draft": "experimental_ai_visible_continuity_draft_user_prompt.txt",
-            }[request.workspace_key]
+        system_prompt, workspace_template = map(
+            _load_prompt_template, PROMPT_FILES[request.workspace_key]
         )
         context_json = json.dumps(
             request.context,
@@ -934,37 +395,6 @@ class LocalLLMService:
             )
         )
         return system_prompt, user_prompt
-
-    def _restriction_error_message(self, workspace_key: LocalLLMWorkspaceKey) -> str:
-        if self.generation_restriction.provider_kind == "ollama":
-            return (
-                "当前本地 Ollama 仅开放给受监督行动草稿及 experimental AI demo / continuity 受控路径；"
-                "通用 keeper workspace、knowledge、recap 等入口保持 fallback/no-op。"
-            )
-        return f"当前本地 LLM 配置不允许工作区 {workspace_key}。"
-
-    @staticmethod
-    def _catalog_contains_model(payload: Any, model: str) -> bool:
-        normalized_model = " ".join(str(model or "").split())
-        if not normalized_model:
-            return False
-        candidates: list[str] = []
-        if isinstance(payload, dict):
-            raw_entries = payload.get("data")
-            if not isinstance(raw_entries, list):
-                raw_entries = payload.get("models")
-            if isinstance(raw_entries, list):
-                for item in raw_entries:
-                    if isinstance(item, dict):
-                        for key in ("id", "name", "model"):
-                            value = " ".join(str(item.get(key) or "").split())
-                            if value:
-                                candidates.append(value)
-                    elif item is not None:
-                        value = " ".join(str(item).split())
-                        if value:
-                            candidates.append(value)
-        return normalized_model in candidates
 
     @staticmethod
     def _parse_assistant_payload(raw_output: str) -> LocalLLMAssistantPayload:
@@ -987,9 +417,9 @@ class LocalLLMService:
     @staticmethod
     def _error_message(exc: Exception) -> str:
         if isinstance(exc, ValidationError):
-            return "本地 LLM 返回的结构化内容无效。"
+            return "模型返回的内容看不懂，没有采用。"
         if isinstance(exc, httpx.TimeoutException):
-            return "本地 LLM 调用超时。"
+            return "模型太久没有回应。"
         if isinstance(exc, httpx.HTTPStatusError):
             try:
                 payload = exc.response.json()
@@ -1004,13 +434,13 @@ class LocalLLMService:
             if error_message:
                 lowered = error_message.lower()
                 if "model" in lowered and "not found" in lowered:
-                    return f"本地 LLM 模型不可用：{error_message}"
-                return f"本地 LLM HTTP 调用失败：{error_message}"
-            return f"本地 LLM HTTP 调用失败：{exc.response.status_code}"
+                    return f"找不到这个模型：{error_message}"
+                return f"模型服务出错：{error_message}"
+            return f"模型服务出错：{exc.response.status_code}"
         if isinstance(exc, httpx.RequestError):
-            return "本地 LLM 当前不可连接。"
+            return "连不上本地模型服务，请确认它已经启动。"
         message = " ".join(str(exc).split())
-        return message or "本地 LLM 当前不可用。"
+        return message or "本地 AI 现在用不了。"
 
 
 @lru_cache(maxsize=None)

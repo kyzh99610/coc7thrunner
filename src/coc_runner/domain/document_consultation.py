@@ -81,7 +81,7 @@ class ConsultationStep(BaseModel):
         if (bool(self.thread) == asking or (self.passage is not None) != asking
                 or (self.counterquote is not None and self.choice != "reply")
                 or bool(self.message) != (self.choice in {"ask", "reply"})):
-            raise ValueError("请核对本次摘句求助的文字和收件人。")
+            raise ValueError("请检查文字和收信人。")
         return self
 
     def evidence(self, receipt: SharedNotebookExcerpt | None) -> dict[str, str]:
@@ -123,7 +123,7 @@ class Consultation:
 
     def advance(self, step: ConsultationStep, keeper: str) -> None:
         if step.choice not in self.choices(step.actor, keeper):
-            raise ValueError("没有可处理的摘句求助，请刷新后核对。")
+            raise ValueError("这次请人看资料已经处理过了。")
         if step.choice == "return":
             self.returned_reply = self.reply
         elif step.choice in {"reply", "decline"}:
@@ -175,10 +175,10 @@ def advance_consultation(
                     if passage.observed_at else originals.get(passage.clue_id, ""))
         if (step.actor == passage.target or not {step.actor, passage.target} <= humans
                 or not passage.matches(original)):
-            raise ValueError("请指定一名队友，并只摘录本人原件或所选现场记录中的一段原话。")
+            raise ValueError("请选一位队友，并且只摘一段原话。")
         if any(t.asker == step.actor and t.passage == passage and t.status in {"pending", "open", "answering"}
                for t in threads.values()):
-            raise ValueError("这段话已向该队友求助，请先等候答复或撤回申请。")
+            raise ValueError("已经请他看这段话了，等他回答，或者先撤回。")
         thread = Consultation(step.step_id, step.actor, passage, step.message)
         threads[step.step_id] = thread
         return thread
@@ -193,7 +193,7 @@ def advance_consultation(
                 raise ValueError("只能对照同一份资料中本人所见的一段原话。")
         thread.advance(step, keeper)
         return thread
-    raise ValueError("没有可处理的摘句求助，请刷新后核对。")
+    raise ValueError("这次请人看资料已经处理过了。")
 
 
 def consultation_history(session: SessionState) -> dict[str, Consultation]:

@@ -74,13 +74,13 @@ def _context(
     session, language, _ = service._load_keeper_live_control_context(session_id, request)
     expected = service._resolve_mutation_expected_version(session, request.expected_state_version, language=language)
     if not service.has_role_isolation(session_id):
-        raise PermissionError("请先开启角色隔离，再交付私密附页。")
+        raise PermissionError("要先给玩家发加入码，才能单独给资料。")
     service._require_no_active_development_phase(session, language)
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-        raise ValueError("请在已开场且尚未结束的游戏中交付附页。")
+        raise ValueError("本局进行中才能给资料。")
     offer = page_offers(session).get(clue_id)
     if not offer or offer.revised is None:
-        raise ValueError("请核对附页和游戏时钟，刷新后再确认当前版本。")
+        raise ValueError("情况变了，请刷新后再试。")
     return session, language, expected, offer
 
 
@@ -105,7 +105,7 @@ def request_study_check(
         if (not rule or not rule.study_difficulty or not options or options.study.check
                 or options.remaining or options.study_block or options.library_skill < 1
                 or request.source_id not in study_declarations(session, request.reader)):
-            raise ValueError("请核对本人私密行动、查阅地点和用时；同一原件不能反复请求检定。")
+            raise ValueError("地点或时间对不上，或者这份原件已经检定过了。")
         service._validate_keeper_world_time_mutation(session, language=language)
         service._request_investigator_check(session_id, KeeperCheckPromptRequest(
             operator_id=request.operator_id, expected_state_version=expected, target_actor_id=request.reader,
@@ -129,7 +129,7 @@ def require_study_site(session: SessionState, actor: str, clue_id: str, prompt_i
     offer = page_offers(session, reader=actor).get(clue_id)
     options = offer.reading_options.get(actor) if offer else None
     if not options or options.study_block or not options.study.check or options.study.check.prompt_id != prompt_id:
-        raise ValueError("请先回到查阅地点并核对原件，或请守秘人取消请求。")
+        raise ValueError("要先回到能看原件的地方。")
 
 
 def study_page(
@@ -139,7 +139,7 @@ def study_page(
     session, language, expected, offer = _context(service, session_id, clue_id, request)
     options = offer.reading_options.get(request.reader)
     if not options or options.study_block or request.minutes > options.remaining:
-        raise ValueError("请核对查阅人、所在地点及剩余时间，不能代他人累计时间。")
+        raise ValueError("人不在那里，或时间对不上，请重新选。")
     service._validate_keeper_world_time_mutation(session, language=language)
     now = datetime.now(timezone.utc)
     pause_departed_npc_searches(service, session, language=language, at=now)
@@ -152,7 +152,7 @@ def study_page(
         text=STUDY_RECEIPT, structured_payload={"control_type": STUDY, "reader": proof.model_dump(mode="json")},
     ))
     service._record_world_time_advance(
-        session, resolution, operator_id=request.operator_id, language=language, reason="守秘人确认经过的调查时间",
+        session, resolution, operator_id=request.operator_id, language=language, reason="主持人确认经过的调查时间",
         expected_version=expected, current_time=now, study_audit=proof.model_dump(mode="json"),
     )
     return minutes == options.remaining
@@ -163,16 +163,16 @@ def deliver_page(
 ) -> None:
     session, language, expected, offer = _context(service, session_id, clue_id, request)
     if offer.edition != request.edition:
-        raise ValueError("请核对附页和游戏时钟，刷新后再确认当前版本。")
+        raise ValueError("情况变了，请刷新后再试。")
     if len(set(request.readers)) != len(request.readers) or not set(request.readers) <= set(offer.recipients):
-        raise ValueError("请核对收件人是否在场、已掌握必要材料且可领取这一版。")
+        raise ValueError("有人不在场，或还不能看这份资料，请重新选。")
     reading = None
     if rule := offer.page.reading:
         if len(request.readers) != 1:
-            raise ValueError("译文须逐人核对，请只选一名调查员。")
+            raise ValueError("译文一次只能给一个人。")
         reading = offer.reading_options[request.readers[0]].confirm(rule, request.method, request.reason)
     elif request.method or request.reason:
-        raise ValueError("普通附页不需要解读裁定。")
+        raise ValueError("这份资料不用检定。")
     receipt = HandoutDelivery(clue_id=clue_id, readers=request.readers, revised=offer.revised, reading=reading,
                               observation=offer.observation)
     _record_delivery(service, session, receipt, offer, expected, language)
@@ -231,7 +231,7 @@ def arrange_reading(
     if isinstance(request, KeeperInviteRequest):
         pair = next((p for p in offer.available_pairs if p.actors == (request.reader, request.translator)), None)
         if not pair or pair.revised != (request.edition == "revised"):
-            raise ValueError("请核对现场、双方持有的原件、译者资格与版本。")
+            raise ValueError("两个人要在一起，手上都有原件才行。")
         _record_pairing(service, session, session.keeper_id, "invite", expected, pair=pair)
         return
     invite = next((i for i in offer.invitations if i.invitation_id == request.invitation_id), None)
@@ -241,7 +241,7 @@ def arrange_reading(
         _record_pairing(service, session, session.keeper_id, "cancel", expected, invitation_id=invite.invitation_id)
         return
     if not invite.ready or invite.pair not in offer.pairs:
-        raise ValueError("须双方都同意，并在原现场核对共读资格和同一版本，才能交付。")
+        raise ValueError("两个人都同意、都在场，才能一起看。")
     receipt = HandoutDelivery(
         clue_id=clue_id, readers=invite.pair.recipients, revised=invite.pair.revised,
         reading=ReadingEvidence(method="paired", invitation_id=invite.invitation_id),
@@ -256,7 +256,7 @@ def reply_to_reading(
         raise PermissionError("共读需要本人身份。")
     session = service.repository.get(session_id)
     if session is None:
-        raise LookupError("找不到这场跑团。")
+        raise LookupError("没有找到这个团。")
     expected = service._resolve_mutation_expected_version(session, version, language=session.language_preference)
     offers = page_offers(session, reader=actor)
     invites = (i for offer in offers.values() for i in offer.invitations)
@@ -265,5 +265,5 @@ def reply_to_reading(
         raise ValueError("没有可回应的共读邀请。")
     invite.require_reply(actor, choice)
     if choice == "accept" and not invite.can_accept(session, actor, offers[invite.pair.clue_id].revised):
-        raise ValueError("请在当前版本有效时回到邀请地点，再参与共读。")
+        raise ValueError("资料换版之前回到约好的地点，才能一起看。")
     _record_pairing(service, session, actor, choice, expected, invitation_id=invitation_id)

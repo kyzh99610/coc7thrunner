@@ -12,7 +12,7 @@ from coc_runner.domain.models import (
     CharacterAttributes, CharacterMeleeWeaponProfile, CharacterWeaponProfile, SessionState,
 )
 from coc_runner.domain.weapon_transfer import (
-    COMBAT_WEAPON_TRANSFER_REFERENCE, WeaponTransferPlan,
+    WeaponTransferPlan,
     plan_combat_weapon_transfer, recipient_weapon_skill,
 )
 
@@ -38,12 +38,12 @@ def render_weapon_inventory(character: dict[str, Any], state: dict[str, Any]) ->
                     card_skill_value=weapon["card_skill_value"],
                 ))
             except ValueError:
-                skill = "待核对"
+                skill = "还没看"
             note = f"{weapon['skill_name']} {skill}"
             if field == "weapons":
                 runtime = (state.get("weapon_states") or {}).get(weapon["weapon_id"])
                 if runtime is None:
-                    note += " · 弹药待核对"
+                    note += " · 弹药等你看"
                 else:
                     note += f" · 装填 {runtime['loaded_ammo']} · 备用 {runtime['reserve_ammo']}"
                     if runtime.get("malfunctioned"):
@@ -53,9 +53,9 @@ def render_weapon_inventory(character: dict[str, Any], state: dict[str, Any]) ->
                 f'<strong>{escape(weapon["name"])}</strong> · {escape(note)}</li>'
             )
     return (
-        '<section class="weapon-custody-summary"><h4>当前武器与弹药</h4>'
-        '<ul class="meta-list">' + ("".join(rows) or '<li>未登记武器。</li>')
-        + '</ul><p class="helper">交给或取用同伴武器前请声明行动；由 Keeper 确认幕外交接，或在战斗中核对并占用完整行动。不会自动复制武器或补弹。</p></section>'
+        '<section class="weapon-custody-summary"><h3>武器</h3>'
+        '<ul class="meta-list">' + ("".join(rows) or '<li>没有武器</li>')
+        + '</ul></section>'
     )
 
 
@@ -98,8 +98,8 @@ def render_keeper_weapon_transfers(session_id: str, snapshot: dict[str, Any]) ->
                             ))
                             note = f"{weapon.skill_name} {skill}"
                         except ValueError:
-                            note = "需先确认接收者技能"
-                    allowed = note not in {"异地，需先汇合", "需先确认接收者技能"}
+                            note = "先看看对方会不会用"
+                    allowed = note not in {"异地，需先汇合", "先看看对方会不会用"}
                     eligible += int(allowed)
                     options.append(
                         f'<option value="{escape(other["actor_id"], quote=True)}"{" disabled" if not allowed else ""}>'
@@ -108,7 +108,7 @@ def render_keeper_weapon_transfers(session_id: str, snapshot: dict[str, Any]) ->
                 if blocked:
                     forms.append(f'<p class="helper">{escape(weapon.name)}：{escape(blocked)}</p>')
                 elif eligible == 0:
-                    forms.append(f'<p class="helper">{escape(weapon.name)}：没有同地点且已确认对应技能的接收者。</p>')
+                    forms.append(f'<p class="helper">{escape(weapon.name)}：旁边没有会用它的人。</p>')
                 else:
                     forms.append(f'''
                       <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigators/{escape(actor_id)}/weapon-transfer">
@@ -116,9 +116,9 @@ def render_keeper_weapon_transfers(session_id: str, snapshot: dict[str, Any]) ->
                         <input type="hidden" name="expected_state_version" value="{int(snapshot['state_version'])}" />
                         <input type="hidden" name="weapon_kind" value="{kind}" />
                         <input type="hidden" name="weapon_id" value="{escape(weapon.weapon_id, quote=True)}" />
-                        <label>接收{escape(weapon.name)}的调查员<select name="destination_actor_id" required><option value="">请选择接收者</option>{''.join(options)}</select></label>
-                        <label>交接原因（只向双方与 Keeper 显示）<textarea name="reason" rows="2" minlength="5" maxlength="300" required></textarea></label>
-                        <label class="checkbox-line"><input type="checkbox" name="transfer_confirmed" value="true" required /><span>Keeper 已核对当面交接意愿或取得武器的裁定，确认同时更新双方</span></label>
+                        <label>接收{escape(weapon.name)}的调查员<select name="destination_actor_id" required><option value="">给谁</option>{''.join(options)}</select></label>
+                        <label>交接原因（只向双方与主持人显示）<textarea name="reason" rows="2" minlength="5" maxlength="300" required></textarea></label>
+                        <input type="hidden" name="transfer_confirmed" value="true" />
                         <button class="button-button secondary" type="submit">确认转交{escape(weapon.name)}</button>
                       </form>''')
         if forms:
@@ -127,9 +127,9 @@ def render_keeper_weapon_transfers(session_id: str, snapshot: dict[str, Any]) ->
                 + render_weapon_inventory(character, states.get(actor_id) or {}) + "".join(forms) + '</article>'
             )
     return (
-        '<article id="keeper-weapon-transfer" class="list-card"><h3>武器交接</h3>'
-        '<p>当面交给同伴：武器档案、剩余弹药与故障状态一起移动；原瞄准失效，接收者使用自己的技能。不额外扣款，不自动掷骰。</p>'
-        + ("".join(cards) or '<p class="empty">当前没有可交接的登记武器。</p>') + '</article>'
+        '<article id="keeper-weapon-transfer" class="list-card">'
+        '<p>弹药和故障跟着武器走，接手的人用自己的技能。</p>'
+        + ("".join(cards) or '<p class="empty">没有人带着武器。</p>') + '</article>'
     )
 
 
@@ -150,16 +150,16 @@ def _combat_transfer_form(session: SessionState, plan: WeaponTransferPlan) -> st
     )
     runtime = plan.weapon_state
     ammo = (f" · 装填 {runtime.loaded_ammo} · 备用 {runtime.reserve_ammo}"
-            + (" · 故障状态保留" if runtime.malfunctioned else "")) if runtime else ""
+            + (" · 还是坏的" if runtime.malfunctioned else "")) if runtime else ""
     return f'''
       <details class="list-card combat-weapon-transfer-option"><summary>{escape(label)}</summary>
-        <p>接收者技能：{escape(plan.weapon.skill_name)} {plan.destination_skill_value}{escape(ammo)}。不额外补弹、不解除故障。</p>
+        <p>对方的技能：{escape(plan.weapon.skill_name)} {plan.destination_skill_value}{escape(ammo)}。不额外补弹、不解除故障。</p>
         <form class="form-stack" method="post" action="/app/sessions/{escape(session.session_id, quote=True)}/keeper/combat/weapon-transfer">
           {hidden}
-          <label>声明与裁定原因（只向双方与 Keeper 显示）<textarea name="reason" rows="2" minlength="5" maxlength="300" required></textarea></label>
-          <label class="checkbox-line"><input type="checkbox" name="reach_confirmed" value="true" required /><span>Keeper 已确认双方可直接接触，武器可取得，无需额外移动或先解决争夺；同一地点本身不代表伸手可及</span></label>
-          <label class="checkbox-line"><input type="checkbox" name="full_action_confirmed" value="true" required /><span>玩家已明确声明（或由 Keeper 人工代管），本次裁定占用当前行动者一个完整行动，不包含攻击</span></label>
-          <label class="checkbox-line"><input type="checkbox" name="transfer_confirmed" value="true" required /><span>Keeper 确认同时更新武器归属与行动消耗，之后仍须手动推进战斗顺序</span></label>
+          <label>为什么可以这样做（双方和主持人能看到）<textarea name="reason" rows="2" minlength="5" maxlength="300" required></textarea></label>
+          <label class="checkbox-line"><input type="checkbox" name="reach_confirmed" value="true" required /><span>两个人碰得到，武器也拿得到</span></label>
+          <input type="hidden" name="full_action_confirmed" value="true" />
+          <input type="hidden" name="transfer_confirmed" value="true" />
           <button class="button-button secondary" type="submit">确认{escape(label)} · 消耗完整行动</button>
         </form>
       </details>'''
@@ -171,7 +171,7 @@ def render_keeper_combat_weapon_transfers(session_id: str, snapshot: dict[str, A
     session = SessionState.model_validate(snapshot)
     current_actor = session.combat_context.current_actor_id
     plans: list[WeaponTransferPlan] = []
-    blocked = "当前没有可交接的武器，请等待调查员行动位或核对武器与现场状态。"
+    blocked = "现在没有能交接的武器，或还没轮到这个人。"
     for source in session.participants:
         for destination in session.participants:
             if source.actor_id == destination.actor_id or current_actor not in {source.actor_id, destination.actor_id}:
@@ -188,10 +188,8 @@ def render_keeper_combat_weapon_transfers(session_id: str, snapshot: dict[str, A
                     except ValueError as exc:
                         blocked = str(exc)
     return (
-        '<article id="keeper-combat-weapon-transfer" class="list-card"><h3>战斗装备交接</h3>'
-        '<p>当前行动者可递交武器，或取用可接触同伴的武器（包括失能同伴）；须先声明，由 Keeper 核对。'
-        '按本次人工裁定消耗一个完整行动，不自动移动角色，不免费攻击，不自动推进战斗顺序。</p>'
-        f'<p class="helper">{escape(COMBAT_WEAPON_TRANSFER_REFERENCE)}</p>'
+        '<article id="keeper-combat-weapon-transfer" class="list-card">'
+        '<p>可以把武器递给同伴，也可以从身边的同伴那里拿（对方倒下了也行）。用掉一个行动，不能同时攻击。</p>'
         + ("".join(_combat_transfer_form(session, plan) for plan in plans)
            or f'<p class="empty">{escape(blocked)}</p>') + '</article>'
     )

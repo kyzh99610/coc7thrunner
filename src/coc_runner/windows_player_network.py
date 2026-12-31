@@ -122,6 +122,10 @@ def windows_network_kind(host: str) -> NetworkKind:
     return _CATEGORY.get(next(iter(match)), "unknown") if len(match) == 1 else "unknown"
 
 
+class NetworkIsPublic(ValueError):
+    """Windows treats this network as a stranger's. Only its owner can say otherwise."""
+
+
 def require_windows_private_player_network(host: str) -> None:
     if os.name != "nt":
         return
@@ -129,7 +133,9 @@ def require_windows_private_player_network(host: str) -> None:
     if kind == "private":
         return
     if kind == "public":
-        raise ValueError("所选地址属于 Windows 公用网络，未开放玩家入口。可继续在本机主持。")
+        raise NetworkIsPublic(
+            "Windows 把这个网络当成“公用”的，不让别人连进来。\n\n"
+            "是自己家的网络，就到“设置 → 网络和 Internet”，点开正在用的网络，改成“专用”。")
     if kind == "domain":
-        raise ValueError("所选地址属于 Windows 域网络，未开放玩家入口。请选已确认可信的专用网络。")
-    raise ValueError("无法确认所选地址属于 Windows 专用网络，未开放玩家入口。可继续在本机主持。")
+        raise ValueError("这是公司或学校管理的网络，不能在这里开放。请换到自己家的网络。")
+    raise ValueError("看不出这个地址是不是自己家的网络，先不开放。请换一个地址试试。")

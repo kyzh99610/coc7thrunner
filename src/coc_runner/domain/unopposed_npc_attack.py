@@ -83,29 +83,29 @@ class UnopposedAttackPlan:
 def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpcAttackRequest) -> UnopposedAttackPlan:
     combat = session.combat_context
     if session.status != 'active' or combat is None or combat.status != 'active':
-        raise ValueError('只能在进行中的战斗处理本次 NPC 攻击。')
+        raise ValueError("现在没有战斗。")
     if not request.unable_defense_confirmed or not request.attack_confirmed:
-        raise ValueError('Keeper 必须分别确认无法防御状态与本次攻击结算。')
+        raise ValueError("没有保存，请再确认一次。")
     if (combat.started_at.isoformat() != request.context_id or combat.round_number != request.round_number
             or combat.current_actor_id != request.npc_id):
-        raise ConflictError('战斗或 NPC 行动位已变化，请刷新；没有执行攻击。')
+        raise ConflictError("战斗的情况变了，没有攻击。请刷新再试。")
     if combat.current_turn_action_recorded:
-        raise ConflictError('这个 NPC 的完整行动已经使用，不能再次攻击。')
+        raise ConflictError("这个人物的完整行动已经使用，不能再次攻击。")
     if (combat.pending_npc_fighting_maneuver or combat.pending_investigator_npc_melee_attack
             or combat.pending_investigator_npc_fighting_maneuver):
-        raise ConflictError('先处理其他待执行攻击或战技，不能借此绕过回应。')
+        raise ConflictError('先处理别的攻击或战技。')
     if any(s.pending_damage_context is not None for s in session.character_states.values()):
-        raise ConflictError('请先结算已有待处理伤害。')
+        raise ConflictError('还有伤害没算，先算完。')
     target = next((p for p in session.participants if p.actor_id == request.target_actor_id), None)
     health = session.character_states.get(request.target_actor_id)
     if target is None or target.kind != 'human' or health is None or target.actor_id not in combat.participant_actor_ids:
-        raise ValueError('目标必须是本场战斗中有伤势记录的真人调查员。')
+        raise ValueError('要打的人得是正在战斗的调查员。')
     if target.actor_id not in present_investigators_at_scene(session, session.current_scene.scene_id):
-        raise ValueError('目标不在当前战斗地点，不能远程结算攻击。')
+        raise ValueError("目标不在战斗的地方。")
     if health.death_confirmed or health.current_hit_points <= 0:
-        raise ConflictError('目标已死亡或 HP 已归零，不继续记录普通伤害；特殊致死后果须由 Keeper 另行明确裁定。')
+        raise ConflictError("目标的生命已经是 0，不用再算普通伤害。")
     if not health.is_unconscious:
-        raise ConflictError('尚未确认昏迷，不能跳过玩家防御；重伤意识待判须先处理。')
+        raise ConflictError("他还没昏迷，要让玩家自己防御。")
     npc = next((n for n in session.scenario.npcs if n.npc_id == request.npc_id), None)
     runtime = session.canonical_state.npc_runtime.get(request.npc_id) if session.canonical_state else None
     if (npc is None or npc.combat_profile is None or runtime is None or not runtime.combat_capable
@@ -113,7 +113,7 @@ def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpc
             or not runtime.present_in_scene
             or (runtime.active_scene_id is not None and runtime.active_scene_id != session.current_scene.scene_id)
             or not is_npc_known_to_investigator(runtime, target.actor_id)):
-        raise ConflictError('NPC 不在本场或没有可用的已复核战斗资料。')
+        raise ConflictError("这个人物没有战斗资料，请先填好。")
     profile = bounded_preparation_damage(npc.combat_profile)
     pending = combat.pending_npc_attack
     if pending is not None:
@@ -121,16 +121,16 @@ def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpc
                 or pending.attack_mode != request.attack_mode or pending.round_number != combat.round_number
                 or pending.firing_mode != request.firing_mode or pending.shot_count != request.shot_count
                 or pending.automatic_rounds != request.automatic_rounds):
-            raise ConflictError('不能改写原声明或绕过多目标扫射的其他回应；请先核对或撤回原声明。')
+            raise ConflictError("还有别的攻击没处理完，先处理或收回。")
         sources = [e for e in session.timeline if e.event_id == request.source_declaration_event_id
             and e.created_at == pending.created_at and e.actor_id == pending.declared_by_operator_id
             and e.structured_payload.get('control_type') == 'keeper_npc_attack_declaration'
             and e.structured_payload.get('npc_id') == request.npc_id
             and e.structured_payload.get('target_actor_id') == target.actor_id]
         if len(sources) != 1:
-            raise ConflictError('无法唯一核对原攻击声明，没有猜测性结算。')
+            raise ConflictError('找不到原来的攻击，没有处理。')
     elif request.source_declaration_event_id is not None:
-        raise ConflictError('原声明已处理，不能将旧表单当作新攻击。')
+        raise ConflictError("原来的行动已处理，不能将旧表单当作新攻击。")
     distance = combat.participant_npc_distance_feet.get(target.actor_id, {}).get(npc.npc_id)
     aimed = pending.aim_bonus_applies if pending else runtime.firearm_aimed_target_actor_id == target.actor_id
     if request.attack_mode == 'melee':
@@ -140,9 +140,9 @@ def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpc
     else:
         firearm = profile.firearm_profile
         if firearm is None or runtime.firearm_malfunctioned or distance is None:
-            raise ConflictError('枪械、故障或当前距离未核对，不能掷骰。')
+            raise ConflictError("枪的情况或距离还不清楚，不能掷骰。")
         if request.attack_roll_mode != 'roll':
-            raise ValueError('枪击即使无法防御也必须进行正常攻击检定。')
+            raise ValueError("对方就算没法防，开枪也要正常掷骰。")
         if not parse_firearm_rate_profile(firearm.attacks_per_round).supports(request.firing_mode):
             raise ValueError('人物卡不支持这种枪械射击模式。')
         resolve_firearm_attack_parameters(distance_feet=distance, base_range_yards=firearm.base_range_yards,
@@ -153,7 +153,7 @@ def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpc
             rounds = request.shot_count
         else:
             if request.shot_count != 1 or request.automatic_rounds is None:
-                raise ValueError('自动射击必须锁定一组弹数计划。')
+                raise ValueError("自动射击要锁定一组弹数计划。")
             skill = resolve_reviewed_automatic_fire_skill(card_skill_name=firearm.skill_name,
                 card_skill_value=firearm.skill_value, mode=request.firing_mode,
                 reviewed_full_auto_skill_name=firearm.full_auto_skill_name,
@@ -162,7 +162,7 @@ def validate_unopposed_attack(session: SessionState, request: KeeperUnopposedNpc
                 skill_value=skill.skill_value, rate_profile=parse_firearm_rate_profile(firearm.attacks_per_round))
             rounds = request.automatic_rounds
         if runtime.firearm_loaded_ammo is None or rounds > runtime.firearm_loaded_ammo:
-            raise ConflictError('已装填弹药不足以完成明确声明的攻击。')
+            raise ConflictError("枪里的子弹不够打这么多发。")
     penalty = int(any(e.effect == 'create_disadvantage' and e.next_melee_penalty_dice_remaining > 0
                       for e in runtime.fighting_maneuver_effects))
     return UnopposedAttackPlan(profile, health.current_hit_points, target.character.armor_value, distance, aimed, penalty)

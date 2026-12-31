@@ -17,11 +17,11 @@ def check_simultaneous_sites(keys: list[_Key], sites: dict[_Key, _Key]) -> None:
     if not keys:
         return
     if not 2 <= len(keys) <= 4 or len(set(keys)) != len(keys):
-        raise ValueError("同次揭晓需要 2–4 个不同的重大结果。")
+        raise ValueError("同时揭晓要选 2–4 件不同的大事。")
     if any(key not in sites for key in keys):
-        raise ValueError("同次揭晓只能选择需要现场小组逐人声明且无附加效果的结果。")
+        raise ValueError("一起揭晓的结果，得是现场每个人各自决定、没有附加效果的那种。")
     if len({sites[key] for key in keys}) != len(keys):
-        raise ValueError("同次揭晓的各组必须在不同地点。")
+        raise ValueError("同时揭晓的各组要在不同地点。")
 
 
 class JointFronts(BaseModel):
@@ -34,7 +34,7 @@ class JointFronts(BaseModel):
 
     def check_locations(self, scene_id: str | None, plans: Iterable[NpcInvestigationPlan]) -> None:
         if not scene_id:
-            raise ValueError("多线结局必须指定一个现场小组逐人声明的重大结果。")
+            raise ValueError("多线结局要对应一个由现场每个人各自决定的重大结果。")
         by_id = {plan.plan_id: plan for plan in plans}
         people: set[str] = set()
         places = {scene_id}
@@ -43,6 +43,6 @@ class JointFronts(BaseModel):
             if plan is None:
                 raise ValueError("多线结局引用了不存在的查访。")
             if plan.npc_id in people or plan.scene_id in places:
-                raise ValueError("每条战线须在不同地点，同一位同伴不能同时分守两地。")
+                raise ValueError("每条战线要在不同地点，同一位同伴不能同时分守两地。")
             people.add(plan.npc_id)
             places.add(plan.scene_id)

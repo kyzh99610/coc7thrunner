@@ -9,7 +9,7 @@ from coc_runner.compat import StrEnum
 
 COC7_KEEPER_LOCATION_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1.pdf · 第10章 主持游戏："
-    "Keeper 负责呈现谜题并裁定当前世界状况"
+    "主持人负责呈现谜题并裁定当前世界状况"
 )
 COC7_KEEPER_LOCATION_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx · HP、SAN、MP、Luck、技能、状态、"

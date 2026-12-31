@@ -36,7 +36,7 @@ def _record(service: SessionService, session_id: str, actor_id: str | None = Non
     try:
         return service.export_readable_session_record(session_id, actor_id=actor_id)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail="找不到此会话或调查员，未生成记录。") from exc
+        raise HTTPException(status_code=404, detail="没有找到这个团或调查员。") from exc
 
 
 @router.get("/app/sessions/{session_id}/recap/export")

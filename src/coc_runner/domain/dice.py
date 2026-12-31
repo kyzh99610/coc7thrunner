@@ -203,12 +203,6 @@ def evaluate_melee_attack_resolution(
     return AttackResolution.HIT
 
 
-def evaluate_ranged_attack_resolution(actor_roll: D100Roll) -> AttackResolution:
-    if actor_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}:
-        return AttackResolution.MISS
-    return AttackResolution.HIT
-
-
 def resolve_hit_location(roll_value: int) -> HitLocation:
     if not 1 <= roll_value <= 20:
         raise ValueError("hit location roll must be between 1 and 20")

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from html import escape
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.application.scenario_resolution import collect_scenario_resolution_runtime_blockers
+from coc_runner.application.scenario_resolution import blocker_label, collect_scenario_resolution_runtime_blockers
 from coc_runner.application.source_check_workflow import pending_check_source_ids
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.joint_resolution import confirmed_together
@@ -30,7 +30,7 @@ def split_link(session: SessionState) -> str:
     return (
         '<p class="helper"><a class="button-link secondary" '
         f'href="/app/sessions/{escape(session.session_id)}/keeper/simultaneous-narration">分队同时揭晓</a> '
-        f'已有 {ready}/{len(groups)} 组交齐声明。可分别写结果，一起发送，各组只看自己的部分。</p>'
+        f'已有 {ready}/{len(groups)} 组都交了行动。可以分别写结果，一起发送，各组只看自己的。</p>'
     )
 
 
@@ -53,7 +53,7 @@ def read_split_review(
 ) -> SimultaneousNarration:
     binding = _binding(session, groups)
     if any(form.get(key) != value for key, value in binding.items()):
-        raise ConflictError("本局或分队已经变化。请重新打开，逐组核对，不要直接沿用旧结果。")
+        raise ConflictError("队伍的情况变了，请重新打开再写一次。")
     intent = form.get("intent")
     if intent not in {"preview", "edit", "publish"}:
         raise ValueError("请先预览各组结果。")
@@ -73,15 +73,15 @@ def read_split_review(
             beat_id=form.get(f"beat_{i}") or None, share_confirmed=form.get(f"share_{i}") == "yes",
         ))
     if form.keys() - allowed:
-        raise ValueError("请勿添加其他接收人或修改分队。")
+        raise ValueError("分队和接收的人不能改。")
     draft = SimultaneousNarration(
         operator_id=session.keeper_id, expected_state_version=session.state_version, results=tuple(rows),
     )
     if intent == "publish":
         if form.get("confirmed") != "yes":
-            raise ValueError("请先明确确认所有小组的接收人和结果。")
+            raise ValueError("请先看过每组的人和结果。")
         if not hmac.compare_digest(form.get("proof", "").encode(), _proof(session.session_id, draft).encode()):
-            raise ValueError("结果与上次预览不一致，请重新核对。")
+            raise ValueError("内容和预览时不一样了，请再看一遍。")
     return draft
 
 
@@ -95,25 +95,24 @@ def _editor(group: NarrationGroup, i: int, values: Mapping[str, str]) -> str:
         f'{escape(values.get(f"text_{i}", ""))}</textarea></label>',
     ]
     if group.outcomes:
-        options = ['<option value="">只裁定行动，不确认剧情结果</option>']
+        options = ['<option value="">没有，只说行动的结果</option>']
         for key, title in group.outcomes.items():
             selected = " selected" if values.get(f"beat_{i}") == key else ""
             options.append(f'<option value="{escape(key)}"{selected}>{escape(title)}</option>')
-        fields.append(f'<label>同时确认现场剧情结果<select name="beat_{i}">{"".join(options)}</select></label>')
+        fields.append(f'<label>发生了哪件大事<select name="beat_{i}">{"".join(options)}</select></label>')
     if group.needs_sharing:
         fields.append(
-            f'<label class="checkbox-row"><input type="checkbox" name="share_{i}" value="yes" required>'
-            '有人单独提交了声明。我已核对，以上结果可以告诉组内所有人。</label>'
+            f'<label class="checkbox-row"><input type="checkbox" name="share_{i}" value="yes" required>有人是私下写的行动，这个结果可以让全组知道</label>'
         )
     return "".join(fields)
 
 
 def _preview(group: NarrationGroup, i: int, result: LocalResult) -> str:
-    line = '<p class="helper">只裁定行动，不确认剧情结果</p>'
+    line = '<p class="helper">没有，只说行动的结果</p>'
     if result.beat_id:
         line = f'<p>同时确认：{escape(group.outcomes[result.beat_id])}</p>' + _hidden(f"beat_{i}", result.beat_id)
     if result.share_confirmed:
-        line += _hidden(f"share_{i}", "yes") + '<p class="helper">已核对组内分享范围</p>'
+        line += _hidden(f"share_{i}", "yes") + '<p class="helper">分享给这几个人</p>'
     return (
         '<strong>他们会看到</strong>'
         f'<p style="white-space:pre-wrap">{escape(result.text)}</p>' + _hidden(f"text_{i}", result.text) + line
@@ -134,36 +133,36 @@ def _synchronized_endings(session: SessionState, preview: SimultaneousNarration 
         keys = ending.simultaneous_beat_ids
         missing = [labels[key] for key in keys if key not in chosen]
         if completed.intersection(keys):
-            tip = "已同次揭晓" if confirmed_together(session, keys) else "已分次裁定，不能补记同步"
+            tip = "已经同时揭晓" if confirmed_together(session, keys) else "已经分开处理过，不能再改成同时"
         elif not missing:
-            tip = "本次已配齐，确认发送后才计入。不会自动结案。"
+            tip = "都写好了，发送之后才算。"
         elif chosen.intersection(keys):
             tip = "还缺" + "、".join(missing) + "。现在发送将错过这个结局；可返回修改。"
         else:
-            tip = "同次选择 " + " ＋ ".join(missing)
+            tip = "还要一起选 " + " ＋ ".join(missing)
         rows.append(f"<li><strong>{escape(ending.title)}</strong> · {escape(tip)}</li>")
-    return '<aside class="list-card"><h3>同步条件 · 仅守秘人</h3><ul>' + "".join(rows) + "</ul></aside>"
+    return '<aside class="list-card"><h3>要一起揭晓的结局（只有主持人看得到）</h3><ul>' + "".join(rows) + "</ul></aside>"
 
 
 def render_split_review(
     session: SessionState, groups: list[NarrationGroup], values: Mapping[str, str],
-    preview: SimultaneousNarration | None, *, blockers: Mapping[str, str], receipts: Mapping[str, str],
+    preview: SimultaneousNarration | None, *, receipts: Mapping[str, str],
 ) -> str:
     if len(groups) < 2:
-        return '<article class="list-card">至少两处地点各有在场的真人调查员时，才可同时揭晓。</article>'
-    reasons = [blockers.get(code, "仍有待处理的流程") for code in collect_scenario_resolution_runtime_blockers(session)
+        return '<article class="list-card">至少两处地点各有在场的玩家时，才可同时揭晓。</article>'
+    reasons = [blocker_label(code) for code in collect_scenario_resolution_runtime_blockers(session)
                if code != "unresolved_player_turn"]
     if pending_check_source_ids(session):
-        reasons.append("有声明仍待检定")
+        reasons.append("有行动还没掷骰")
     if not all(group.ready for group in groups):
-        reasons.append("请等各组成员亲自提交声明，收齐后刷新本页")
+        reasons.append("等每组都写了行动，再刷新")
     parts = ['<form class="form-stack" method="post" autocomplete="off" '
              f'action="/app/sessions/{escape(session.session_id)}/keeper/simultaneous-narration">']
     parts.extend(_hidden(key, value) for key, value in _binding(session, groups).items())
     if reasons:
-        parts.append(f'<p role="status">{"；".join(map(escape, reasons))}。暂不能同时揭晓。</p>')
+        parts.append(f'<p role="status">{"；".join(map(escape, reasons))}。现在还不能一起揭晓。</p>')
     elif preview:
-        parts.append('<p role="status">预览中，还没有发送。地点、原声明和剧情选项仅供 Keeper 核对。</p>')
+        parts.append('<p role="status">这是预览，还没有发送。</p>')
     parts.append('<div class="field-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))">')
     for i, group in enumerate(groups):
         names = escape("、".join(group.members.values()))
@@ -175,7 +174,7 @@ def render_split_review(
         )
         for actor, name in group.members.items():
             source = group.sources.get(actor)
-            text = source.text if source else "等待本人声明"
+            text = source.text if source else "等他写行动"
             check = receipts.get(source.action_id) if source else None
             parts.append(f'<p><b>{escape(name)}</b>：{escape(text)}</p>')
             if check:
@@ -189,8 +188,7 @@ def render_split_review(
         if preview:
             parts.append(_hidden("proof", _proof(session.session_id, preview)))
             parts.append(
-                '<label class="checkbox-row"><input type="checkbox" name="confirmed" value="yes" required>'
-                '我已核对每组接收人、叙事和剧情结果，确认一次写入本局历史。</label>'
+                '<input type="hidden" name="confirmed" value="true" />'
                 '<div class="inline-form-grid">'
                 '<button class="button-button secondary" name="intent" value="edit" formnovalidate>返回修改</button>'
                 '<button class="button-button" name="intent" value="publish">确认同时揭晓</button></div>'

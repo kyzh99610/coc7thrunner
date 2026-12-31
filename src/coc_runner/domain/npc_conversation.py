@@ -35,8 +35,8 @@ STATUS_LABELS = {
     NpcConversationStatus.CORROBORATED: "已有佐证",
     NpcConversationStatus.DISPUTED: "存在矛盾",
     NpcConversationStatus.FULFILLED: "约定已履行",
-    NpcConversationStatus.BROKEN: "未能守约",
-    NpcConversationStatus.CLOSED: "Keeper 已结束跟进",
+    NpcConversationStatus.BROKEN: "没有守约",
+    NpcConversationStatus.CLOSED: "主持人已结束跟进",
 }
 
 
@@ -60,7 +60,7 @@ def npc_conversation_witnesses(
     runtime: NpcRuntimeState, *, current_scene_id: str, scene_witness_ids: list[str]
 ) -> list[str]:
     if not runtime.present_in_scene or runtime.active_scene_id not in {None, current_scene_id}:
-        raise ValueError("NPC 不在当前场景，不能登记为调查员亲耳听见的对话。")
+        raise ValueError("他不在这里，调查员听不到。")
     witnesses = [
         actor_id for actor_id in scene_witness_ids
         if runtime.known_to_investigators and (
@@ -70,7 +70,7 @@ def npc_conversation_witnesses(
         )
     ]
     if not witnesses:
-        raise ValueError("当前场景没有已认识此 NPC 的调查员；请先单独介绍 NPC。")
+        raise ValueError("这里没有认识他的调查员，请先介绍他。")
     return witnesses
 
 
@@ -149,14 +149,14 @@ class NpcConversationShare(BaseModel):
         if (len(set(self.target_actor_ids)) != len(self.target_actor_ids)
                 or self.source_actor_id in self.target_actor_ids
                 or any(not actor.strip() for actor in self.target_actor_ids)):
-            raise ValueError("转述对象必须是其他唯一的调查员。")
+            raise ValueError("要转述给另一位调查员。")
         if (self.decision == "pending") != (self.decided_at is None and self.operator_id is None):
-            raise ValueError("转述决定必须由 Keeper 留下完整确认记录。")
+            raise ValueError("转述决定要由主持人留下完整确认记录。")
         if self.decision != "pending" and (self.decided_at is None or not self.operator_id):
-            raise ValueError("转述决定缺少 Keeper 或确认时间。")
+            raise ValueError("转述决定缺少主持人或确认时间。")
         times = [self.knowledge_time, self.created_at, *([self.decided_at] if self.decided_at else [])]
         if any(time.tzinfo is None or time.utcoffset() is None for time in times) or times != sorted(times):
-            raise ValueError("转述时间必须含时区，且不能早于已知记录。")
+            raise ValueError("转述时间要含时区，且不能早于已知记录。")
         return self
 
 
@@ -230,19 +230,19 @@ class NpcConversationRecord(BaseModel):
         if self.is_pledge_exchange:
             if (len(self.heard_by_actor_ids) != 1 or self.investigation_plan_id or self.shares
                     or self.report_delivery or self.briefed_clue_id or self.private_address):
-                raise ValueError("个人约定只属于声明本人，不兼作查访、转述或出示记录。")
+                raise ValueError("和人物的约定要单独说，不能和查访、传话、出示材料放在一起。")
             if self.pledged_words is not None:
                 if (self.kind != NpcConversationKind.PROMISE or not self.pledged_words.strip()
                         or self.pledge_outcome or self.reply_to_record_id or len(self.follow_ups) > 1
                         or any(f.status == NpcConversationStatus.OPEN for f in self.follow_ups)):
-                    raise ValueError("个人约定需要本人承诺的原话，只能裁定一次。")
+                    raise ValueError("个人约定要有本人答应的原话，而且只能处理一次。")
             elif self.kind != NpcConversationKind.STATEMENT or not self.reply_to_record_id or self.follow_ups:
                 raise ValueError("履约回应须接续一条个人约定。")
         if self.approach_plan_id and (not self.private_address or self.kind != NpcConversationKind.STATEMENT):
             raise ValueError("主动搭话只能记作单独交谈，不是约定。")
         if self.private_address and (len(self.heard_by_actor_ids) != 1 or self.report_delivery
                                      or self.reply_to_record_id or self.briefed_clue_id):
-            raise ValueError("单独交谈必须是人物向一名调查员发起的现场对话。")
+            raise ValueError("单独交谈只能是当面跟一位调查员说。")
         if self.additional_briefed_clue_ids and (
             not self.briefed_clue_id or len(set(self.briefed_clue_ids)) != len(self.briefed_clue_ids)
         ):
@@ -255,7 +255,7 @@ class NpcConversationRecord(BaseModel):
         if self.investigation_plan_id and (self.kind != NpcConversationKind.PROMISE or not self.heard_by_actor_ids):
             raise ValueError("查访只能关联有现场听众的约定，不能使用证言或私档。")
         if self.reply_to_record_id == self.record_id:
-            raise ValueError("NPC 回答不能引用自身作为旧证言。")
+            raise ValueError("人物回答不能引用自身作为旧证言。")
         if len(self.heard_by_actor_ids) != len(set(self.heard_by_actor_ids)) or any(
             not actor_id.strip() for actor_id in self.heard_by_actor_ids
         ):
@@ -264,12 +264,12 @@ class NpcConversationRecord(BaseModel):
                and not (self.pledged_words and item.status == NpcConversationStatus.BROKEN) for item in self.follow_ups):
             raise ValueError("证言核验与约定履行不能混用。")
         if self.status != (self.follow_ups[-1].status if self.follow_ups else NpcConversationStatus.OPEN):
-            raise ValueError("对话状态必须来自 Keeper 的跟进记录。")
+            raise ValueError("对话状态要来自主持人的跟进记录。")
         times = [self.created_at, *(item.created_at for item in self.follow_ups)]
         if any(time.tzinfo is None or time.utcoffset() is None for time in times):
-            raise ValueError("对话时间必须包含时区。")
+            raise ValueError("对话时间要包含时区。")
         if times != sorted(times):
-            raise ValueError("对话跟进记录必须按时间排列。")
+            raise ValueError("对话跟进记录要按时间排列。")
         if len({item.share_id for item in self.shares}) != len(self.shares):
             raise ValueError("转述请求 ID 不能重复。")
         for share_index, share in enumerate(self.shares):
@@ -285,7 +285,7 @@ class NpcConversationRecord(BaseModel):
                     snapshot.source_session_id, snapshot.created_at) != (
                     self.record_id, self.npc_id, self.npc_name, self.kind, self.text,
                     self.source_session_id, self.created_at):
-                raise ValueError("转述副本必须对应原始 NPC 对话。")
+                raise ValueError("转述副本要对应原始人物对话。")
             if snapshot.status not in allowed_conversation_statuses(self.kind):
                 raise ValueError("转述状态不能改变证言或约定类型。")
             if len(snapshot.follow_up_notes) > 1:
@@ -303,7 +303,7 @@ class NpcConversationRecord(BaseModel):
                          and item.knowledge_time <= share.knowledge_time
                          and share.source_actor_id in item.target_actor_ids and item.share_id != share.share_id]
                 if not prior:
-                    raise ValueError("转述者必须先获知此记录，不能代传 Keeper 秘密。")
+                    raise ValueError("转述者要先获知此记录，不能代传主持人秘密。")
                 source = max(prior, key=lambda item: item.knowledge_time)
                 known_status, known_notes, known_time = source.snapshot.status, source.snapshot.follow_up_notes, source.knowledge_time
             if (share.knowledge_time != known_time or snapshot.status != known_status
@@ -398,15 +398,15 @@ def prepare_npc_conversation_share(
 ) -> tuple[VisibleNpcConversation, datetime]:
     known = _known_conversation(record, actor_id)
     if known is None or record.is_pledge_exchange or record.recognition or record.encounter:
-        raise ValueError("无法转述未获知的 NPC 对话；请刷新并选择自己的已知记录。")
+        raise ValueError("你没有听到过这段话，请重新选。")
     if actor_id not in colocated_actor_ids or any(target not in colocated_actor_ids for target in target_actor_ids):
-        raise ValueError("面对面转述需要所有对象在同一地点；请会合后再申请。")
+        raise ValueError("要在同一个地方才能当面说。")
     if any((target_known := _known_conversation(record, target)) and target_known[1] >= known[1]
            for target in target_actor_ids):
-        raise ValueError("所选对象已获知这段记录或更新的跟进；无需重复转述。")
+        raise ValueError("他们已经知道了。")
     if any(share.decision == "pending" and set(share.target_actor_ids) & set(target_actor_ids)
            for share in record.shares):
-        raise ValueError("这些对象已有待 Keeper 决定的转述请求；请先处理旧请求。")
+        raise ValueError("已经在等主持人决定了。")
     return known[0].model_copy(update={"follow_up_notes": known[0].follow_up_notes[-1:]}, deep=True), known[1]
 
 
@@ -416,7 +416,7 @@ def decide_npc_conversation_share(
 ) -> NpcConversationRecord:
     share = next((item for item in record.shares if item.share_id == share_id), None)
     if share is None or share.decision != "pending":
-        raise ValueError("转述请求不存在或已处理；请刷新页面。")
+        raise ValueError("这次转述已经处理过了。")
     if approved:
         # Validate recipients again, but never replace the submitted snapshot with newer private notes.
         remaining = record.model_copy(update={"shares": [item for item in record.shares if item.share_id != share_id]})
@@ -441,7 +441,7 @@ def npc_conversation_action_reference(
     record = next((item for item in records if item.record_id == record_id), None)
     known = _known_conversation(record, actor_id) if record is not None else None
     if record is None or known is None:
-        raise ValueError("无法引用未获知的 NPC 对话；请刷新并选择自己的已知记录。")
+        raise ValueError("你没有听到过这段话，请重新选。")
     audience = list(dict.fromkeys([
         actor_id,
         *(witness for witness in candidate_witness_ids
@@ -473,24 +473,10 @@ def follow_up_npc_conversation(
     if record.follow_ups and (
         record.follow_ups[-1].note == follow_up.note and record.status == follow_up.status
     ):
-        raise ValueError("这条跟进说明已经记录；请刷新页面。")
+        raise ValueError("这句已经记下了。")
     return NpcConversationRecord.model_validate({
         **record.model_dump(), "status": follow_up.status,
         "follow_ups": [*record.follow_ups, follow_up],
     })
 
 
-def npc_conversation_context_lines(records: list[VisibleNpcConversation], limit: int = 8) -> list[str]:
-    known = {record.record_id: record for record in records}
-    prioritized = sorted(
-        records, key=lambda record: (record.status != NpcConversationStatus.OPEN, -record.created_at.timestamp())
-    )
-    return [
-        f"NPC {KIND_LABELS[record.kind]}（记录其说法，不等同事实）：{record.npc_name} · "
-        f"{STATUS_LABELS[record.status]} · {record.text[:240]}"
-        + (f" · 队友 {record.relayed_by} 转述，非亲耳证言" if record.relayed_by else "")
-        + (f" · 最新跟进：{record.follow_up_notes[-1][:160]}" if record.follow_up_notes else "")
-        + (f" · 接续已知证言：{known[record.reply_to_record_id].text[:120]}"
-           if record.reply_to_record_id in known else "")
-        for record in prioritized[:limit]
-    ]

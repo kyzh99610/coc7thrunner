@@ -3,16 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 
 from coc_runner.domain.canonical_state import (
-    CanonicalBeatStatus,
-    CanonicalObjectiveCompletionSource,
-    CanonicalObjectiveConsequenceSource,
-    CanonicalObjectiveStatus,
-    CanonicalRevealSource,
-    CanonicalSceneGateSource,
-    CanonicalSceneGateStatus,
-    CanonicalSceneStatus,
-    CanonicalUnresolvedResidualScope,
-    CanonicalVisibilityScope,
+    CanonicalBeatStatus, CanonicalObjectiveCompletionSource, CanonicalObjectiveConsequenceSource,
+    CanonicalObjectiveStatus, CanonicalRevealSource, CanonicalSceneGateSource, CanonicalSceneGateStatus,
+    CanonicalSceneStatus, CanonicalUnresolvedResidualScope,
 )
 from coc_runner.domain.effects import (
     BeatOwnedFallbackRuntimeUpdate,

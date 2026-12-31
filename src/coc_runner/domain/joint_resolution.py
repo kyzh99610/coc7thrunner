@@ -97,7 +97,7 @@ def assess_fronts(session: SessionState, fronts: JointFronts) -> tuple[FrontProg
     try:
         minutes = {key: value - origin for key, value in event_minutes(session, now, ids).items()}
     except ValueError:
-        return tuple(FrontProgress(key, result == "met", "无法核对游戏时间") for key, result in fronts.searches.items())
+        return tuple(FrontProgress(key, result == "met", "还没设剧情时间") for key, result in fronts.searches.items())
 
     def assess(key: str, success: bool) -> FrontProgress:
         def waiting(reason: str) -> FrontProgress:
@@ -107,28 +107,28 @@ def assess_fronts(session: SessionState, fronts: JointFronts) -> tuple[FrontProg
                        or ruling.visibility_scope != action.visibility_scope or ruling.visible_to != action.visible_to
                        or ruling.structured_payload.get("authoritative_action_id") != action.action_id
                        or ruling.structured_payload.get(KEEPER_CONFIRMED_BEAT_KEY) != fronts.scene_beat_id):
-            return waiting("无法核对现场裁定原件")
+            return waiting("找不到现场的结果")
         task = tasks.get(key)
         if not task:
-            return waiting("现场裁定时未出发，不能事后补派" if action else "请先安排同伴出发")
+            return waiting("处理现场时他还没出发，不能补派" if action else "请先安排同伴出发")
         if task.status == "cancelled":
             return waiting("已取消，不计作检定未达标")
         start = starts.get(task.task_id)
         if (not start or start.structured_payload.get("source_plan_id") != key
                 or minutes[start.event_id] != task.start_elapsed):
-            return waiting("无法核对出发记录")
+            return waiting("找不到出发的记录")
         if not ruling:
             if task.status == "suspended":
                 return waiting("已暂停，先回原地续办")
             if task.status != "pending" or clock.elapsed_minutes_total > task.due_elapsed:
                 return waiting("已结束，错过同步时机")
-            return waiting("在岗，可核对现场声明；请在结算同伴前确认")
+            return waiting("在岗，处理同伴之前先看他的行动")
         if not _on_duty(task, at=order[ruling.event_id], minute=minutes[ruling.event_id], order=order, start=start):
-            return waiting("现场裁定时不在岗，不能补记")
+            return waiting("处理现场时他不在岗，不能补记")
         if task.status == "suspended":
             return waiting("当时在岗，现已暂停，请续办")
         if not task.roll:
-            return waiting("当时在岗，等查访到点后结算")
+            return waiting("当时在岗，等查访到点")
         roll = events.get(task.resolution_event_id or "")
         if (not roll or not _keeper_event(session, roll, "keeper_npc_investigation_rolled")
                 or roll.visibility_scope != VisibilityScope.KP_ONLY or roll.visible_to
@@ -136,11 +136,11 @@ def assess_fronts(session: SessionState, fronts: JointFronts) -> tuple[FrontProg
                 or roll.structured_payload.get("source_plan_id") != key
                 or roll.structured_payload.get("roll_total") != task.roll.total
                 or minutes[roll.event_id] < task.due_elapsed):
-            return waiting("无法核对同伴检定")
+            return waiting("找不到同伴的检定")
         if task.awaiting_reply(clock):
-            return waiting("等待回信，暂不判定战果")
+            return waiting("还在等回信")
         if task.status == "rolled":
-            return waiting("请先回报，或确认仅留私档")
+            return waiting("请先回报，或者确认只自己留着")
         report = events.get(task.report_event_id or task.withheld_event_id or "")
         shared = task.status == "reported"
         kind = "keeper_npc_investigation_report" if shared else "keeper_npc_investigation_withheld"
@@ -151,10 +151,10 @@ def assess_fronts(session: SessionState, fronts: JointFronts) -> tuple[FrontProg
                 or report.visibility_scope != (VisibilityScope.SHARED_SUBSET if shared else VisibilityScope.KP_ONLY)
                 or bool(report.visible_to) != shared or minutes[report.event_id] < task.reply_elapsed
                 or order[report.event_id] <= order[roll.event_id]):
-            return waiting("无法核对回报或留档")
+            return waiting("找不到回报")
         result = "已达标" if task.succeeded else "未达标"
         if task.succeeded != success:
-            return waiting(f"实际{result}，请核对其他结局")
+            return waiting(f"实际{result}，看看别的结局")
         return FrontProgress(key, success, f"同步成立 · {result}", True)
 
     return tuple(assess(key, result == "met") for key, result in fronts.searches.items())

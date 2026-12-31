@@ -19,9 +19,9 @@ class NotebookStatus(StrEnum):
 
 
 NOTEBOOK_STATUS_LABELS = {
-    NotebookStatus.QUESTION: "待追问",
-    NotebookStatus.HYPOTHESIS: "个人猜想",
-    NotebookStatus.CLOSED: "暂不跟进",
+    NotebookStatus.QUESTION: "一个疑问",
+    NotebookStatus.HYPOTHESIS: "我的猜想",
+    NotebookStatus.CLOSED: "先放一边",
 }
 MAX_NOTEBOOK_ENTRIES = 128
 MAX_NOTEBOOK_REVISIONS = 32
@@ -82,10 +82,10 @@ class InvestigatorNotebookEntry(BaseModel):
     @model_validator(mode="after")
     def validate_history(self) -> "InvestigatorNotebookEntry":
         if self.revisions[0].session_id != self.source_session_id:
-            raise ValueError("笔记来源必须对应最初记录的场次。")
+            raise ValueError("笔记来源要对应最初记录的场次。")
         times = [revision.created_at for revision in self.revisions]
         if any(time.tzinfo is None or time.utcoffset() is None for time in times) or times != sorted(times):
-            raise ValueError("笔记修订时间必须带时区，且按顺序保留。")
+            raise ValueError("笔记修订时间要带时区，且按顺序保留。")
         return self
 
 
@@ -99,7 +99,7 @@ def revise_notebook(
     content = {field: getattr(request, field) for field in ("title", "text", "status")}
     original = next((entry for entry in entries if entry.note_id == note_id and entry.actor_id == request.actor_id), None)
     if note_id is not None and original is None:
-        raise ValueError("找不到你要修订的私人笔记；请刷新页面。")
+        raise ValueError("没有找到这条笔记，请刷新。")
     content["evidence_links"] = resolve_notebook_evidence(
         request.evidence_selections, evidence_sources or [], original.latest.evidence_links if original else [],
     )
@@ -107,9 +107,9 @@ def revise_notebook(
                                 created_at=now, saved_at_version=request.expected_state_version + 1)
     if note_id is None:
         if len(entries) >= MAX_NOTEBOOK_ENTRIES:
-            raise ValueError("已达 128 条私人笔记上限；不会静默丢弃旧笔记。")
+            raise ValueError("笔记太多了，最多 128 条。")
         if any(all(getattr(entry.latest, field) == value for field, value in content.items()) for entry in entries):
-            raise ValueError("这条笔记已经保存；请刷新后修订原笔记。")
+            raise ValueError("这条笔记已经存好了，请刷新。")
         entry = InvestigatorNotebookEntry(
             note_id=f"note-{uuid4().hex}", actor_id=request.actor_id,
             source_session_id=session_id, source_scenario_title=scenario_title, revisions=[revision],
@@ -117,9 +117,9 @@ def revise_notebook(
         return [*entries, entry], entry
     assert original is not None
     if len(original.revisions) >= MAX_NOTEBOOK_REVISIONS:
-        raise ValueError("此笔记已保留 32 次修订；请另写一条笔记，不会覆盖旧版本。")
+        raise ValueError("这条笔记改过太多次了，请另写一条。")
     if all(getattr(original.latest, field) == value for field, value in content.items()):
-        raise ValueError("笔记没有变化；原版本已保留。")
+        raise ValueError("什么都没有改。")
     entry = InvestigatorNotebookEntry.model_validate({
         **original.model_dump(), "revisions": [*original.revisions, revision],
     })

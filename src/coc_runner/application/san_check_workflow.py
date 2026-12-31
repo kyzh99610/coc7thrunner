@@ -60,12 +60,6 @@ def require_pending_san_check_prompt(
     return prompt
 
 
-def is_rebasable_pending_san_check_prompt(action: AuthoritativeAction) -> bool:
-    if not _is_keeper_san_check_prompt(action):
-        return False
-    return _has_no_state_effect(action)
-
-
 def rebasable_san_check_action_count(
     actions: Iterable[AuthoritativeAction],
 ) -> int:

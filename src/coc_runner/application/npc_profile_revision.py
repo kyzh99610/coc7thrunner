@@ -21,7 +21,7 @@ def revise_keeper_npc_profile(
     # Only persisted records prove that resources have not already been consumed.
     session = service.repository.get(session_id)
     if session is None or session.state_version != version:
-        raise ConflictError("桌面已变化，请核对最新人物资料后再提交。")
+        raise ConflictError("桌面刚刚变了，这次没有保存。看一眼最新情况再试。")
     updated = plan_npc_profile_revision(session, npc_id, request)
     npc = next(item for item in session.scenario.npcs if item.npc_id == npc_id)
     before_profile = npc.combat_profile.model_dump(mode="json") if npc.combat_profile else None
@@ -32,7 +32,7 @@ def revise_keeper_npc_profile(
     event = SessionEvent(
         event_type=EventType.MANUAL_ACTION, actor_id=request.operator_id, actor_type=ActorType.KEEPER,
         visibility_scope=VisibilityScope.KP_ONLY, visible_to=[], is_authoritative=True,
-        text=f"{npc.name} 的战斗资料已由 Keeper 核对保存；身份、所在地和知情范围未改变。",
+        text=f"{npc.name}的战斗数值改好了。",
         structured_payload={
             "control_type": NPC_PROFILE_REVISION, "npc_id": npc_id, "reason": request.reason,
             "profile_before": before_profile, "profile_after": npc.combat_profile.model_dump(mode="json"),

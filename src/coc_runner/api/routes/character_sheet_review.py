@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from html import escape
+import json
 from typing import Mapping
 from urllib.parse import parse_qsl, quote
 
@@ -10,7 +11,8 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.dependencies import get_knowledge_service
-from coc_runner.api.web_app_layout import render_web_app_shell
+from coc_runner.api.web_app_layout import local_time, render_web_app_shell
+from coc_runner.api.web_navigation import render_keeper_sidebar
 from coc_runner.application.imported_character_review import (
     ImportedCharacterReviewDraft,
     ImportedCharacterReviewPreview,
@@ -20,14 +22,11 @@ from coc_runner.application.imported_character_review import (
     require_imported_character_version,
 )
 from coc_runner.application.investigator_creation import (
-    MANUAL_INVESTIGATOR_RULE_REFERENCE,
-    MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
     format_manual_melee_weapon_lines,
     format_manual_weapon_lines,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.character_sheet_review import IMPORTED_CHARACTER_SANITY_RULE_REFERENCE
 from knowledge.schemas import KnowledgeSourceState
 
 
@@ -38,24 +37,24 @@ ATTRIBUTE_LABELS = {
     "power": "意志 POW", "education": "教育 EDU",
 }
 IDENTITY_LABELS = {
-    "investigator_name": "调查员姓名", "occupation": "职业", "player_name": "玩家姓名",
-    "era": "时代", "age": "年龄", "sex": "性别 / 称谓", "residence": "居住地",
-    "hometown": "故乡",
+    "investigator_name": "名字", "occupation": "职业", "player_name": "谁来扮演",
+    "era": "年代", "age": "年龄", "sex": "性别或称呼", "residence": "住在哪里",
+    "hometown": "老家",
 }
 STAT_LABELS = {
-    "hp": "当前生命 HP", "mp": "当前魔法 MP", "san": "当前理智 SAN",
-    "luck": "幸运 Luck", "armor": "护甲",
+    "hp": "生命", "mp": "魔法", "san": "理智",
+    "luck": "幸运", "armor": "护甲",
 }
 TEXT_LABELS = {
-    "skills_text": "技能（每行：技能名=最终值）",
-    "inventory_text": "随身装备（每行一项）",
-    "background_traits": "调查员背景（本人和 Keeper 可见）",
-    "campaign_notes": "调查员私有备注（本人和 Keeper 可见）",
-    "secrets": "Keeper-only 秘密（不公开给调查员）",
+    "skills_text": "每行一项：技能=成功率",
+    "inventory_text": "物品，一行一件",
+    "background_traits": "背景（本人和主持人看得到）",
+    "campaign_notes": "自己的笔记（本人和主持人看得到）",
+    "secrets": "只有主持人看得到的秘密",
 }
 CHANGE_LABELS = {
-    **IDENTITY_LABELS, **TEXT_LABELS, "core_stats": "核心属性", "derived_stats": "当前数值",
-    "skills": "技能", "starting_inventory": "随身装备",
+    **IDENTITY_LABELS, **TEXT_LABELS, "core_stats": "属性", "derived_stats": "现在的数值",
+    "skills": "技能", "starting_inventory": "物品",
 }
 FORM_FIELDS = {
     *IDENTITY_LABELS, *ATTRIBUTE_LABELS, *STAT_LABELS, *TEXT_LABELS,
@@ -86,11 +85,11 @@ def review_draft_from_form(values: Mapping[str, str]) -> ImportedCharacterReview
         name, separator, score = raw_line.partition("=")
         name = name.strip()
         if not separator or not name or not score.strip().isascii() or not score.strip().isdigit():
-            raise ValueError(f"技能第 {number} 行须为“技能名=0到100的整数”。")
+            raise ValueError(f"第 {number} 项技能还缺名字，或者成功率不是 0 到 100 的整数。")
         if name in skills:
-            raise ValueError(f"技能第 {number} 行重复；请为每个技能只保留一个值。")
+            raise ValueError(f"“{name}”写了两次，请只留一项。")
         if len(score.strip()) > 3:
-            raise ValueError(f"技能第 {number} 行的数值不在 0–100 范围内。")
+            raise ValueError(f"“{name}”要在 0 到 100 之间。")
         skills[name] = int(score.strip())
     return ImportedCharacterReviewDraft.model_validate({
         **{key: values.get(key, "") for key in IDENTITY_LABELS},
@@ -99,7 +98,7 @@ def review_draft_from_form(values: Mapping[str, str]) -> ImportedCharacterReview
         "attributes": {key: values.get(key, "") for key in ATTRIBUTE_LABELS},
         "skills": skills,
         "starting_inventory": [line.strip() for line in values.get("inventory_text", "").splitlines() if line.strip()],
-        "reviewer_name": values.get("reviewer_name", ""),
+        "reviewer_name": values.get("reviewer_name", "").strip() or "主持人",
         "review_note": values.get("review_note", ""),
         "keeper_review_confirmed": values.get("keeper_review_confirmed") == "confirmed",
     })
@@ -109,39 +108,35 @@ def _review_error(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         labels = {**CHANGE_LABELS, **ATTRIBUTE_LABELS, **STAT_LABELS}
         fields = list(dict.fromkeys(
-            labels.get(str(item["loc"][-1]), "人物卡字段") for item in exc.errors()
+            labels.get(str(item["loc"][-1]), "技能或物品") for item in exc.errors()
         ))
-        return "请检查以下必填项、长度或数值范围：" + "、".join(fields) + "。没有保存。"
+        return "这几项不对：" + "、".join(fields) + "。"
     return str(exc)
 
 
-def _change_cards(source: KnowledgeSourceState, preview: ImportedCharacterReviewPreview) -> str:
-    previous = require_imported_character(source).model_dump()
-    approved = preview.extraction.model_dump()
-    rows: list[str] = []
-
-    def row(label: str, before: object, after: object) -> None:
-        def display(value: object) -> str:
-            if isinstance(value, list):
-                value = "、".join(str(item) for item in value)
-            return escape(str(value if value is not None else "未填写"))
-        rows.append(
-            f'<article class="list-card"><h3>{escape(label)}</h3><ul class="meta-list">'
-            f'<li>保存前：{display(before)}</li><li>确认后：{display(after)}</li></ul></article>'
-        )
-
+def _changes(source: KnowledgeSourceState, preview: ImportedCharacterReviewPreview) -> str:
+    previous, approved = require_imported_character(source).model_dump(), preview.extraction.model_dump()
+    rows: list[tuple[str, object, object]] = []
     for key in preview.changed_fields:
         before, after = previous.get(key), approved.get(key)
         if isinstance(before, dict) and isinstance(after, dict):
-            for field in dict.fromkeys([*before, *after]):
-                if before.get(field) != after.get(field):
-                    label = {**ATTRIBUTE_LABELS, **STAT_LABELS}.get(field, field)
-                    row(label, before.get(field), after.get(field))
+            names = {**ATTRIBUTE_LABELS, **STAT_LABELS}
+            rows += [(names.get(name, name), before.get(name), after.get(name))
+                     for name in dict.fromkeys([*before, *after]) if before.get(name) != after.get(name)]
         else:
-            row(CHANGE_LABELS.get(key, key), before, after)
-    if not rows:
-        return ""
-    return '<div class="card-list">' + "".join(rows) + '</div>'
+            rows.append((CHANGE_LABELS.get(key, key), before, after))
+
+    def shown(value: object) -> str:
+        text = "、".join(str(item) for item in value) if isinstance(value, list) else str("" if value is None else value)
+        return escape(text) or "空着"
+
+    listed = "".join(f"<li>{escape(label)}：{shown(before)} → {shown(after)}</li>" for label, before, after in rows)
+    return (
+        '<section class="notice-panel" id="character-review-preview"><h2>还没保存</h2>'
+        + (f"<p>会改这些：</p><ul>{listed}</ul>" if listed else "<p>和卡上读出来的一样，没有改动。</p>")
+        + f"<p>按规则，生命最多 {preview.character.max_hit_points}，魔法最多 {preview.character.max_magic_points}，"
+        f"理智最多 {preview.maximum_sanity}，移动力 {preview.character.movement_rate}。</p></section>"
+    )
 
 
 def render_imported_character_review(
@@ -155,117 +150,75 @@ def render_imported_character_review(
     extraction = require_imported_character(source)
     form = imported_character_review_values(source) if values is None else values
 
-    def input_field(key: str, label: str, *, numeric: bool = False) -> str:
-        minimum, maximum = (1, 99) if key in ATTRIBUTE_LABELS else (0, 99)
-        if key == "age":
-            minimum = 15
-        constraint = f'min="{minimum}" max="{maximum}"' if numeric else 'maxlength="120"'
-        required = "required" if numeric or key in {"investigator_name", "occupation", "era"} else ""
-        return (
-            f'<label>{escape(label)}<input name="{key}" type="{"number" if numeric else "text"}" '
-            f'{constraint} {required} value="{escape(form.get(key, ""), quote=True)}" /></label>'
-        )
+    def box(key: str, label: str, *, numeric: bool = False) -> str:
+        low, high = (15, 99) if key == "age" else (1, 99) if key in ATTRIBUTE_LABELS else (0, 99)
+        limits = f'min="{low}" max="{high}" inputmode="numeric"' if numeric else 'maxlength="80"'
+        required = " required" if numeric or key in {"investigator_name", "occupation", "era"} else ""
+        return (f'<label>{escape(label)}<input name="{key}" type="{"number" if numeric else "text"}" {limits}{required} '
+                f'value="{escape(form.get(key, ""), quote=True)}" /></label>')
 
-    identity = "".join(input_field(key, label, numeric=key == "age") for key, label in IDENTITY_LABELS.items())
-    attributes = "".join(input_field(key, label, numeric=True) for key, label in ATTRIBUTE_LABELS.items())
-    stats = "".join(input_field(key, label, numeric=True) for key, label in STAT_LABELS.items())
-    texts = "".join(
-        f'<label>{escape(label)}<textarea name="{key}" rows="{12 if key == "skills_text" else 4}" '
-        f'maxlength="12000">{escape(form.get(key, ""))}</textarea></label>'
-        for key, label in TEXT_LABELS.items()
-    )
+    def area(key: str, rows: int, more: str = "") -> str:
+        return (f'<label>{escape(TEXT_LABELS[key])}<textarea name="{key}" rows="{rows}" maxlength="12000"{more}>'
+                f'{escape(form.get(key, ""))}</textarea></label>')
+
+    def group(title: str, content: str, *, grid: str = "") -> str:
+        inner = f'<div class="field-grid {grid}">{content}</div>' if grid else content
+        return f'<section class="surface form-stack"><h2>{title}</h2>{inner}</section>'
+
+    cells = escape(json.dumps((("技能", "text", ""), ("成功率", "number", "")), ensure_ascii=False), quote=True)
     warnings = "".join(f"<li>{escape(item)}</li>" for item in source.character_sheet_review.warnings)
-    ambiguities = "".join(f"<li><code>{escape(item)}</code></li>" for item in extraction.ambiguous_fields)
-    warnings_html = (
-        '<details><summary>提取时的警告与歧义（确认后仍保留）</summary>'
-        f'<ul>{warnings}</ul><ul>{ambiguities}</ul></details>'
-    )
+    weapons = "\n".join(filter(None, (
+        format_manual_weapon_lines(extraction.weapons), format_manual_melee_weapon_lines(extraction.melee_weapons))))
     history = "".join(
-        f'<li>第 {item.revision} 次 · {escape(item.reviewer_name)} · '
-        f'{escape(item.reviewed_at.isoformat())}<p>{escape(item.review_note)}</p></li>'
-        for item in source.character_sheet_revisions
-    )
+        f"<li>{local_time(item.reviewed_at.isoformat())} {escape(item.reviewer_name)}"
+        + (f"：{escape(item.review_note)}" if item.review_note else "") + "</li>"
+        for item in source.character_sheet_revisions)
     original = source.character_sheet_revisions[0].previous_extraction if history else extraction
-    original_summary = (
-        f'<p>原始姓名：{escape(original.investigator_name)}；职业：{escape(original.occupation or "未填写")}；'
-        f'幸运：{escape(str(original.derived_stats.get("luck", "未提取")))}；技能数：{len(original.skills)}。</p>'
-    )
-    preview_html = ""
-    if preview is not None:
-        changed = "、".join(CHANGE_LABELS.get(key, key) for key in preview.changed_fields) or "无数值变动（仅记录人工确认）"
-        preview_html = (
-            '<section class="notice-panel success" id="character-review-preview"><h2>复核预览（尚未保存）</h2>'
-            f'<p>将修订：{escape(changed)}。</p><p>规则上限：HP {preview.character.max_hit_points}；'
-            f'MP {preview.character.max_magic_points}；SAN {preview.maximum_sanity}；移动力 {preview.character.movement_rate}。</p>'
-            '<p>确认后只更新来源；已建会话、当前资源、历史及秘密快照均不改动。</p>'
-            + _change_cards(source, preview) + '</section>'
-        )
-    error_html = f'<section class="detail-error" role="alert"><h2>人物卡未保存</h2><p>{escape(error)}</p></section>' if error else ""
-    weapon_text = "\n".join(filter(None, (
-        format_manual_weapon_lines(extraction.weapons),
-        format_manual_melee_weapon_lines(extraction.melee_weapons),
-    ))) or "没有可安全识别的武器记录。"
     body = f"""
-    <section class="page-head"><p class="eyebrow">Keeper · Imported Character Review</p>
-      <h1>复核导入人物卡</h1>
-      <p>对照规则书和空白人物卡检查数值。这是本机 Keeper 操作页，含私有字段；不是玩家公开页面。</p>
-      <div class="toolbar"><a class="button-link ghost" href="/app/knowledge/{quote(source.source_id)}">返回人物卡详情</a></div>
-    </section>
-    {error_html}{preview_html}
-    <section class="surface"><h2>逐字段检查与修订</h2>
-      <p>技能填写最终值，不猜测职业点与兴趣点。职业资格、年龄调整、装备及未识别字段请人工核对。
-      当前资源允许低于上限，不会擅自回满；未提取到的 HP / MP / SAN / Luck 需要补填。</p>
-      <p class="helper">规则参考：{escape(MANUAL_INVESTIGATOR_RULE_REFERENCE)}<br />字段模板：{escape(MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE)}</p>
-      <p class="helper">{escape(IMPORTED_CHARACTER_SANITY_RULE_REFERENCE)}；SAN 不能超过 99 − 克苏鲁神话。</p>
-      {warnings_html}
-      <form method="post" action="/app/knowledge/{quote(source.source_id)}/review-character-sheet" class="form-stack">
-        <input type="hidden" name="expected_fingerprint" value="{escape(form.get('expected_fingerprint', ''), quote=True)}" />
-        <fieldset><legend>身份</legend><div class="field-grid">{identity}</div></fieldset>
-        <fieldset><legend>核心属性</legend><div class="field-grid">{attributes}</div></fieldset>
-        <fieldset><legend>当前数值</legend><div class="field-grid">{stats}</div></fieldset>
-        <fieldset><legend>技能、装备与私有字段</legend>{texts}</fieldset>
-        <details><summary>已识别武器（原样保留）</summary><pre>{escape(weapon_text)}</pre>
-          <p>此页不改写武器 ID 或伤害语义；若需修订武器，请修改原工作簿并作为新来源上传。</p></details>
-        <fieldset><legend>Keeper 确认</legend>
-          <label>Keeper 姓名<input name="reviewer_name" maxlength="80" value="{escape(form.get('reviewer_name', ''), quote=True)}" /></label>
-          <label>复核说明（例如已核对职业技能，忽略空白占位技能）<textarea name="review_note" rows="3" maxlength="1200">{escape(form.get('review_note', ''))}</textarea></label>
-          <label class="checkbox-row"><input type="checkbox" name="keeper_review_confirmed" value="confirmed" />
-            我已核对全部字段及提取警告，确认此版本；不会修改已建会话。</label>
-        </fieldset>
-        <div class="toolbar"><button type="submit" name="intent" value="preview" class="button-button secondary">预览修订（不保存）</button>
-          <button type="submit" name="intent" value="save" class="button-button">确认复核并保存</button></div>
-      </form>
-    </section>
-    <section class="surface"><h2>原始提取与复核记录</h2>{original_summary}<ol>{history}</ol>
-      <p>保留原始提取和每次修订前后的结构化字段，不保存原始 XLSX。此处的复核说明仅在 Keeper 复核页展示。</p></section>
+    <header class="page-head"><h1>检查导入的人物卡</h1><p>对着原来的卡看一遍，读错的地方改过来。</p></header>
+    {f'<section class="detail-error" role="alert"><h2>没有保存</h2><p>{escape(error)}</p></section>' if error else ""}
+    {_changes(source, preview) if preview is not None else ""}
+    <form method="post" action="/app/knowledge/{quote(source.source_id)}/review-character-sheet" class="character-layout" data-no-draft>
+      <input type="hidden" name="expected_fingerprint" value="{escape(form.get('expected_fingerprint', ''), quote=True)}" />
+      <input type="hidden" name="keeper_review_confirmed" value="confirmed" />
+      <div class="card-list">
+        {group("这个人是谁", "".join(box(key, label, numeric=key == "age") for key, label in IDENTITY_LABELS.items()), grid="attribute-grid")}
+        {group("属性", "".join(box(key, label, numeric=True) for key, label in ATTRIBUTE_LABELS.items()), grid="attribute-grid")}
+        {group("现在的数值", "".join(box(key, label, numeric=True) for key, label in STAT_LABELS.items())
+               + '<p class="helper">空着的请补上。理智最多 99 减去克苏鲁神话。</p>', grid="attribute-grid")}
+        {group("技能", area("skills_text", 12, f' data-cells="{cells}" data-mark="=" data-most="120" data-add="＋ 加一项技能"'))}
+        {group("带着什么", area("inventory_text", 5) + (
+            f'<details><summary>卡上的武器</summary><pre>{escape(weapons)}</pre><p class="helper">要改武器，请改原来的 Excel 再导入一次。</p></details>'
+            if weapons else '<p class="helper">没有读到武器。</p>'))}
+        {group("背景和秘密", area("background_traits", 6) + area("campaign_notes", 4) + area("secrets", 4))}
+      </div>
+      <aside class="surface card-now form-stack" aria-label="保存">
+        {f'<h2>读卡时有疑问的地方</h2><ul class="todo">{warnings}</ul>' if warnings else '<h2>都读出来了</h2>'}
+        <label>谁检查的<input name="reviewer_name" maxlength="80" value="{escape(form.get('reviewer_name') or '主持人', quote=True)}" /></label>
+        <label>备注（可以不填）<textarea name="review_note" rows="2" maxlength="1200">{escape(form.get('review_note', ''))}</textarea></label>
+        <div class="toolbar"><button type="submit" name="intent" value="save" class="button-button">检查好了，保存</button>
+          <button type="submit" name="intent" value="preview" class="button-button secondary">看看改了什么</button>
+          <a class="button-link ghost" href="/app/knowledge/{quote(source.source_id)}">不改了</a></div>
+        <p class="helper">已经开始的团不受影响。</p>
+        {f'<details><summary>检查过 {len(source.character_sheet_revisions)} 次</summary><ol>{history}</ol><p class="helper">最初读到的是 {escape(original.investigator_name)}，{escape(original.occupation or "没写职业")}。</p></details>' if history else ""}
+      </aside>
+    </form>
     """
-    return _shell("复核导入人物卡", body, status_code)
+    return _shell("检查导入的人物卡", body, status_code)
 
 
 def _shell(title: str, body: str, status_code: int) -> HTMLResponse:
     response = render_web_app_shell(
-        title=title,
-        sidebar_html=(
-            '<p class="eyebrow">本地人物卡</p><h1>Keeper 复核</h1>'
-            '<nav class="nav-group" aria-label="人物卡导航"><div class="nav-stack">'
-            '<a class="nav-link" href="/app/knowledge"><span class="nav-label">资料库</span></a>'
-            '<a class="nav-link" href="/app/setup"><span class="nav-label">创建新局</span></a>'
-            '<a class="nav-link" href="/app/sessions"><span class="nav-label">会话列表</span></a>'
-            '</div></nav>'
-        ),
-        body_html=body,
-        status_code=status_code,
-    )
+        title=title, sidebar_html=render_keeper_sidebar(None, active_section="knowledge"), body_html=body, status_code=status_code)
     response.headers["Cache-Control"] = "no-store"
     return response
 
 
 def _error_page(error: str, status_code: int) -> HTMLResponse:
     return _shell(
-        "无法复核人物卡",
-        f'<section class="detail-error"><h1>无法复核人物卡</h1><p>{escape(error)}</p><a href="/app/knowledge">返回资料库</a></section>',
-        status_code,
-    )
+        "这张人物卡打不开",
+        f'<header class="page-head"><h1>这张人物卡打不开</h1><p>{escape(error)}</p>'
+        '<div class="toolbar"><a class="button-link" href="/app/knowledge">回到人物卡与资料</a></div></header>', status_code)
 
 
 @router.get("/knowledge/{source_id}/review-character-sheet", response_class=HTMLResponse)
@@ -280,15 +233,15 @@ def get_imported_character_review(
 
 async def _read_review_form(request: Request) -> dict[str, str]:
     if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
-        raise ValueError("请使用人物卡复核表单提交。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 256 * 1024:
-            raise ValueError("人物卡表单过大；没有保存。")
+            raise ValueError("文字太长了，没有保存。请缩短一些再试。")
     pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, max_num_fields=60)
     if len(pairs) != len({key for key, _ in pairs}) or any(key not in FORM_FIELDS for key, _ in pairs):
-        raise ValueError("人物卡表单含重复或未知字段；没有保存。")
+        raise ValueError("这次没有保存。请刷新页面再试。")
     return dict(pairs)
 
 
@@ -308,7 +261,7 @@ async def post_imported_character_review(
         if intent == "preview":
             return render_imported_character_review(source, values=values, preview=preview_imported_character_review(source, draft))
         if intent != "save":
-            raise ValueError("未知的复核操作；没有保存。")
+            raise ValueError("这次没有保存。请刷新页面再试。")
         await run_in_threadpool(
             service.review_imported_character, source_id, draft,
             expected_fingerprint=values.get("expected_fingerprint", ""),

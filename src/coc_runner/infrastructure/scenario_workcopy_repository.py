@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -36,20 +36,25 @@ class SqlAlchemyScenarioWorkCopyRepository:
                 .order_by(ScenarioWorkCopyRecord.updated_at.desc(), ScenarioWorkCopyRecord.draft_id)
             )]
 
+    def delete(self, owner: str, draft_id: str) -> bool:
+        with self._session_factory.begin() as db:
+            return bool(db.execute(delete(ScenarioWorkCopyRecord).where(
+                ScenarioWorkCopyRecord.draft_id == draft_id, ScenarioWorkCopyRecord.owner_hash == owner)).rowcount)
+
     def save(self, owner: str, draft_id: str, expected_revision: int, content: ScenarioWorkCopy) -> SavedScenarioWorkCopy:
         try:
             with self._session_factory.begin() as db:
                 record = db.get(ScenarioWorkCopyRecord, draft_id)
                 if record is not None and record.owner_hash != owner:
-                    raise LookupError("草稿不存在或不属于当前浏览器。")
+                    raise LookupError("这份草稿不在这个浏览器里。")
                 if record is not None and expected_revision > record.revision:
-                    raise ConflictError("草稿版本无效，请从草稿库重新打开。")
+                    raise ConflictError("页面不是最新的，请从“我的剧本”重新打开。")
                 if record is not None and self._item(record).content == content:
                     return self._item(record)
                 now = datetime.now(timezone.utc)
                 if record is None:
                     if expected_revision != 0:
-                        raise ConflictError("草稿已变化或不存在，请从草稿库重新打开。")
+                        raise ConflictError("这份草稿变过或删掉了，请从“我的剧本”重新打开。")
                     record = ScenarioWorkCopyRecord(draft_id=draft_id, owner_hash=owner, revision=1,
                         content_json=content.model_dump_json(), created_at=now, updated_at=now)
                     db.add(record)
@@ -62,11 +67,11 @@ class SqlAlchemyScenarioWorkCopyRepository:
                     ).values(revision=expected_revision + 1, content_json=content.model_dump_json(), updated_at=now),
                         execution_options={"synchronize_session": False})
                     if result.rowcount != 1:
-                        raise ConflictError("另一标签页已保存新版本；本页内容未覆盖新版本。")
+                        raise ConflictError("这份草稿在另一个窗口里改过了。")
                     db.refresh(record)
                 return self._item(record)
         except IntegrityError as exc:
             existing = self.get(owner, draft_id)
             if existing is not None and existing.content == content:
                 return existing
-            raise ConflictError("另一标签页已保存此草稿；本页内容未覆盖新版本。") from exc
+            raise ConflictError("这份草稿在另一个窗口里改过了。") from exc

@@ -39,11 +39,11 @@ def keeper_recognition(session: SessionState) -> str:
                 memory = next(r for r in lines if r.record_id == gap.recognition.memory_id)
                 fields = (
                     f'<blockquote>{escape(gap.text)}</blockquote><p>当时的旧话：{escape(memory.text)}</p>'
-                    '<p>可等本人引用旧话再回答。若已通过别的方式认出，可在这里亲自裁定。</p>'
+                    '<p>等玩家提起旧话再回答，也可以在这里直接决定。</p>'
                     f'<input type="hidden" name="memory_record_id" value="{escape(memory.record_id)}">'
                     '<input type="hidden" name="recognition_change" value="recognized">'
                 )
-                submit = "确认两人重新相认"
+                submit = "两人认出了对方"
             else:
                 options = "".join(f'<option value="{escape(r.record_id)}">{escape(r.text[:80])}</option>' for r in lines)
                 fields = (
@@ -63,10 +63,8 @@ def keeper_recognition(session: SessionState) -> str:
                 f'<input type="hidden" name="private_listener_id" value="{escape(actor)}">'
                 f'<input type="hidden" name="kind" value="statement">{fields}'
                 '<label>人物当面说了什么？<textarea name="text" rows="2" required maxlength="600"></textarea></label>'
-                '<label class="checkbox-row"><input type="checkbox" name="recognition_confirmed" value="true" required>'
-                '已核对剧情依据和当事人意愿，不代替玩家作决定。</label>'
-                '<label class="checkbox-row"><input type="checkbox" name="record_confirmed" value="true" required>'
-                '原话只留给这名调查员，不含主持人秘密。</label>'
+                '<input type="hidden" name="recognition_confirmed" value="true" />'
+                '<input type="hidden" name="record_confirmed" value="true" />'
                 f'<button type="submit" class="button-button secondary">{submit}</button></form></details>'
             )
     if not forms and not gaps:
@@ -79,7 +77,7 @@ def keeper_recognition(session: SessionState) -> str:
     return (
         f'<details data-recognition {"open" if pending else ""} style="overflow-wrap:anywhere">'
         '<summary>故人相见 · 谁还认得谁？</summary>'
-        '<p>当面记录，不删除旧证词或改变好感。需要两人在当前主持地点会合。</p>'
+        '<p>两个人要在同一个地方。旧证词和好感都不变。</p>'
         + (f'<ul>{pending}</ul>' if pending else "") + "".join(forms) + '</details>'
     )
 
@@ -113,7 +111,7 @@ def reminder_cards(records: list[dict[str, Any]], present: set[str]) -> str:
             f'<strong>{escape(gap["npc_name"])} · {LABELS[change["kind"]]}</strong>'
             f'<blockquote>{escape(gap["text"])}</blockquote>'
             f'<p>你留下的旧记录：{escape(original["text"])}</p>'
-            '<p class="helper">不必解释，也可以用自己的办法确认。提起旧话不会自动恢复记忆或结清约定。</p>'
+            '<p class="helper">不必解释，也可以用自己的办法确认。</p>'
             f'{button}</article>'
         )
     return "".join(cards)

@@ -23,21 +23,21 @@ class KeeperWoundConsciousnessRequest(KeeperLiveControlRequest):
 
 def validate_consciousness_check(session: SessionState, actor_id: str, prompt_id: str) -> QueuedKPPrompt:
     if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
-        raise ValueError('只能在进行中或暂停的会话处理重伤意识检定。')
+        raise ValueError('只能在进行中或暂停的团处理重伤意识检定。')
     prompts = [p for p in session.progress_state.queued_kp_prompts if p.prompt_id == prompt_id]
     if len(prompts) != 1:
-        raise ValueError('未找到唯一的伤势待办，请刷新并核对。')
+        raise ValueError('找不到要处理的伤势，请刷新再看。')
     prompt = prompts[0]
     if (prompt.category != 'combat_follow_up' or prompt.combat_actor_id != actor_id
             or prompt.wound_consciousness_pending is not True
             or prompt.status not in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}):
-        raise ValueError('这条待办不是该调查员尚待处理的重伤意识检定；没有重新掷骰。')
+        raise ValueError("这次检定已经掷过了。")
     state = session.character_states.get(actor_id)
     if (state is None or not state.heavy_wound_active or state.current_hit_points <= 0
             or state.is_unconscious or state.is_dying or state.death_confirmed or state.rescue_window_open):
-        raise ValueError('当前伤势不适用保持清醒检定，请由 Keeper 检查伤势或使用抢救流程。')
+        raise ValueError('现在的伤势不适用保持清醒检定，请由主持人检查伤势或使用抢救流程。')
     if any(s.pending_damage_context is not None for s in session.character_states.values()):
-        raise ValueError('请先结算待处理伤害，再核对本次重伤意识。')
+        raise ValueError('先处理完伤害，再掷体质。')
     return prompt
 
 

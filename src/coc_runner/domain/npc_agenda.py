@@ -16,7 +16,7 @@ CHOICE = "keeper_npc_search_priority"
 
 def choice_text(plan: NpcInvestigationPlan, choice: NpcSearchChoice) -> str:
     action = "优先安排" if choice.selected else "撤下优先安排"
-    return f"{action}：{plan.title}。仅调整顺序，未出发。"
+    return f"{action}：{plan.title}。只改了先后，人还没出发。"
 
 
 def search_priorities(session: SessionState) -> dict[str, str]:
@@ -41,7 +41,7 @@ def search_priorities(session: SessionState) -> dict[str, str]:
         if (not plan or plan.npc_id != choice.npc_id or event.actor_id != session.keeper_id
                 or event.actor_type != ActorType.KEEPER or event.event_type != EventType.MANUAL_ACTION
                 or event.visibility_scope != VisibilityScope.KP_ONLY or event.visible_to or not event.is_authoritative
-                or event.text != choice_text(plan, choice) or event.structured_payload != {"control_type": CHOICE}
+                or plan.title not in event.text or event.structured_payload != {"control_type": CHOICE}
                 or event.event_id in seen):
             raise ValueError("同伴优先安排与本场方案或主持人私档不符。")
         seen.add(event.event_id)
@@ -88,11 +88,11 @@ def _blocked(
 ) -> str | None:
     clock = session.canonical_state.world_time_state if session.canonical_state else None
     if (session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED} or not clock or not clock.clock_configured):
-        return "请先开场并核对游戏时钟"
+        return "先开场，再设好剧情时间"
     if session.active_development_phase and session.active_development_phase.status == DevelopmentPhaseStatus.OPEN:
         return "请先结束成长阶段"
     if len(session.npc_investigations) >= MAX_NPC_INVESTIGATIONS:
-        return "本案已达查访上限"
+        return "本局的查访次数用完了"
     if reason := plan.start_blocker(clock) or investigation_branch_blocker(plan, registered, clock=clock):
         return reason
     if investigation_briefing(plan, session.npc_conversations).missing:
@@ -107,7 +107,7 @@ def _blocked(
     except (LookupError, ValueError) as exc:
         return str(exc)
     if not runtime.present_in_scene or runtime.active_scene_id != plan.scene_id:
-        return "尚未到达查访地点"
+        return "还没到要查的地方"
     return partner_blocker(session, plan)
 
 
@@ -173,14 +173,14 @@ def _priority_stops(session: SessionState) -> Iterator[PriorityStop]:
                            (previous.roll and investigation_branch_blocker(step, tasks, clock=clock))):
             continue
         elif previous and previous.status == "pending" and previous.due_elapsed > now:
-            yield PriorityStop(previous.due_elapsed - now, plan.title, "前置查访可结算")
+            yield PriorityStop(previous.due_elapsed - now, plan.title, "前一件查访到时间了")
         if plan.earliest_start and (opening := plan.earliest_start.elapsed_at(clock)) > now:
             yield PriorityStop(opening - now, plan.title, "到达出发时段")
         if until is not None and until > now:
             yield PriorityStop(until - now, plan.title, "最晚出发")
         for npc_id in plan.npc_ids:
             if npc_id in busy and busy[npc_id].due_elapsed > now:
-                yield PriorityStop(busy[npc_id].due_elapsed - now, plan.title, "手头查访可结算")
+                yield PriorityStop(busy[npc_id].due_elapsed - now, plan.title, "手头的查访到时间了")
             if session.companion_care and (care := session.companion_care.conditions.get(npc_id)):
                 if remaining := care.remaining(now):
                     yield PriorityStop(remaining, plan.title, "休息结束")

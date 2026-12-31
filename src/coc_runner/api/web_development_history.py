@@ -40,37 +40,34 @@ def render_keeper_development_history(snapshot: Mapping[str, Any]) -> str:
             if r.get("phase_id") == phase_id
         ]
         skill_count += len(skills)
-        skill_text = "、".join(_skill_result_text(r) for r in skills) or "本阶段无技能成长结算"
+        skill_text = "、".join(_skill_result_text(r) for r in skills) or "没有做技能成长"
         luck = next(
             (r for r in reversed(sheet.get("luck_recovery_history") or [])
              if r.get("phase_id") == phase_id),
             None,
         )
         if not phase.get("luck_recovery_enabled"):
-            luck_text = "本次未启用幸运恢复"
+            luck_text = "这次没有恢复幸运"
         elif luck is not None:
             luck_text = f'幸运 {luck["luck_before"]} → {luck["luck_after"]}'
         elif actor in skipped:
-            luck_text = "幸运未处理并已结束"
+            luck_text = "没有恢复幸运"
         elif actor in done:
-            luck_text = "幸运已处理（详细旧记录不在当前人物历史中）"
+            luck_text = "幸运已经掷过了"
         else:
-            luck_text = "本阶段没有幸运结算记录"
+            luck_text = "没有恢复幸运"
         rows.append(
             f'<li><strong>{escape(names.get(actor, actor))}</strong>：'
             f'{escape(skill_text)}；{escape(luck_text)}</li>'
         )
     closing = (
-        f'明确结束未处理项：成长勾 {int(phase.get("unresolved_mark_count_at_close") or 0)} 项、幸运 {len(skipped)} 人。'
-        if phase.get("skipped_remaining") else "未放弃待处理项。"
+        f'放弃了：成长勾 {int(phase.get("unresolved_mark_count_at_close") or 0)} 项、幸运 {len(skipped)} 人。'
+        if phase.get("skipped_remaining") else ""
     )
-    luck_summary = f"幸运恢复已处理 {len(done)} 人" if phase.get("luck_recovery_enabled") else "本次未启用幸运恢复"
-    skill_summary = (
-        f"本场保留的技能结算 {skill_count} 次" if missing_sheets else f"技能成长已处理 {skill_count} 次"
-    )
+    luck_summary = f"恢复幸运 {len(done)} 人" if phase.get("luck_recovery_enabled") else "这次没有恢复幸运"
+    skill_summary = f"技能成长 {skill_count} 次"
     unavailable_html = (
-        f'<p class="helper">本阶段另有 {missing_sheets} 位历史调查员的详细人物卡未随队保留；'
-        '请在原场存档查看结算，不代表当时未处理，也不会计入新角色的人物卡。</p>'
+        f'<p class="helper">还有 {missing_sheets} 位调查员后来退场了，这里看不到他们的成长。</p>'
         if missing_sheets else ""
     )
     return (
@@ -79,7 +76,5 @@ def render_keeper_development_history(snapshot: Mapping[str, Any]) -> str:
         f'<p><strong>{escape(str(phase["interval_label"]))}</strong></p>'
         f'<p>{skill_summary}；{luck_summary}。{closing}</p>'
         f'<ul class="meta-list">{"".join(rows)}</ul>'
-        f'{unavailable_html}'
-        '<p class="helper">这是当时已保存的结果，用于回看结算过程，不会重新检定；当前数值以人物卡为准。'
-        '新的游戏段落结束后，才由 Keeper 明确开启下一次幕间。</p></section>'
+        f'{unavailable_html}</section>'
     )

@@ -5,10 +5,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from coc_runner.application.player_turn_resolution import (
-    KEEPER_NARRATION_ACTION_TYPE,
-    action_resolved_player_action_ids,
-    normalized_player_turn_version,
+    KEEPER_NARRATION_ACTION_TYPE, normalized_player_turn_version,
 )
+from coc_runner.domain.turn_evidence import action_resolved_player_action_ids
 from coc_runner.domain.models import (
     ActionEffects, ActorType, AuthoritativeAction, AuthoritativeActionSource, InvestigatorView,
     ParticipantKind, ScenarioBeatTransitionType, SessionState, VisibilityScope,

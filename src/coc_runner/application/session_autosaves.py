@@ -58,13 +58,13 @@ class SessionAutosaveService:
         try:
             stored = self.sessions.repository.get_autosave(session_id, snapshot_id)
             if stored is None:
-                raise LookupError("未找到这个会话中的自动存档。请返回历史列表重新选择。")
+                raise LookupError("未找到这个团中的自动存档。请返回历史列表重新选择。")
             state = stored.validated_session()
         except (ValidationError, ValueError) as exc:
             # Validation details may contain private save data; do not render them.
-            raise ValueError("这个自动存档无法通过完整性检查，未执行恢复。可选择其他时点。") from exc
+            raise ValueError("这份存档坏了，没有恢复。请换一份。") from exc
         if expected_version is not None and stored.version != expected_version:
-            raise ValueError("所选自动存档版本与确认表单不一致，未执行恢复。请重新查看预览。")
+            raise ValueError("存档变了，没有恢复。请重新打开再选一次。")
         return AutosavePreview(
             summary=AutosaveSummary.model_validate(stored.model_dump(exclude={"snapshot_payload"})),
             session=state,
@@ -76,7 +76,7 @@ class SessionAutosaveService:
     ) -> SessionImportResponse:
         preview = self.preview(session_id, snapshot_id, expected_version=request.expected_snapshot_version)
         if new_session_id == session_id:
-            raise ValueError("只能恢复为独立新会话，不能覆盖原会话。")
+            raise ValueError("只能恢复为独立新团，不能覆盖原团。")
         return self.sessions.import_session(
             preview.session.model_dump(mode="json"), new_session_id=new_session_id,
             independent_copy=True,

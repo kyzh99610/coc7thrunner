@@ -1,0 +1,171 @@
+// Shared page furniture: tabs, local times, and buttons that copy a suggestion into a form.
+(() => {
+  "use strict";
+  // ---- tabs: one [data-tab-panel] at a time inside each [data-tabs] group.
+  // A link or address that points inside a panel opens that panel.
+  const chosen = new Map();
+  const remember = (key, value) => { try { sessionStorage.setItem(key, value); } catch (_) {} };
+  const recall = (key) => { try { return sessionStorage.getItem(key) || ""; } catch (_) { return ""; } };
+  const panelsOf = (group) => Array.from(group.querySelectorAll("[data-tab-panel]"))
+    .filter((panel) => panel.closest("[data-tabs]") === group);
+  function apply() {
+    document.querySelectorAll("[data-tabs]").forEach((group) => {
+      const panels = panelsOf(group), names = panels.map((panel) => panel.dataset.tabPanel);
+      if (!panels.length) return;
+      const key = `coc-tab:${location.pathname}:${group.id}`;
+      const current = [chosen.get(group.id), "tabFresh" in group.dataset ? "" : recall(key), group.dataset.tabDefault, names[0]].find((name) => names.includes(name));
+      chosen.set(group.id, current);
+      remember(key, current);
+      panels.forEach((panel) => { panel.hidden = panel.dataset.tabPanel !== current; });
+      group.querySelectorAll("[data-tab-link]").forEach((link) => {
+        const on = link.dataset.tabLink === current, bar = link.parentElement;
+        const moved = on && link.getAttribute("aria-current") !== "true";
+        link.setAttribute("aria-current", String(on));
+        // On a phone the bar scrolls sideways; keep the open tab in sight.
+        if (moved && bar.scrollWidth > bar.clientWidth) {
+          bar.scrollLeft = link.offsetLeft - bar.offsetLeft - (bar.clientWidth - link.offsetWidth) / 2;
+        }
+      });
+    });
+  }
+  // Links into a panel must land below the bar, however many lines it takes.
+  function clearTheBar() {
+    const bar = document.querySelector(".tab-bar");
+    if (bar) document.documentElement.style.scrollPaddingTop = `${(parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight + 12}px`;
+  }
+  window.addEventListener("resize", clearTheBar);
+  function reveal(target) {
+    if (!target) return false;
+    let found = false;
+    for (let panel = target.closest("[data-tab-panel]"); panel; panel = panel.parentElement?.closest("[data-tab-panel]")) {
+      const group = panel.closest("[data-tabs]");
+      if (group) { chosen.set(group.id, panel.dataset.tabPanel); found = true; }
+    }
+    apply();
+    for (let node = target; node; node = node.parentElement) if (node instanceof HTMLDetailsElement) node.open = true;
+    return found;
+  }
+  const byHash = (hash) => {
+    let id = hash.slice(1);
+    try { id = decodeURIComponent(id); } catch (_) {}
+    return id ? document.getElementById(id) : null;
+  };
+  function fromAddress() {
+    const target = byHash(location.hash);
+    apply();
+    clearTheBar();
+    if (target) { reveal(target); target.scrollIntoView({ block: "start" }); }
+  }
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.('a[href*="#"]');
+    if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.button) return;
+    const url = new URL(link.href, location.href);
+    if (url.pathname !== location.pathname || (url.search && url.search !== location.search)) return;
+    if (link.dataset.tabLink) {
+      event.preventDefault();
+      chosen.set(link.closest("[data-tabs]").id, link.dataset.tabLink);
+      apply();
+      history.replaceState(null, "", location.search + url.hash);
+      return;
+    }
+    const target = byHash(url.hash);
+    if (!target) return;
+    event.preventDefault();
+    reveal(target);
+    history.replaceState(null, "", location.search + url.hash);
+    target.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (target.matches("input, textarea, select")) target.focus({ preventScroll: true });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!event.target.dataset?.tabLink || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    const links = Array.from(event.target.parentElement.querySelectorAll("[data-tab-link]"));
+    const next = links[(links.indexOf(event.target) + (event.key === "ArrowRight" ? 1 : links.length - 1)) % links.length];
+    event.preventDefault();
+    next.click(); next.focus();
+  });
+  window.addEventListener("hashchange", fromAddress);
+  window.CocTabs = { apply, reveal };
+
+  // ---- times: saved in UTC, shown in the reader's own zone.
+  window.CocTime = (root) => root.querySelectorAll("time[data-local]").forEach((node) => {
+    const at = new Date(node.dateTime);
+    delete node.dataset.local;
+    if (!Number.isNaN(at.getTime())) {
+      node.textContent = at.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
+  });
+
+  // ---- "write this into my action" buttons.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("button[data-adopt-source][data-adopt-target]");
+    if (!button) return;
+    const { adoptSource, adoptTarget, adoptStatus, adoptStatusText, adoptMode, adoptTravelDestination: place } = button.dataset;
+    const source = document.getElementById(adoptSource), target = document.getElementById(adoptTarget);
+    if (!(source instanceof HTMLTextAreaElement) || !(target instanceof HTMLTextAreaElement)) return;
+    const status = adoptStatus ? document.getElementById(adoptStatus) : null;
+    const say = (text) => { if (status) status.textContent = text; };
+    const field = (name) => target.form?.elements.namedItem(name);
+    const secretly = Boolean(place) || button.dataset.adoptPrivateAction === "true";
+    const privacy = secretly ? field("private_action") : null, travel = secretly ? field("travel_destination_scene_id") : null;
+    if (secretly && (!privacy || privacy.disabled || (travel?.value && travel.value !== place))) {
+      say("没有填进去。先看看“只让主持人知道”和已经选的地点。");
+      return;
+    }
+    if (place) {
+      const chosenAlready = Array.from(target.form.querySelectorAll("[data-compare-clue]")).some((node) => node.value) ||
+        ["clue_id", "archived_clue_key", "npc_conversation_record_id", "show_to_npc_id", "pledge_to_npc_id", "favor_to_npc_id"]
+          .some((name) => field(name)?.value);
+      const open = Array.from(travel?.options || []).some((option) => option.value === place && !option.disabled);
+      if (!travel || travel.disabled || !open || chosenAlready) {
+        say("没有填进去。先清掉已经选的地点或线索。");
+        return;
+      }
+    }
+    let next = source.value;
+    if (adoptMode === "append" && target.value) {
+      next = target.value.includes(source.value) ? target.value : `${target.value}\n${source.value}`;
+    }
+    if (target.maxLength >= 0 && next.length > target.maxLength) {
+      say("行动写得太长了，加不进去。先删掉一些。");
+      target.focus();
+      return;
+    }
+    target.value = next;
+    if (place) { travel.value = place; travel.dispatchEvent(new Event("change", { bubbles: true })); }
+    if (privacy) { privacy.checked = true; privacy.dispatchEvent(new Event("change", { bubbles: true })); }
+    reveal(target);
+    target.focus();
+    target.setSelectionRange(target.value.length, target.value.length);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    say(place ? "目的地填好了，点“交给主持人”才算数。" : adoptStatusText || "");
+  });
+
+  // ---- buttons that remove something ask once more, in place.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("button[data-confirm]");
+    if (!button || "sure" in button.dataset) return;
+    event.preventDefault();
+    const words = Array.from(button.childNodes);
+    button.dataset.sure = "";
+    button.textContent = button.dataset.confirm || "再点一次就删掉";
+    setTimeout(() => { delete button.dataset.sure; button.replaceChildren(...words); }, 4000);
+  });
+
+  // ---- parts of a form that belong to one choice: data-when="field=value", "field=one|other" or "field!=value".
+  const settle = () => {
+    const parts = Array.from(document.querySelectorAll("[data-when]"));
+    for (const part of parts) {
+      const [, name, not, value] = part.dataset.when.match(/^(.+?)(!?)=(.*)$/);
+      const field = part.closest("form")?.elements.namedItem(name);
+      part.hidden = Boolean(field) && value.split("|").includes(field.value) === Boolean(not);
+    }
+    for (const part of parts) {
+      part.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = Boolean(field.closest("[data-when][hidden]")); });
+    }
+  };
+  document.addEventListener("change", settle);
+  document.addEventListener("coc:render", settle);
+
+  document.addEventListener("coc:render", apply);
+  document.addEventListener("DOMContentLoaded", () => { window.CocTime(document); fromAddress(); });
+})();

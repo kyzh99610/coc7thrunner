@@ -33,6 +33,9 @@ class KnowledgeRepository(Protocol):
     def get_source(self, source_id: str) -> KnowledgeSourceState | None:
         ...
 
+    def delete_source(self, source_id: str) -> bool:
+        ...
+
     def replace_chunks(self, source_id: str, chunks: list[RuleChunk]) -> None:
         ...
 
@@ -123,6 +126,11 @@ class SqlAlchemyKnowledgeRepository:
             if record is None:
                 return None
             return KnowledgeSourceState.model_validate_json(record.source_json)
+
+    def delete_source(self, source_id: str) -> bool:
+        with self.session_factory.begin() as db:
+            db.execute(delete(RuleChunkRecord).where(RuleChunkRecord.source_id == source_id))
+            return db.execute(delete(KnowledgeSourceRecord).where(KnowledgeSourceRecord.source_id == source_id)).rowcount == 1
 
     def replace_chunks(self, source_id: str, chunks: list[RuleChunk]) -> None:
         with self.session_factory.begin() as db:

@@ -19,7 +19,7 @@ def correct_keeper_clue(
     # Persist only the saved state, not incidental legacy read-projection repairs.
     session = service.repository.get(session_id)
     if session is None or session.state_version != version:
-        raise ConflictError("存档已变化，请刷新后重新核对线索。")
+        raise ConflictError("线索刚刚变了，请刷新后再改。")
     now = datetime.now(timezone.utc)
     plan = plan_clue_correction(session, clue_id, request, now=now)
     previous = next(clue for clue in session.scenario.clues if clue.clue_id == clue_id)
