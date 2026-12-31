@@ -224,6 +224,7 @@ from coc_runner.api.web_check_prompt import (
     read_check_call, render_keeper_check_requests, render_investigator_check_requests, required_difficulty_copy,
     no_roll_action_cost_copy,
 )
+from coc_runner.api.web_loose_ends import ANCHOR as LOOSE_ENDS_ANCHOR, render_loose_ends
 from coc_runner.api.web_keeper_recovery import recovery_blocker, render_keeper_magic_recovery, render_keeper_wounds
 from coc_runner.api.web_keeper_sanity import render_keeper_sanity
 from coc_runner.api.web_keeper_rolls import (
@@ -336,6 +337,9 @@ from coc_runner.api.web_investigator_page import (
     render_scene_card, render_skill_table, render_vitals,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
+from coc_runner.application.item_handover import SPENT, hand_over, handover_block_reason, people_beside
+from coc_runner.application.npc_voice import voices_here
+from coc_runner.application.table_ideas import kept_ideas
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.player_turn_resolution import (
     build_player_turn_token, extract_source_player_action_ids, finalized_rule_check_receipt_ids,
@@ -506,6 +510,7 @@ RESULT_MESSAGES: dict[str, str] = {
     "review-edited": "改过的文字已经发出去了。",
     "review-rejected": "草稿已退回，没有发给任何人。",
     "check-requested": "已请调查员掷骰。",
+    "item-handed-over": "记下了，主持人也看得到。",
     "check-cancelled": "检定取消了。",
     "notebook-share-updated": "已更新。",
     "notebook-share-decided": "处理好了。",
@@ -2042,7 +2047,7 @@ def _render_draft_cards(
             + "".join(f"<li>{escape(line)}</li>" for line in effect_lines) + "</ul>"
         ) if effect_lines else ""
         guidance = str(draft.get('rationale_summary') or '').strip()
-        if not (offline_draft):
+        if not offline_draft and not structured.get("npc_reply_id"):
             guidance = ""
         confirmation = ''
         if requires_audience_confirmation or has_restricted_source:
@@ -2603,9 +2608,13 @@ def _render_keeper_narration_controls(
     drafting: list[str] = []
     if ready and active:
         if local_ai_ready:
-            drafting.append(
-                f'<button class="button-button ghost" type="submit" formaction="{path}/local-turn-draft" formnovalidate data-needs-one-declaration data-replaces-text>请本地 AI 起草</button>'
-            )
+            voices = {npc.npc_id: npc.name for action in ready for npc in voices_here(narration_session, str(action.get("actor_id") or ""))
+                      } if narration_session is not None else {}
+            ask = f'<button class="button-button ghost" type="submit" formaction="{path}/local-turn-draft" formnovalidate data-needs-one-declaration data-replaces-text>请本地 AI 起草</button>'
+            if voices:
+                ask = '<span class="voice-choice"><select name="ai_voice" aria-label="AI 写谁"><option value="">旁白</option>' + "".join(
+                    f'<option value="{escape(npc_id, quote=True)}">{escape(name)}回话</option>' for npc_id, name in voices.items()) + f"</select>{ask}</span>"
+            drafting.append(ask)
         drafting.append(
             f'<button class="button-button ghost" type="submit" formaction="{path}/offline-turn-draft" formnovalidate data-needs-one-declaration>先存成草稿</button>'
         )
@@ -4146,7 +4155,7 @@ def _render_keeper_workspace_page(
         f'<p>{push_requests} 个孤注一掷的请求。<a href="#keeper-push-check-control">去决定</a></p>' if push_requests else "",
         (f'<p>{collaboration_count} 条玩家之间的转达等你同意。<a href="{base}/keeper/prompts?source=collaboration">去看看</a></p>'
          if collaboration_count else ""),
-        render_npc_schedule_notice(snapshot), section("npc_approach_html"), section("npc_visit_notice"),
+        section("loose_ends_notice"), render_npc_schedule_notice(snapshot), section("npc_approach_html"), section("npc_visit_notice"),
         render_timed_plot_notice(timed_plot_count),
         f'<p>{companion_pending} 位同伴受了伤。<a href="#keeper-companion-care">安排伤势与休息</a></p>' if companion_pending else "",
         section("pairing_notice_html"), section("consultations_notice_html"), section("visits_notice_html"),
@@ -4163,6 +4172,8 @@ def _render_keeper_workspace_page(
         PageTab("keeper-tools-investigation", "场景与线索", "".join((
             tool("换场景", _render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot),
                  hint="全队或分队去另一个地点"),
+            tool("推一把", section("loose_ends_html"), hint="还有什么没找到，卡住时往哪走",
+                 expanded=bool(section("loose_ends_notice")), anchor=LOOSE_ENDS_ANCHOR),
             tool("给出线索", _render_keeper_clue_discovery_resolution_controls(
                 session_id=session_id, snapshot=snapshot, push_check_workflow=push_workflow),
                  hint="把某个行动和线索连起来"),
@@ -5656,14 +5667,26 @@ def _render_investigator_turn_status(
     return render_player_note("investigator-turn-status", "主持人说", "", words + teammate_note, tone="success")
 
 
-def _render_investigator_inventory_summary(own_character_state: dict[str, Any]) -> str:
+def _render_investigator_inventory_summary(own_character_state: dict[str, Any], view: dict[str, Any], viewer_id: str) -> str:
     inventory = [str(item) for item in own_character_state.get("inventory") or [] if str(item).strip()]
     items = "".join(f"<li>{escape(item)}</li>" for item in inventory)
+    handover = view.get("handover") or {}
+    form = ""
+    if inventory and not handover.get("blocked") and not view.get("keeper_viewing"):
+        things = "".join(f'<option value="{escape(item, quote=True)}">{escape(item)}</option>' for item in inventory)
+        takers = "".join(f'<option value="{escape(actor_id, quote=True)}">交给{escape(name)}</option>'
+                         for actor_id, name in (handover.get("beside") or {}).items())
+        form = f'''<form class="form-stack" id="investigator-items" method="post"
+            action="{escape(investigator_href(str(view["session_id"]), viewer_id), quote=True)}/items">
+          <div class="field-grid"><label>哪件东西<select name="item">{things}</select></label>
+            <label>怎么办<select name="to">{takers}<option value="{SPENT}">用完或丢掉了</option></select></label></div>
+          <button class="button-button secondary" type="submit">就这样</button></form>'''
     return f"""
       <section id="investigator-inventory-summary" class="surface">
         <h2>随身物品</h2>
         {f'<ul class="meta-list">{items}</ul>' if items else '<p class="empty">身上没有带东西。</p>'}
-        <p class="helper">想拿、用、丢或给别人什么，写在行动里。</p>
+        {form}
+        <p class="helper">{escape(handover.get("blocked") or "想拿起什么，或拿东西做什么，写在行动里。")}</p>
       </section>
     """
 
@@ -6165,7 +6188,7 @@ def _render_investigator_workspace_page(
             + (
                 '<div class="sheet-belongings"><section class="surface">'
                 + render_weapon_inventory(character, own_character_state) + "</section>"
-                + _render_investigator_inventory_summary(own_character_state)
+                + _render_investigator_inventory_summary(own_character_state, view, viewer_id)
                 + _render_investigator_financial_summary(own_character_state) + "</div>"
                 + render_own_background(view)
                 + _render_private_notes(own_private_state, own_character_state))
@@ -6346,6 +6369,9 @@ def _render_app_keeper_from_service(
         snapshot["missing_originals"] = list(missing_copies(session))
         snapshot["consultations_notice_html"], snapshot["consultations_html"] = keeper_consultations(session)
     snapshot["player_turn_status"] = _player_turn_status_payload(session)
+    snapshot["loose_ends_notice"], snapshot["loose_ends_html"] = render_loose_ends(
+        session, snapshot, ideas=kept_ideas(session, local_llm_service)
+        if local_llm_service is not None and local_llm_service.enabled else None)
     snapshot['pending_attack_cancellation_choices'] = pending_attack_choices(session)
     snapshot['npc_attack_cancellation_choices'] = npc_attack_cancellation_choices(session)
     snapshot['unopposed_npc_attack_choices'] = unopposed_attack_choices(session)
@@ -6479,6 +6505,7 @@ def _load_investigator_web_view(
             receipt.narration for (actor, _), receipt in investigator_personal_ending_choices(session).items()
             if actor == viewer_id
         ]
+    view["handover"] = {"blocked": handover_block_reason(session, viewer_id), "beside": people_beside(session, viewer_id)}
     view["active_check_block_reason"] = active_check_block_reason(session, viewer_id)
     view['active_action_block_reason'] = active_action_block_reason(session, viewer_id)
     view['active_defense_block_reason'] = active_defense_block_reason(session, viewer_id)
@@ -13228,6 +13255,21 @@ async def web_app_investigator_dice(
         return _render_app_investigator_from_service(
             service=service, session_id=session_id, viewer_id=viewer_id,
             action_result={"kind": "table_dice", "payload": thrown})
+    except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service, session_id=session_id, viewer_id=viewer_id, detail=explain(exc),
+            status_code=_exception_status_code(exc))
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/items", response_class=HTMLResponse)
+async def web_app_investigator_items(
+    session_id: str, viewer_id: str, request: Request, service: SessionService = Depends(get_session_service),
+) -> Response:
+    try:
+        form = await read_form_payload(request, reject_duplicates=True)
+        hand_over(service, session_id, viewer_id, item=str(form.get("item") or ""), to=str(form.get("to") or ""))
+        return _redirect_with_result(investigator_href(session_id, viewer_id), result="item-handed-over",
+                                     fragment="investigator-inventory-summary")
     except (ValidationError, LookupError, ConflictError, PermissionError, ValueError) as exc:
         return _render_app_investigator_from_service(
             service=service, session_id=session_id, viewer_id=viewer_id, detail=explain(exc),

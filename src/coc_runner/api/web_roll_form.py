@@ -6,6 +6,7 @@ from html import escape
 from typing import Any
 
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
+from coc_runner.domain.check_suggestions import suggested_checks
 from coc_runner.domain.models import CharacterAttributes
 
 ATTRIBUTE_LABELS = {
@@ -78,8 +79,9 @@ def investigator_scores(snapshot: Mapping[str, Any], actor_id: str) -> dict[str,
 
 def check_options(
     people: list[tuple[str, dict[str, int]]], *, first: str = "选一项", required: bool = True, names_only: bool = False,
+    declaration: str = "",
 ) -> str:
-    """The usual calls first, then characteristics, then skills from best to worst."""
+    """What the declaration sounds like, then the usual calls, characteristics, and skills from best to worst."""
     if len(people) > 1:
         # One line per skill, however each card punctuates its name.
         shared: dict[str, str] = {}
@@ -87,8 +89,9 @@ def check_options(
                          for key, value in scores.items()}) for who, scores in people]
     names = dict.fromkeys(key for _, scores in people for key in scores)
     best = {key: max(scores.get(key, 0) for _, scores in people) for key in names}
-    groups = {"常用": [key for key in _OFTEN_CALLED if key in names]}
-    rest = [key for key in names if key not in groups["常用"]]
+    groups = {"看着合适": suggested_checks(declaration, names)}
+    groups["常用"] = [key for key in _OFTEN_CALLED if key in names and key not in groups["看着合适"]]
+    rest = [key for key in names if key not in groups["看着合适"] + groups["常用"]]
     groups["属性"] = [key for key in rest if key.startswith("attribute:")]
     groups["技能"] = sorted((key for key in rest if key.startswith("skill:")), key=lambda key: (-best[key], key))
 

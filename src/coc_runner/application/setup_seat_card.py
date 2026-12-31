@@ -69,7 +69,7 @@ def seat_card_blockers(session: SessionState) -> dict[str, str]:
             found[seat.actor_id] = "人物状态读不出来"
         elif seat.imported_character_source_id is not None or current.import_source_id is not None:
             found[seat.actor_id] = "已经用上做好的卡了"
-        elif seat.starting_inventory or seat.character.weapons or seat.character.melee_weapons:
+        elif seat.starting_inventory and not seat.provisional_setup_card or seat.character.weapons or seat.character.melee_weapons:
             found[seat.actor_id] = "开团时已经配了物品或武器"
         elif not seat.provisional_setup_card or seat.suggestion_hooks or any(seat.secrets.model_dump().values()):
             found[seat.actor_id] = "这张卡是专门写的"

@@ -1,0 +1,66 @@
+"""One person's answer, drafted by the local model from what that person may know, and read by the Keeper first."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from coc_runner.application.local_llm_service import NpcReplyPayload
+from coc_runner.domain.investigator_location import investigator_scene
+from coc_runner.domain.models import AuthoritativeActionSource, ScenarioNPC, SessionState, ViewerRole
+from coc_runner.domain.npc_conversation import project_common_npc_conversations
+from coc_runner.domain.secrets import is_clue_known_to_investigator, is_visible_to_viewer
+
+_RUN = 7
+
+
+def voices_here(session: SessionState, actor_id: str) -> list[ScenarioNPC]:
+    """Those standing where this investigator is."""
+    here, runtimes = investigator_scene(session, actor_id).scene_id, session.canonical_state.npc_runtime if session.canonical_state else {}
+    return [npc for npc in session.scenario.npcs
+            if (runtime := runtimes.get(npc.npc_id)) and runtime.present_in_scene and runtime.active_scene_id == here]
+
+
+def npc_context(session: SessionState, actor_id: str, audience: list[str], npc: ScenarioNPC) -> dict[str, Any]:
+    """His own notes and what was said in front of these people. Nobody else's secrets, and no clue they have not found."""
+    said = [record.text for record in project_common_npc_conversations(session.npc_conversations, viewer_ids=audience)
+            if record.npc_id == npc.npc_id]
+    # What the Keeper sent out counts, in the words the Keeper settled on.
+    said += [action.text[:400] for action in session.authoritative_actions
+             if action.structured_action.get("npc_reply_id") == npc.npc_id and action.invalidated_by_rollback_version is None
+             and action.source_type == AuthoritativeActionSource.REVIEWED_DRAFT and all(is_visible_to_viewer(
+                 visibility_scope=action.visibility_scope, visible_to=action.visible_to, viewer_id=actor,
+                 viewer_role=ViewerRole.INVESTIGATOR) for actor in audience)]
+    return {
+        "you_are": {"name": npc.name, "role": npc.role or "", "private_notes": [note[:400] for note in npc.keeper_notes[:6]],
+                    "attitude": session.canonical_state.npc_runtime[npc.npc_id].stance,
+                    "attitude_to_speaker": session.personal_npc_attitudes().get(npc.npc_id, {}).get(actor_id)},
+        "place": {"name": (scene := investigator_scene(session, actor_id)).title, "looks_like": scene.summary[:400]},
+        "said_before": said[-6:],
+    }
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^\w]+", "", text)
+
+
+def _runs(*texts: str) -> set[str]:
+    return {plain[index:index + _RUN] for text in texts for plain in (_plain(text),) for index in range(len(plain) - _RUN + 1)}
+
+
+def slips(session: SessionState, audience: list[str], npc: ScenarioNPC, text: str, declared: str) -> list[str]:
+    """What the draft gives away that these people do not know yet, so the Keeper sees it before anyone else does."""
+    known = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
+    heard = _runs(declared, *(part for clue in known for part in (clue.title, clue.text)),
+                  *(scene.summary for scene in session.scenario.scenes if scene.revealed))
+    said, plain = _runs(text) - heard, _plain(text)
+    told = [f"还没找到的线索“{clue.title}”" for clue in session.scenario.clues if clue not in known
+            and (len(_plain(clue.title)) >= 4 and _plain(clue.title) in plain and _plain(clue.title) not in _plain(declared)
+                 or said & _runs(clue.text))]
+    return told + (["他自己的底细"] if said & _runs(*npc.keeper_notes) else [])
+
+
+def as_narration(npc: ScenarioNPC, reply: NpcReplyPayload) -> str:
+    line = reply.line.strip().strip("“”\"「」").strip()
+    manner = reply.manner.strip().rstrip("。，,；; ")
+    manner = manner.removeprefix(npc.name).lstrip("，, ")
+    return f"{npc.name}{manner}。“{line}”" if manner else f"{npc.name}说：“{line}”"

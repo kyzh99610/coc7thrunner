@@ -22240,6 +22240,7 @@ class SessionService:
             exclude={"financial_state": {"last_updated_at"}},
         ):
             raise ValueError("这个位置的人物已经有变化，不能换卡。")
+        seat.starting_inventory, seat.starting_inventory_confirmed, expected.inventory = [], False, []
         session.character_states[seat.actor_id] = expected
         self._apply_character_sheet_extraction_to_session(
             session, actor_id=seat.actor_id, source=source,

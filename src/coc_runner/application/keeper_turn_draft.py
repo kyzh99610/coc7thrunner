@@ -3,11 +3,14 @@ from __future__ import annotations
 from contextlib import nullcontext
 from threading import Lock
 from typing import Any, Callable, ContextManager
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
-from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService
+from coc_runner.application.local_llm_service import (
+    LocalLLMAssistantPayload, LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, NpcReplyPayload,
+    require_this_computer,
+)
+from coc_runner.application.npc_voice import as_narration, npc_context, slips, voices_here
 from coc_runner.application.keeper_turn_memory import (
     build_turn_clue_memory, build_turn_clue_reference_memory, build_turn_conversation_memory,
     build_turn_archived_clue_reference_memory,
@@ -40,15 +43,12 @@ class _SelectedTurnDraftRequest(BaseModel):
 
 class KeeperTurnDraftRequest(_SelectedTurnDraftRequest):
     authorize_local_generation: bool = Field(default=False, strict=True)
+    npc_id: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class KeeperOfflineTurnDraftRequest(_SelectedTurnDraftRequest):
     prepare_confirmed: bool = Field(default=False, strict=True)
     draft_text: str = Field(default="", max_length=2000)
-
-
-class LocalTurnDraftUnavailable(ValueError):
-    pass
 
 
 def _select_turn(
@@ -91,8 +91,6 @@ def _select_turn(
 def _prepare_context(
     session: SessionState, request: KeeperTurnDraftRequest,
 ) -> tuple[dict[str, Any], VisibilityScope, list[str]]:
-    if not request.authorize_local_generation:
-        raise ValueError("请确认要让本地模型起草。")
     source, batch, scope, visible_to, audience = _select_turn(session, request)
     location = project_current_scene_for_viewer(
         session, viewer_id=source.actor_id, viewer_role=ViewerRole.INVESTIGATOR,
@@ -245,35 +243,68 @@ class KeeperTurnDraftService:
             session = self.sessions.repository.get(session_id)
             if session is None:
                 raise LookupError("没有找到这个团。")
+            if not request.authorize_local_generation:
+                raise ValueError("请确认要让本地模型起草。")
+            if request.npc_id is not None:
+                return self._prepare_reply(session, request, llm, still_current=still_current, commit_guard=commit_guard)
             context, scope, visible_to = _prepare_context(session, request)
             if still_current is not None and not still_current():
                 raise ConflictError("模型设置刚刚变了，请再试一次。")
-            provider = getattr(llm, "provider", None)
-            endpoint = urlsplit(str(getattr(provider, "base_url", "")))
-            if (endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}
-                    or endpoint.username or endpoint.password or endpoint.fragment):
-                raise LocalTurnDraftUnavailable("本地 AI 的地址要在这台电脑上，请到「本地 AI」设置里检查。")
+            require_this_computer(llm)
             result = llm.generate_assistant(LocalLLMAssistantRequest(
                 workspace_key="keeper_player_turn_draft", task_key="respond_to_selected_action",
                 task_label="回应调查员的行动", context=context,
                 language_preference=session.language_preference,
             ))
-            text = result.assistant.draft_text if result.status == "success" and result.assistant else None
+            text = result.assistant.draft_text if isinstance(result.assistant, LocalLLMAssistantPayload) else None
             if not text or not text.strip() or len(text) > 1200:
                 raise LocalTurnDraftUnavailable("模型这次没写出能用的草稿。桌面没有变化，可以自己写，或再试一次。")
-            # Persist only validated narrative, not the provider envelope or rendered prompt.
-            with commit_guard if commit_guard is not None else nullcontext():
-                if still_current is not None and not still_current():
-                    raise ConflictError("等待期间换了模型设置，这次结果没有采用。")
-                return self.sessions.submit_kp_draft(session_id, KPDraftRequest(
-                    expected_state_version=request.expected_state_version,
-                    draft_text=text.strip(), effects=ActionEffects(), visibility_scope=scope, visible_to=visible_to,
-                    structured_action={"type": "keeper_narration", "source_player_action_ids": [request.source_player_action_id],
-                                       "resolves_player_actions": True, "local_turn_draft": True,
-                                       "keeper_review_required": True, "output_auto_approved": False},
-                    rationale_summary="本地 AI 写的草稿，改好再发。",
-                    language_preference=session.language_preference,
-                ))
+            return self._keep(session, request, text.strip(), scope, visible_to, "本地 AI 写的草稿，改好再发。",
+                              still_current=still_current, commit_guard=commit_guard)
         finally:
             with self._lock:
                 self._inflight.discard(session_id)
+
+    def _prepare_reply(
+        self, session: SessionState, request: KeeperTurnDraftRequest, llm: LocalLLMService,
+        *, still_current: Callable[[], bool] | None, commit_guard: ContextManager[None] | None,
+    ) -> PlayerActionResponse:
+        """What one person standing there says back."""
+        source, _, _, _, audience = _select_turn(session, request)
+        npc = next((npc for npc in voices_here(session, source.actor_id) if npc.npc_id == request.npc_id), None)
+        if npc is None:
+            raise ConflictError("这个人物不在说话的人身边，先让人物登场。")
+        shared, scope, visible_to = _prepare_context(session, request)
+        context = npc_context(session, source.actor_id, audience, npc) | {
+            "asked": shared["source_action"], "they_know": shared["known_clues"],
+            "rule_results": shared["final_rule_results"], "recently": shared["recent_approved_results"]}
+        require_this_computer(llm)
+        result = llm.generate_assistant(LocalLLMAssistantRequest(
+            workspace_key="npc_reply", task_key="answer_in_character", task_label=f"替{npc.name}回话", context=context,
+            language_preference=session.language_preference), NpcReplyPayload)
+        reply = result.assistant
+        if not isinstance(reply, NpcReplyPayload) or not reply.line.strip():
+            raise LocalTurnDraftUnavailable("模型这次没写出能用的话。桌面没有变化，可以自己写，或再试一次。")
+        text = as_narration(npc, reply)
+        told = slips(session, audience, npc, text, source.text)
+        notes = ([f"小心，这句话说漏了：{'、'.join(told)}。"] if told else []) + (
+            [f"没说出口的：{reply.holding_back.strip()}"] if reply.holding_back.strip() else [])
+        return self._keep(session, request, text, scope, visible_to, " ".join(notes) or "改好再发。", still_current=still_current,
+                          commit_guard=commit_guard, npc_reply_id=npc.npc_id)
+
+    def _keep(
+        self, session: SessionState, request: KeeperTurnDraftRequest, text: str, scope: VisibilityScope, visible_to: list[str],
+        rationale: str, *, still_current: Callable[[], bool] | None, commit_guard: ContextManager[None] | None, **more: str,
+    ) -> PlayerActionResponse:
+        """Persist only validated narrative, not the provider envelope or rendered prompt."""
+        with commit_guard if commit_guard is not None else nullcontext():
+            if still_current is not None and not still_current():
+                raise ConflictError("等待期间换了模型设置，这次结果没有采用。")
+            return self.sessions.submit_kp_draft(session.session_id, KPDraftRequest(
+                expected_state_version=request.expected_state_version,
+                draft_text=text, effects=ActionEffects(), visibility_scope=scope, visible_to=visible_to,
+                structured_action={"type": "keeper_narration", "source_player_action_ids": [request.source_player_action_id],
+                                   "resolves_player_actions": True, "local_turn_draft": True,
+                                   "keeper_review_required": True, "output_auto_approved": False, **more},
+                rationale_summary=rationale, language_preference=session.language_preference,
+            ))

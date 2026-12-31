@@ -86,13 +86,15 @@ def _companion_choice(payload: dict[str, Any]) -> str:
 
 
 def read_check_call(form: dict[str, str]) -> KeeperCheckCallRequest:
-    kind, _, name = str(form.get("check_selection") or "").partition(":")
+    shared_luck = form.get("shared_luck") == "true"
+    kind, _, name = "attribute:luck".partition(":") if shared_luck else str(form.get("check_selection") or "").partition(":")
     if not name:
         raise ValueError("请选要掷哪项技能或属性。")
     bonus, penalty = read_dice(form.get("dice_modifier"))
     return KeeperCheckCallRequest(
+        shared_luck=shared_luck,
         operator_id=str(form.get("operator_id") or ""), expected_state_version=form.get("expected_state_version"),
-        actor_ids=read_people_choice(form, CALL_FIELD), check_kind=kind, check_name=name, difficulty=form.get("difficulty") or "regular",
+        actor_ids=(form["call_actor"],) if form.get("call_actor") else read_people_choice(form, CALL_FIELD), check_kind=kind, check_name=name, difficulty=form.get("difficulty") or "regular",
         bonus_dice=bonus, penalty_dice=penalty, reason=form.get("reason") or "", private=form.get("private") == "true",
     )
 
@@ -105,6 +107,8 @@ def _call_form(session_id: str, snapshot: dict[str, Any], hidden: str) -> str:
     free = [actor_id for actor_id, reason in candidates.items() if not reason]
     if not free:
         return ""
+    luck = """<button class="button-button secondary" type="submit" name="shared_luck" value="true" formnovalidate
+          title="一起碰运气：选中的人里，幸运最低的那位掷一次幸运">大家碰运气</button>""" if len(free) > 1 else ""
     return f'''<form id="keeper-check-call" class="list-card form-stack" method="post"
         action="/app/sessions/{escape(session_id, quote=True)}/keeper/check-calls">
       <h4>让大家掷一次骰</h4>
@@ -113,10 +117,10 @@ def _call_form(session_id: str, snapshot: dict[str, Any], hidden: str) -> str:
       {render_roll_terms(check_options([(names[actor_id], investigator_scores(snapshot, actor_id)) for actor_id in free]))}
       <label>告诉玩家为什么掷（可以不写）<input name="reason" maxlength="300" placeholder="例如：楼上传来一声闷响。"></label>
       <label class="checkbox-row"><input type="checkbox" name="private" value="true">结果只让本人和主持人知道</label>
-      <div class="toolbar"><button class="button-button" type="submit">让他们掷骰</button>
+      <div class="toolbar"><button class="button-button" type="submit">让他们掷骰</button>{luck}
         <button class="button-button secondary" type="submit"
           formaction="/app/sessions/{escape(session_id, quote=True)}/keeper/hidden-checks">我来暗骰</button></div>
-      <p class="helper">暗骰由你掷，玩家不知道。比如心理学：看没看准，只有你清楚。</p></form>'''
+      <p class="helper">{"碰运气只掷一次，由选中的人里幸运最低的掷。" if luck else ""}暗骰由你掷，玩家不知道。比如心理学：看没看准，只有你清楚。</p></form>'''
 
 
 def _waiting_calls(session_id: str, snapshot: dict[str, Any], hidden: str) -> list[str]:
@@ -185,7 +189,7 @@ def render_keeper_check_requests(session_id: str, snapshot: dict[str, Any]) -> s
             elif combat_active and source["actor_id"] in (combat.get("participant_actor_ids") or []):
                 forms.append(_render_no_roll_combat_action(session_id, snapshot, source, hidden))
             actor = participants.get(source["actor_id"], {})
-            options = check_options([("", investigator_scores(snapshot, source["actor_id"]))])
+            options = check_options([("", investigator_scores(snapshot, source["actor_id"]))], declaration=str(source["text"]))
             forms.append(f'''<form class="list-card form-stack" method="post" action="{url}">
               <h4>{escape(str(actor.get("display_name") or source["actor_id"]))}</h4>
               <p>{escape(source["text"])}</p>{hidden}

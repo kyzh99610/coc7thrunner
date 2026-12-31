@@ -47,6 +47,7 @@ class KeeperCheckCallRequest(KeeperLiveControlRequest):
     penalty_dice: int = Field(default=0, ge=0, le=2)
     reason: str = Field(default="", max_length=300)
     private: bool = False
+    shared_luck: bool = False  # one Luck roll for the whole group, made by whoever has the least
 
     @field_validator("actor_ids")
     @classmethod
@@ -177,9 +178,12 @@ def call_checks(service: SessionService, session_id: str, request: KeeperCheckCa
         candidates = check_call_candidates(session)
         now = datetime.now(timezone.utc)
         call_id = f"check-call-{uuid4().hex}"
+        if any(actor_id not in candidates for actor_id in request.actor_ids):
+            raise ValueError("请从名单里选要掷骰的人。")
+        if request.shared_luck:
+            unluckiest = min(request.actor_ids, key=lambda actor_id: check_scores(session, actor_id, "attribute").get(LUCK_CHECK, 0))
+            request = request.model_copy(update={"actor_ids": (unluckiest,), "reason": request.reason or "大家一起碰运气，由幸运最低的人掷。"})
         for actor_id in request.actor_ids:
-            if actor_id not in candidates:
-                raise ValueError("请从名单里选要掷骰的人。")
             person = service._get_participant(session, actor_id, language=language)
             if reason := candidates[actor_id]:
                 raise ConflictError(f"{person.display_name}{reason}。")

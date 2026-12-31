@@ -6,11 +6,13 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.dependencies import get_local_llm_service, get_session_service
+from coc_runner.api.web_loose_ends import ANCHOR as LOOSE_ENDS_ANCHOR
 from coc_runner.application.keeper_turn_draft import (
     KeeperOfflineTurnDraftRequest, KeeperTurnDraftRequest, LocalTurnDraftUnavailable,
 )
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.table_ideas import think_of_ideas
 from coc_runner.domain.errors import ConflictError
 
 
@@ -74,7 +76,7 @@ async def prepare_local_turn_draft(
             operator_id=form.get("operator_id") or "",
             source_player_action_id=_chosen_declaration(form),
             expected_state_version=_state_version(form),
-            authorize_local_generation=True,
+            authorize_local_generation=True, npc_id=form.get("ai_voice") or None,
         )
         await run_in_threadpool(
             request.app.state.keeper_turn_draft_service.prepare, session_id, payload, llm,
@@ -83,6 +85,25 @@ async def prepare_local_turn_draft(
         )
         return RedirectResponse(f"/app/sessions/{session_id}/keeper#keeper-draft-review", status_code=303)
     except (ValueError, ValidationError, ConflictError, LookupError, PermissionError) as exc:
+        status = 503 if isinstance(exc, LocalTurnDraftUnavailable) else 403 if isinstance(exc, PermissionError) else 409 if isinstance(exc, ConflictError) else 400
+        return _render_app_keeper_from_service(
+            service=sessions, session_id=session_id, local_llm_service=llm,
+            detail={"message": str(exc)}, status_code=status,
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/table-ideas", response_class=HTMLResponse)
+async def ask_for_table_ideas(
+    session_id: str, request: Request,
+    sessions: SessionService = Depends(get_session_service),
+    llm: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    from coc_runner.api.routes.web_app import read_form_payload, _render_app_keeper_from_service
+    form = await read_form_payload(request)
+    try:
+        await run_in_threadpool(think_of_ideas, sessions, session_id, form.get("operator_id") or "", llm)
+        return RedirectResponse(f"/app/sessions/{session_id}/keeper#{LOOSE_ENDS_ANCHOR}", status_code=303)
+    except (ValueError, ConflictError, LookupError, PermissionError) as exc:
         status = 503 if isinstance(exc, LocalTurnDraftUnavailable) else 403 if isinstance(exc, PermissionError) else 409 if isinstance(exc, ConflictError) else 400
         return _render_app_keeper_from_service(
             service=sessions, session_id=session_id, local_llm_service=llm,

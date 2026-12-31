@@ -50,7 +50,7 @@ def render_seat(
                 <input type="number" name="{name("luck")}" min="0" max="99" value="{escape(luck, quote=True)}" />
               </label>
               <label>随身物品
-                <textarea name="{name("inventory")}" rows="3" maxlength="7320" placeholder="一行一件，例如：&#10;手电筒&#10;笔记本">{escape(inventory)}</textarea>
+                <textarea name="{name("inventory")}" rows="3" maxlength="7320" placeholder="一行一件。不写就按擅长的带几样常用的。">{escape(inventory)}</textarea>
               </label>
               {"".join(_weapon(name("weapon_profile"), name("profile"), p, weapon) for p in profiles if p.get("weapons"))}
             </div>

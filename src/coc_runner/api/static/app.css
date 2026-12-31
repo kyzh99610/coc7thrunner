@@ -152,6 +152,9 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--surface-muted); f
 
 /* ---- buttons and forms ---- */
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.voice-choice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.voice-choice select { width: auto; max-width: 11em; margin: 0; }
+#keeper-idea-roll, #keeper-table-ideas { margin-top: 22px; }
 .event-list + details { margin-top: 12px; }
 .dice-tray { margin-top: 10px; }
 .picture { margin: 8px 0; max-width: 360px; }

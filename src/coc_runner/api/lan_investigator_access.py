@@ -28,7 +28,7 @@ _FORM_NAMES = frozenset({
     "firearm-reload", "firearm-repair", "npc-melee-attack", "npc-firearm-attack", "npc-defense",
     "npc-fighting-maneuver", "npc-fighting-maneuver-defense", "npc-firearm-response",
     "npc-automatic-fire", "npc-automatic-fire-response", "npc-automatic-fire-sweep",
-    "npc-automatic-fire-sweep-response", "melee-attack", "ranged-attack", "damage-resolution", "first-aid", "dice",
+    "npc-automatic-fire-sweep-response", "melee-attack", "ranged-attack", "damage-resolution", "first-aid", "dice", "items",
 })
 _FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
     rf"notebook/{_SEGMENT}", rf"notebook-shares/{_SEGMENT}(?:/withdraw)?",

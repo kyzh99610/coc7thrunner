@@ -35,6 +35,7 @@ def setup_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "现场调查员",
             "age": 30,
             "summary": "擅长搜索现场、听取动静与应对突发危险。",
+            "kit": ["手电筒", "笔记本和铅笔", "旧照相机"],
             "credit_rating_range": {
                 "minimum": 9,
                 "maximum": 30,
@@ -84,6 +85,7 @@ def setup_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "档案研究员",
             "age": 36,
             "summary": "擅长文献、历史与证言交叉比对。",
+            "kit": ["放大镜", "一叠索引卡和钢笔", "图书馆借书证"],
             "credit_rating_range": {
                 "minimum": 20,
                 "maximum": 70,
@@ -116,6 +118,7 @@ def setup_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "急救医师",
             "age": 34,
             "summary": "擅长稳定伤势、医学判断与照护同伴。",
+            "kit": ["急救包", "听诊器", "小手电"],
             "credit_rating_range": {
                 "minimum": 30,
                 "maximum": 80,
@@ -149,6 +152,7 @@ def setup_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "机械技师",
             "age": 31,
             "summary": "擅长机械、电气、驾驶与危险环境行动。",
+            "kit": ["工具箱", "手电筒", "一卷麻绳"],
             "credit_rating_range": {
                 "minimum": 30,
                 "maximum": 60,
@@ -492,7 +496,9 @@ def build_setup_request(
         if source_id:
             participant["imported_character_source_id"] = source_id
         elif not inventory and not include_weapons:
-            participant["provisional_setup_card"] = True
+            # A stand-in card brings a few everyday things; they go when the player's own card arrives.
+            participant |= {"provisional_setup_card": True, "starting_inventory_confirmed": True,
+                            "starting_inventory": list((_get_playtest_investigator_profile(profile_id) or {})["kit"])}
         if inventory:
             participant["starting_inventory"] = inventory
             participant["starting_inventory_confirmed"] = (

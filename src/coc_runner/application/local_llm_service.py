@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Protocol
+from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, SerializeAsAny, ValidationError
 
 from coc_runner.config import Settings
 from coc_runner.domain.models import LanguagePreference
@@ -19,12 +21,14 @@ NON_AUTHORITATIVE_DISCLAIMER = (
 )
 OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
-LocalLLMWorkspaceKey = Literal["keeper_player_turn_draft"]
+LocalLLMWorkspaceKey = Literal["keeper_player_turn_draft", "npc_reply", "table_ideas"]
 PROMPT_FILES = {
     "keeper_player_turn_draft": (
         "keeper_player_turn_draft_system_prompt.txt",
         "keeper_player_turn_draft_user_prompt.txt",
     ),
+    "npc_reply": ("npc_reply_system_prompt.txt", "npc_reply_user_prompt.txt"),
+    "table_ideas": ("table_ideas_system_prompt.txt", "table_ideas_user_prompt.txt"),
 }
 
 
@@ -73,12 +77,32 @@ class LocalLLMAssistantPayload(BaseModel):
     draft_text: str | None = Field(default=None, max_length=2400)
 
 
+class NpcReplyPayload(BaseModel):
+    manner: str = Field(default="", max_length=200)
+    line: str = Field(min_length=1, max_length=400)
+    holding_back: str = Field(default="", max_length=300)
+
+
+class TableIdea(BaseModel):
+    happens: str = Field(min_length=1, max_length=400)
+    leads_to: str = Field(default="", max_length=120)
+    roll: str = Field(default="", max_length=200)
+
+
+class TableIdeasPayload(BaseModel):
+    ideas: list[TableIdea] = Field(min_length=1, max_length=4)
+
+
+class LocalTurnDraftUnavailable(ValueError):
+    pass
+
+
 class LocalLLMAssistantResult(BaseModel):
     status: Literal["disabled", "unavailable", "success"]
     workspace_key: str
     task_key: str
     task_label: str
-    assistant: LocalLLMAssistantPayload | None = None
+    assistant: SerializeAsAny[BaseModel] | None = None
     provider_name: str | None = None
     model: str | None = None
     error_message: str | None = None
@@ -311,6 +335,8 @@ class LocalLLMService:
     ) -> None:
         self.provider = provider
         self.enabled = enabled
+        # Ideas for a stuck table, by session: kept while the program runs, never saved.
+        self.ideas: dict[str, tuple[datetime | None, list[TableIdea]]] = {}
         self.configuration_error = configuration_error
         provider_kind = getattr(
             provider,
@@ -329,6 +355,7 @@ class LocalLLMService:
     def generate_assistant(
         self,
         request: LocalLLMAssistantRequest,
+        payload_type: type[BaseModel] = LocalLLMAssistantPayload,
     ) -> LocalLLMAssistantResult:
         result_base = {
             "workspace_key": request.workspace_key,
@@ -358,7 +385,7 @@ class LocalLLMService:
                 temperature=self.temperature,
                 max_output_tokens=self.max_output_tokens,
             )
-            assistant = self._parse_assistant_payload(raw_output)
+            assistant = self._parse_assistant_payload(raw_output, payload_type)
             return LocalLLMAssistantResult(
                 status="success",
                 assistant=assistant,
@@ -397,7 +424,7 @@ class LocalLLMService:
         return system_prompt, user_prompt
 
     @staticmethod
-    def _parse_assistant_payload(raw_output: str) -> LocalLLMAssistantPayload:
+    def _parse_assistant_payload(raw_output: str, payload_type: type[BaseModel] = LocalLLMAssistantPayload) -> BaseModel:
         normalized = raw_output.strip()
         if normalized.startswith("```"):
             lines = normalized.splitlines()
@@ -410,7 +437,7 @@ class LocalLLMService:
         json_end = normalized.rfind("}")
         if json_start == -1 or json_end == -1 or json_end < json_start:
             raise ValueError("local llm did not return a JSON object")
-        return LocalLLMAssistantPayload.model_validate(
+        return payload_type.model_validate(
             json.loads(normalized[json_start : json_end + 1])
         )
 
@@ -441,6 +468,14 @@ class LocalLLMService:
             return "连不上本地模型服务，请确认它已经启动。"
         message = " ".join(str(exc).split())
         return message or "本地 AI 现在用不了。"
+
+
+def require_this_computer(llm: LocalLLMService) -> None:
+    """The table's words go to a model on this machine or nowhere."""
+    endpoint = urlsplit(str(getattr(getattr(llm, "provider", None), "base_url", "")))
+    if (endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or endpoint.username or endpoint.password or endpoint.fragment):
+        raise LocalTurnDraftUnavailable("本地 AI 的地址要在这台电脑上，请到「本地 AI」设置里检查。")
 
 
 @lru_cache(maxsize=None)

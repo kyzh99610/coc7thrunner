@@ -112,7 +112,7 @@ def render_keeper_combined_requests(
         actor_id = str(action["actor_id"])
         scores = {key: value for key, value in investigator_scores(snapshot, actor_id).items() if key.startswith("skill:")}
         # This form names skills only, so the kind in front of each value is dropped.
-        skills = check_options([("", scores)], first="选一项技能", names_only=True)
+        skills = check_options([("", scores)], first="选一项技能", names_only=True, declaration=str(action.get("text") or ""))
         optional = check_options([("", scores)], first="不用", names_only=True, required=False)
         return f'''<form class="list-card form-stack keeper-combined-skill-prompt-form" method="post" action="{_url(session_id, "combined-skill-check-prompts")}">
           {_hidden(snapshot, target_actor_id=actor_id, source_player_action_id=str(action["action_id"]))}
@@ -149,7 +149,7 @@ def render_keeper_opposed_requests(
         return f'''<form class="list-card form-stack keeper-opposed-check-prompt-form" method="post" action="{_url(session_id, "opposed-check-prompts")}">
           {_hidden(snapshot, target_actor_id=actor_id, source_player_action_id=str(action["action_id"]))}
           <h4>{escape(investigator_names(snapshot).get(actor_id, actor_id))}</h4><p>{escape(str(action.get("text") or ""))}</p>
-          <div class="field-grid"><label>调查员用什么<select name="actor_check_ref" required>{check_options([("", scores)])}</select></label>
+          <div class="field-grid"><label>调查员用什么<select name="actor_check_ref" required>{check_options([("", scores)], declaration=str(action.get("text") or ""))}</select></label>
             {dice_select("actor_dice_modifier", "调查员的奖惩骰")}</div>
           <div class="field-grid"><label>对手用什么<input name="opponent_label" maxlength="80" required placeholder="例如：守卫的意志"></label>
             <label>对手的数值<input type="number" name="opponent_target_value" min="1" max="999" required value="50"></label>

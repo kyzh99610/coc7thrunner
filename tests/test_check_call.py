@@ -104,6 +104,21 @@ def test_luck_rolls_use_current_luck_and_cannot_be_bought_or_pushed(client: Test
     assert not luck_spend_opportunities(actions) and not pushable_rule_check_receipts(actions)
 
 
+def test_the_least_lucky_one_rolls_for_the_whole_group(client: TestClient) -> None:
+    sid = _start_session(client)
+    service = client.app.state.session_service
+    saved = _state(client, sid)
+    version = saved.state_version
+    saved.character_states[ONE].current_luck, saved.character_states[TWO].current_luck = 61, 23
+    saved.state_version += 1
+    service.repository.save(saved, expected_version=version, reason="synthetic_luck")
+    assert "大家碰运气" in client.get(f"/app/sessions/{sid}/keeper").text
+    assert _call(client, sid, "", ONE, TWO, shared_luck="true").status_code == 303
+    (call,) = pending_check_calls(_state(client, sid))
+    asked = call.structured_action
+    assert (asked["target_actor_id"], asked["check_name"]) == (TWO, "luck") and "幸运最低" in asked["reason"]
+
+
 def test_a_failed_called_skill_roll_can_still_be_pushed_or_bought(client: TestClient) -> None:
     sid = _start_session(client)
     _dice(client, 80)
