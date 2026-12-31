@@ -1,4 +1,4 @@
-# A tag such as v0.2.1 builds the Windows program and publishes it with the notes in docs/releases/0.2.1.md.
+# A tag such as v0.3.0 builds the Windows program and publishes it with the notes in docs/releases/0.3.0.md.
 # Started by hand from the Actions page, it only builds and checks, and publishes nothing.
 name: release
 
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          file="paotuanzhuo-$version-windows.zip"
+          file="ttrpg-master-$version-windows.zip"
           cd build-artifacts
           { cat "../docs/releases/$version.md"; printf '\nSHA-256：`%s`\n' "$(sha256sum "$file" | cut -d' ' -f1)"; } > notes.md
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then

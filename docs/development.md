@@ -62,13 +62,13 @@ py -3.12 -m venv .venv
 
 结果在 `build-artifacts/跑团桌/`。脚本会先在空文件夹里把新程序完整地开关一遍，通过了才换掉旧的，存档不动。
 
-旁边还有一个 `paotuanzhuo-<版本>-windows.zip`，里面没有存档，可以直接发给别人。
+旁边还有一个 `ttrpg-master-<版本>-windows.zip`，里面没有存档，可以直接发给别人。
 
 ## 发布新版
 
 1. 改 `pyproject.toml` 和 `src/coc_runner/__init__.py` 里的版本号，两处要一样。
 2. 在 `docs/releases/<版本>.md` 写这一版有什么新东西。
-3. 合并到 `master`，再推一个标签，例如 `v0.3.0`。
+3. 合并到 `master`，再推一个标签，例如 `v0.4.0`。
 
 GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），下载页上就有了。推标签前想先试一遍，在仓库的 Actions 页面手动运行 release：只打包和检查，不发布。
 
