@@ -262,7 +262,7 @@ def _minimal_high_risk_review_sanity_scenario() -> dict:
                         ],
                         "queue_kp_prompts": [
                             {
-                                "prompt_text": "主持人：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
+                                "prompt_text": "门后的低语要不要叫理智检定，看玩家被吓到什么程度。",
                                 "category": "sanity_review",
                                 "scene_id": "scene.cellar",
                                 "reason": "明显的精神冲击需要人工裁定",
@@ -279,7 +279,7 @@ def _minimal_high_risk_review_sanity_scenario() -> dict:
             },
             {
                 "beat_id": "beat.sanity_review",
-                "title": "裁定地窖低语的理智影响",
+                "title": "低语吓到谁了",
                 "scene_objective": "决定是否需要立即进行理智相关人工审阅",
             },
         ],

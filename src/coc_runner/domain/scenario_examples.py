@@ -18,7 +18,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
     return ScenarioScaffold(
         scenario_id="scenario.whispering_guesthouse",
         title="雾港旅店的低语",
-        hook="一名旧友来信称旅店老板封死了地下储物间，却每晚都能听见门后传来低语。",
+        hook="老朋友来信：旅店老板封死了地下储物间，可每到夜里，门后都有人低声说话。",
         starting_location="雾港旅店",
         start_scene_id="scene.guesthouse_lobby",
         tags=["调查", "旅店", "低语", "多路径", "原创短模组"],
@@ -26,69 +26,72 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.guesthouse_lobby",
                 title="雾港旅店大堂",
-                summary="老式煤气灯照着空荡大堂，秦老板正反复擦拭柜台。",
+                summary="老式煤气灯照着空荡荡的大堂。秦老板一遍遍擦着同一块柜台。",
                 phase="investigation",
                 revealed=True,
                 linked_clue_ids=["clue.old_floorplan"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.lobby.observe_keeper",
-                        text="确认老板是否在刻意回避储物间问题",
+                        text="看看老板是不是在躲储物间这个话题",
                         beat_id="beat.lobby_pressure",
                     )
                 ],
                 keeper_notes=[
-                    "真相：维修工魏临被塌落的煤架困在储物间内；旧传声管把他的求助送到大堂。秦老板怕追究失修责任，先称门后无人，后来才承认当晚安排过维修。",
-                    "按玩家问题逐层透露，不能把失态当成认罪。可请求老板陪同查账，也可找张嫂从后院核对管道；不必潜入或威胁。",
-                    "开场读信、问低语出现的时间，再让队伍选调查方法。尚未核验的受困者情况不在公开开场中直接揭晓。",
+                    (
+                        "真相：维修工魏临在储物间里修煤架，架子塌了，把人困在里面。旧传声管把他的求救声送到了大堂。秦老板怕人追究失修，"
+                        "先说门后没人，问急了才承认那晚叫过人来修。"
+                    ),
+                    "老板慌张不等于有罪，玩家问到哪儿，他就漏到哪儿。账房不用硬闯：可以请老板陪着查，也可以去后院找张嫂看管道。",
+                    "开场先念信，说清低语什么时候响，再让玩家自己定怎么查。先别说破门后有个活人。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.guesthouse_office",
                 title="旅店账房",
-                summary="账房里堆着旧账册、欠条与发黄的维修文件。",
+                summary="账房里堆着旧账册、欠条和发黄的维修单。",
                 phase="investigation",
                 linked_clue_ids=["clue.old_floorplan", "clue.office_ledger"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.office.find_records",
-                        text="找到能指向地窖的记录",
+                        text="找到指向地窖的记录",
                         beat_id="beat.office_records",
                     )
                 ],
-                keeper_notes=["账房门平时上锁，可说明用途请秦老板陪同，或核对张嫂保留的送货副联；不能因不开锁就锁死核心线索。"],
+                keeper_notes=["账房平时锁着。说清来意，秦老板会陪着开门；不走这条路，张嫂手里的送货副联也写着同样的事。"],
             ),
             ScenarioScene(
                 scene_id="scene.guesthouse_cellar",
                 title="封死的地窖门",
-                summary="走廊尽头的木门被铁链封住，门槛边有异常磨损与潮湿腥味。",
+                summary="走廊尽头的木门缠着铁链，门槛磨得发亮，缝里透出一股潮湿的腥味。",
                 phase="investigation",
                 linked_clue_ids=["clue.cellar_sigil", "clue.guesthouse_voice_trace"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.cellar.assess_whispers",
-                        text="核对门槛标记与回应，决定安全接近的方法",
+                        text="弄清门槛上的记号和门后的声音，想个安全靠近的办法",
                         beat_id="beat.cellar_entry",
                     )
                 ],
                 keeper_notes=[
-                    "门内煤架不稳，强拆有坍塌风险；可先说话确认回应、请维修人员支撑，或从后院管道联络。涉险、理智和伤势都由主持人另外处理。",
-                    "门槛旧印记是维修工标出的通风方向，不是已证实的仪式；不因发现它自动让任何调查员心神不宁。",
+                    "门后的煤架撑不了多久，硬砸门会塌。可以先隔着门说话，找人来撑住架子，或者从后院的管子联系里面的人。真要冒险，再叫检定。",
+                    "门槛上的印记是维修工画的通风方向，不是什么仪式。玩家自己吓自己可以，别急着叫理智检定。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.guesthouse_service_yard", title="旅店后院的传声管",
-                summary="雨棚下堆着空煤筐，墙角留着一截旧传声管。管口有雨水，靠近时能听见断续的气流。",
+                summary="雨棚下堆着空煤筐，墙角露出一截旧传声管。管口积了雨水，凑近能听见断断续续的气流声。",
                 phase="investigation",
                 linked_clue_ids=["clue.office_ledger", "clue.cellar_sigil", "clue.guesthouse_voice_trace"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.guesthouse.verify_response",
-                    text="从安全位置核对低语来源与对方回应，再决定是否求援",
+                    text="站在安全的地方听清是谁在说话，再决定要不要叫人帮忙",
                     beat_id="beat.guesthouse_crosscheck_voice",
                 )],
                 keeper_notes=[
-                    "张嫂可提供送煤副联和旧管道维修说明，替代进入账房或贴近地窖门。",
-                    "敲击与说话是联络办法，不自动代表已救出或对方无伤；若玩家退出，可保留联络记录、请求外援或选择部分结案。",
+                    "张嫂有送煤的副联，也看得懂旧管道的维修说明。不想进账房、不想靠近地窖门的队伍可以走这边。",
+                    "敲管子、喊话只是联系上了，人还没出来，也不知道伤得重不重。玩家要走，就让他们带着听到的内容去叫人，或者就此收场。",
                 ],
             ),
         ],
@@ -96,31 +99,31 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioClue(
                 clue_id="clue.old_floorplan",
                 title="旅店旧图纸",
-                text="旧图纸显示账房后方原本有通往地下储物间的狭窄通道。",
+                text="图纸上，账房后面原本有一条窄道，通往地下储物间。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["经老板同意查看柜台旧图纸", "让张嫂指认后院的旧管道走向"],
-                fail_forward_text="图纸模糊时，张嫂仍能指出账房后方通道与后院管口；要花时间等她核对，不因一次失败锁死路线。",
+                alternate_paths=["跟老板说好，看柜台里的旧图纸", "请张嫂指认后院的旧管道通到哪儿"],
+                fail_forward_text="图纸糊了看不清，张嫂也能指出账房后的窄道和后院的管口，只是要等她忙完手上的活。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.office_ledger",
                 title="储物间账本残页",
-                text="残页上记着夜间有人额外搬运煤炭，却从未登记地窖钥匙。",
+                text="残页上记着有人夜里多搬了几趟煤，地窖钥匙却没人登记借出。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["在老板陪同下查账本残页", "到后院核对张嫂保留的送煤副联"],
-                fail_forward_text="字迹浸湿时仍能比对搬运时段；副联或送货人可补证，代价是等待与暴露调查意图。",
+                alternate_paths=["请老板陪着查账本", "到后院看张嫂留着的送煤副联"],
+                fail_forward_text="纸湿了，搬煤的时间还认得出。副联或送货人也能对上，只是要多等一会儿，老板也会看出他们在查什么。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.cellar_sigil",
                 title="地窖门槛符号",
-                text="门槛内侧被反复描摹过一个歪斜的旧印记。",
+                text="门槛内侧有个歪斜的旧印记，被人描过好几遍。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["从安全位置查看门槛磨损与标记", "在后院核对张嫂保存的同式管道维修标记"],
-                fail_forward_text="即使侦查失败，也会因门槛磨损与异味意识到这里存在关键异常。",
+                alternate_paths=["隔开一段距离，看门槛的磨痕和记号", "请张嫂拿出同样的管道维修记号来比"],
+                fail_forward_text="没看出记号，也会注意到门槛磨得太厉害，气味也不对：这扇门最近有人动过。",
                 fail_forward_triggers=[
                     ClueFailForwardTrigger(
                         action_types=["investigate_search"],
@@ -135,17 +138,20 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ),
             ScenarioClue(
                 clue_id="clue.guesthouse_voice_trace", title="传声管的三短一长回应",
-                text="后院管口与地窖门后的声音有相同停顿。问话后出现三短一长的敲击，并传来要求先撑住煤架的短句；声音能回应，不只是不断循环的回声。",
+                text=(
+                    "后院的管口和地窖门后，声音停顿的地方一模一样。问一句，那边就敲三短一长，接着传来半句话：先把煤架撑住。这不是回声，"
+                    "有人在答话。"
+                ),
                 visibility_scope="kp_only", core_clue_flag=True,
-                alternate_paths=["在地窖门外保持距离问话并核对敲击", "从后院传声管联络，再请张嫂核对旧管道结构"],
-                fail_forward_text="听不清姓名也能记录有意回应与煤架风险；换位置、等待雨声减弱或请熟悉管道的人协助，不能因一次聆听失败断绝求援。",
+                alternate_paths=["隔着地窖门问话，听敲击怎么回", "从后院的传声管喊话，再请张嫂说说管子怎么走"],
+                fail_forward_text="听不清名字，也听得出是在回话，而且架子不稳。换个位置、等雨小一点，或者叫熟悉管道的人来，都能再试。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
         ],
         beats=[
             ScenarioBeat(
                 beat_id="beat.lobby_pressure",
-                title="稳住老板并找到账房线索",
+                title="稳住老板，找到账房",
                 start_unlocked=True,
                 complete_conditions=BeatCondition.model_validate(
                     {"clue_discovered": {"clue_id": "clue.old_floorplan"}}
@@ -158,10 +164,10 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="主持人：秦老板看到调查员翻出旧图纸时，应表现出短暂失态。",
+                                prompt_text="秦老板看到旧图纸，手上的抹布停了一下。",
                                 category="npc_reaction",
                                 scene_id="scene.guesthouse_lobby",
-                                reason="调查员接近了被隐瞒的地窖线索",
+                                reason="玩家找到了旧图纸",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -175,7 +181,7 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.office_records",
-                title="核对账房记录",
+                title="查清账房的记录",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "all_of": [
@@ -199,15 +205,15 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                             UpdateNPCAttitudeConsequence(
                                 npc_id="npc.innkeeper",
                                 attitude="防备",
-                                note="老板开始刻意遮掩与地窖有关的话题。",
+                                note="老板开始绕开跟地窖有关的话。",
                             )
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="主持人：若调查员提到地窖，秦老板应先否认，再含糊改口。",
+                                prompt_text="谁提起地窖，秦老板先说没这回事，再含糊改口。",
                                 category="npc_reaction",
                                 scene_id="scene.guesthouse_office",
-                                reason="账房记录暴露了老板的隐瞒",
+                                reason="账房的记录对不上老板的说法",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -243,10 +249,10 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                     BeatConsequence(
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="主持人：地窖低语可能触发理智检定，请人工确认是否需要立即审阅。",
+                                prompt_text="门后的低语要不要叫理智检定，看玩家被吓到什么程度。",
                                 category="sanity_review",
                                 scene_id="scene.guesthouse_cellar",
-                                reason="核心线索伴随明显精神压力",
+                                reason="玩家走到了地窖门前",
                                 priority=KeeperPromptPriority.HIGH,
                             )
                         ],
@@ -261,8 +267,8 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.sanity_review",
-                title="裁定地窖低语的理智影响",
-                scene_objective="由主持人区分求助、环境危险与未证实的异常；不自动扣 SAN 或添加心理状态",
+                title="低语吓到谁了",
+                scene_objective="想想这声音是求救、是危险，还是别的什么",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "all_of": [
@@ -278,8 +284,8 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 ),
             ),
             ScenarioBeat(
-                beat_id="beat.guesthouse_crosscheck_voice", title="连起账页、标记与回应",
-                scene_objective="核对独立证据，选择安全联络、请求支援或撤离；救援与结案仍由主持人确认。",
+                beat_id="beat.guesthouse_crosscheck_voice", title="把账页、记号和回应连起来",
+                scene_objective="弄清门后是谁，再决定自己动手、叫人帮忙还是离开",
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.cellar_entry", "status": "completed"},
                 }),
@@ -303,24 +309,24 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 role="旅店老板",
                 initial_attitude="戒备",
                 keeper_notes=[
-                    "知道当晚安排魏临维修但未亲见煤架塌落；怕失修责任，先否认有人，再承认安排维修。不能直接替受困者保证安全。",
-                    "合理说明救援用途可让他给账页与钥匙，社交成功只是获得合作机会，不抹掉他的恐惧或自动认罪。",
+                    "他知道那晚叫了魏临来修，但没看见架子塌。怕担责任，先说没人，再承认叫过人。里面的人怎么样，他说不准。",
+                    "说清是要救人，他会交出账页和钥匙。就算被说动，他还是怕，也不会因此认罪。",
                 ],
             ),
             ScenarioNPC(
                 npc_id="npc.guesthouse_housekeeper", name="张嫂", role="旅店值夜人",
                 initial_attitude="谨慎",
                 keeper_notes=[
-                    "熟悉后院传声管，保留送煤副联；愿协助核对，只说亲见搬运时段，不知道老板隐瞒的全部原因。",
-                    "保护住客隐私，不把所有房客登记公开；威胁她时可改找送货人或等待维修支援，不逼成必打战斗。",
+                    "熟悉后院的传声管，留着送煤的副联，愿意帮忙核对。她只说自己看见的搬煤时间，不知道老板在瞒什么。",
+                    "她不肯把住客的登记给外人看。被吓着了就不再开口，玩家可以改去找送货人，或者等修理的人来。",
                 ],
             ),
             ScenarioNPC(
                 npc_id="npc.guesthouse_repairer", name="魏临", role="夜间维修工",
                 initial_attitude="心神不宁",
                 keeper_notes=[
-                    "困在煤架后，能从旧传声管断续说话；只有主持人确认身份或实际救援后才公开相应信息。",
-                    "希望先支撑煤架，不能为顺剧情让他自行脱困。NPC 伤势、生死、救援结果都不因发现线索自动写入。",
+                    "困在煤架后面，能顺着旧传声管断断续续地说话。先别报他的名字，等玩家问出来或把人救出来。",
+                    "他要人先撑住架子，自己出不来。救没救成、伤得怎样，看玩家怎么做。",
                 ],
             ),
         ],
@@ -328,28 +334,31 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.guesthouse_resolved", title="让低语有了回应",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
-                public_epilogue="调查员将搬运时段、管道标记与能回答问题的声音连在一起，从安全位置建立了联络。主持人按实际行动确认本案的处置与救援结果；登记疑点及旅店失修责任仍需另行核实，不把推测写成认罪。",
-                public_follow_up_hook="维修副联留有另一处旧管道的地址，是否继续由下一场公开委托决定。",
-                keeper_notes=["按实际救援结果编辑尾声；不自动宣布魏临无伤获救、消除危险、回复 SAN 或判老板有罪。"],
+                public_epilogue=(
+                    "搬煤的时间、管子上的记号、门后那个会答话的声音，终于连成了一件事。封住的地窖不再是旅店里没人肯提的话题。"
+                    "旅店失修的账，也该有人来算了。"
+                ),
+                public_follow_up_hook="维修单的背面，还写着另一处旧管道的地址。",
+                keeper_notes=["人救没救出来、伤得怎样，按刚才发生的改一改尾声再念。"],
                 required_completed_beat_ids=["beat.guesthouse_crosscheck_voice"],
                 required_discovered_clue_ids=["clue.office_ledger", "clue.cellar_sigil", "clue.guesthouse_voice_trace"],
                 required_current_scene_ids=["scene.guesthouse_cellar", "scene.guesthouse_service_yard", "scene.guesthouse_lobby"],
             ),
             ScenarioConclusion(
-                conclusion_id="conclusion.guesthouse_partial", title="在雨棚下等待支援",
+                conclusion_id="conclusion.guesthouse_partial", title="在雨棚下等人来",
                 outcome=ScenarioConclusionOutcome.PARTIAL,
-                public_epilogue="调查员记录已确认的路线与低语疑点，选择保持距离并请求支援。声音来源、人员情况与旅店责任尚有待核实；这不是已经救出或危险解除的证明。",
-                public_follow_up_hook="后续可以请熟悉旧管道的维修人员核验回应，或追查当晚送货副联。",
-                keeper_notes=["保留未知事实；等待外援不自动救援，也不因单次失败强制放弃。"],
+                public_epilogue="调查员记下听到的声音和通往地窖的路，退到雨棚下等人来帮忙。门后是谁、怎么样了，今晚还没有答案。",
+                public_follow_up_hook="可以带懂旧管道的人回来再听一次，或者去查那晚是谁送的货。",
+                keeper_notes=["队伍选择等外援时用这个结局。没弄清的事留给下一场。"],
                 required_completed_beat_ids=["beat.lobby_pressure"],
                 required_discovered_clue_ids=["clue.old_floorplan"],
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.guesthouse_withdrawal", title="离开低语中的旅店",
                 outcome=ScenarioConclusionOutcome.ABANDONED,
-                public_epilogue="调查员结束本次委托，保留已经确认的行动与公开记录。旅店的疑点没有因此消失，后续是否回来由新的委托与实际人物状态决定。",
-                public_follow_up_hook="旧友仍在等待回信，可在下一场说明已知情况或再次接受调查。",
-                keeper_notes=["撤离需要主持人确认；不把没人回应、模型失败或检定失败变成自动退场。"],
+                public_epilogue="调查员离开了旅店。大堂的灯还亮着，低语也没有停。",
+                public_follow_up_hook="老朋友还在等回信。",
+                keeper_notes=["玩家说要走时用这个结局。没人说话、检定失败都不算要走。"],
             ),
         ],
         language_preference=LanguagePreference.ZH_CN,
@@ -364,7 +373,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
     return ScenarioScaffold(
         scenario_id="scenario.midnight_archive",
         title="雨夜档案馆",
-        hook="档案馆守夜人声称地下楼梯间在深夜会传来灼热气味与金属摩擦声。",
+        hook="守夜人说，每到深夜，档案馆的地下楼梯间就飘出一股焦味，还有金属刮擦的声音。",
         starting_location="旧城区档案馆",
         start_scene_id="scene.archive_reading_room",
         tags=["调查", "档案馆", "雨夜", "小型剧本"],
@@ -372,73 +381,72 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.archive_reading_room",
                 title="阅览室",
-                summary="昏黄台灯下摆着未归档的借阅目录，窗外雨声盖住了街道动静。",
+                summary="昏黄的台灯下摆着没归档的借阅目录，雨声盖住了街上的动静。",
                 phase="investigation",
                 revealed=True,
                 linked_clue_ids=["clue.burned_memo"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.archive.review_catalog",
-                        text="确认是否有人在档案馆关闭后进入地下区域",
+                        text="看看闭馆以后有没有人进过地下",
                         beat_id="beat.archive_review_catalog",
                     )
                 ],
                 keeper_notes=[
-                    "主持真相：代理借阅人想销毁市政工程复检的原件，以新卷宗替换旧卷宗。"
-                    "他把修复用加热铜筒带入保管区，铜筒却烫伤楼梯并引发烟气。"
-                    "声音与热量有可核验的设备来源，不自动等于超自然现象。",
-                    "陆先生怕因擅自放行而丢工作；先核对事实与安全再问责任。"
-                    "他可带路、提供目录副本，但不会因一次说服就承认没有亲见的毁档行为。",
-                    "不要强迫下楼或开战。玩家可从后院请修复师核对设备，也可封闭现场等待支援。"
-                    "危险、损伤和 SAN 均由主持人发起并使用检定，不随线索发现自动扣数值。",
+                    (
+                        "真相：一份市政工程复检的原件碍了人的事，代理借阅人想用假卷宗换掉它。他带进来一支修复用的加热铜筒，烫坏了楼梯，"
+                        "也烧出了烟。声音和热气都从这东西来，没有鬼。"
+                    ),
+                    "陆先生怕丢工作，因为是他放人进来的。先谈事实和安全，再谈责任，他就肯带路、拿出目录副本。他没看见有人毁档，别让他说看见了。",
+                    "别逼玩家下楼，也别急着打起来。他们可以去后院找修复师，也可以封住现场等人。真有危险再叫检定。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.archive_basement_stairs",
                 title="地下楼梯间",
-                summary="楼梯扶手带着异常温热，台阶边缘有像被拖拽过的细碎擦痕。",
+                summary="楼梯扶手烫手，台阶边缘有细碎的擦痕，像是拖过什么重东西。",
                 phase="investigation",
                 revealed=False,
                 linked_clue_ids=["clue.burn_mark", "clue.burned_memo"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.archive.inspect_stairs",
-                        text="判断楼梯间异常是否值得立即下探",
+                        text="决定要不要马上下去",
                         beat_id="beat.archive_inspect_stairs",
                     )
                 ],
-                keeper_notes=["若调查员在此停留过久，可引导出压抑与灼热感。"],
+                keeper_notes=["有人在这儿待久了，就写写压抑和灼热的感觉。"],
             ),
             ScenarioScene(
                 scene_id="scene.archive_storage",
                 title="地下保管间",
-                summary="保管柜前散着两份编号相同的卷宗封面，矮窗外是一条通向后院的检修道。",
+                summary="保管柜前散着两份编号一样的卷宗封面，矮窗外有一条检修道通向后院。",
                 linked_clue_ids=["clue.archive_duplicate_register", "clue.archive_repair_tag"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.archive.compare_originals",
-                    text="核对两份卷宗与设备来源，再决定保全哪些可验证材料",
+                    text="比一比两份卷宗，看看哪些东西要保住",
                     beat_id="beat.archive_secure_evidence",
                 )],
                 keeper_notes=[
-                    "卷宗原件记录旧堤工程的复检缺口；替换件删去了签收附页。只在主持人揭示后公开线索全文。",
-                    "可从楼梯到达，也可由修复师从后院指明检修道。机械维修可争取更安全或更快的进入，失败不锁死入口。",
-                    "先让玩家声明如何避开热筒、封闭烟气或等待支援；不因选中场景就自动治愈、受伤或救援成功。",
+                    "原件写着旧堤工程还有一项复检没做，换上去的那份少了签收附页。",
+                    "从楼梯能到，修复师也能从后院指出检修道。会机械维修的人进得更快、更稳；不会也进得来，只是慢。",
+                    "先问玩家怎么绕开热铜筒、怎么对付烟，再叫检定。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.archive_repair_shed",
                 title="后院检修棚",
-                summary="棚下晾着被雨打湿的工具袋，一名修复师正找回登记在领用单上的铜筒。",
+                summary="棚下晾着被雨打湿的工具袋，一位修复师正在找一支登记过的铜筒。",
                 linked_clue_ids=["clue.burn_mark", "clue.archive_repair_tag", "clue.archive_duplicate_register"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.archive.trace_equipment",
-                    text="通过领用记录和卷宗副本交叉核验夜间作业",
+                    text="拿领用记录和卷宗副本对一对，看那晚谁来过",
                     beat_id="beat.archive_secure_evidence",
                 )],
                 keeper_notes=[
-                    "陶简想保住工作与工具，并非自动敌人。他解释铜筒用途、指认编号；不会替玩家决定进入地下。",
-                    "他保存卷宗签收附页的压印副本，允许不愿下楼的队伍核对篡改；取得原件或副本均需具体行动与主持人确认。",
-                    "若玩家动武，先处理在场关系与冲突；证据仍可从阅览室目录、保管间原件或之后的合法支援取得。",
+                    "陶简只想保住工作和工具，不是敌人。他会说铜筒怎么用，也认得编号。",
+                    "他手里有签收附页的压印副本。不想下楼的队伍在这儿就能发现卷宗被换过。",
+                    "要是打起来，先把场面收住。卷宗的事，还能从阅览室目录和保管间的原件查到。",
                 ],
             ),
         ],
@@ -446,21 +454,21 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioClue(
                 clue_id="clue.burned_memo",
                 title="烧焦便笺",
-                text="便笺提到地下保管柜被临时加锁，且夜间有人借走了不该外借的卷宗。",
+                text="便笺上写着：地下的保管柜临时加了锁，夜里有人借走一份不该外借的卷宗。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["核对阅览室借阅目录与陆先生的放行时间", "查看楼梯口夹着的借阅便笺副联"],
-                fail_forward_text="搜索失败时，陆先生仍能指出副联存放处；核对会更慢，并让他担心被追责，不自动给出幕后动机。",
+                alternate_paths=["拿阅览室的借阅目录和陆先生放行的时间对一对", "看楼梯口夹着的便笺副联"],
+                fail_forward_text="没搜到，陆先生也记得副联放在哪儿。他会慢吞吞地去找，一边担心被追究。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.burn_mark",
                 title="楼梯灼痕",
-                text="扶手与台阶交界处有新近灼痕，像是有人拖着滚烫金属物经过。",
+                text="扶手和台阶相接的地方有新的灼痕，像有人拖着滚烫的金属走过。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["观察地下楼梯扶手的余温与焦味来源", "在后院请陶简核对工具袋上的焦痕与铜筒编号"],
-                fail_forward_text="即使侦查失败，热量与焦味仍提供调查方向；可转向后院核对设备，代价是等待支援与证据受烟气影响的风险。",
+                alternate_paths=["摸摸楼梯扶手的余温，找焦味从哪儿来", "请陶简拿工具袋上的焦痕和铜筒编号来比"],
+                fail_forward_text="没看出来，热气和焦味也指着楼下。还可以去后院问铜筒，只是要多等一会儿，烟也可能熏坏纸。",
                 fail_forward_triggers=[
                     ClueFailForwardTrigger(
                         action_types=["investigate_search"],
@@ -476,21 +484,24 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioClue(
                 clue_id="clue.archive_duplicate_register",
                 title="两份不同的签收附页",
-                text="保管卷宗与检修棚副本的编号相同，签收附页却有一处不同：副本记录了旧堤工程尚未完成的复检，替换件删去了这一栏。",
+                text="两份卷宗编号相同，签收附页却差一处：副本上写着旧堤工程还有复检没做完，换进去的那份没有这一栏。",
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["比较地下保管间的原件与替换件", "向后院修复师借取签收压印副本并与目录核对"],
-                fail_forward_text="图书馆使用失败仍能找出附页格式不一致；陆先生或陶简可提供复本，代价是核验更慢或原件字迹受损，不直接认定谁有罪。",
+                alternate_paths=["比较保管间里的原件和替换件", "向后院的修复师借签收页的压印副本"],
+                fail_forward_text="看不出门道，也会发现两张附页的格式不一样。陆先生或陶简能拿出副本，只是要多花时间，原件上的字也可能花了。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.archive_repair_tag",
                 title="铜筒领用与维修单",
-                text="铜筒铭牌与维修单编号一致，领用时间早于闭馆；委托栏指向当晚代理借阅人。它能解释楼梯余温，但不能单独证明毁档意图。",
+                text=(
+                    "铜筒上的编号和维修单一致，领用时间早于闭馆，委托人就是当晚那位代理借阅人。楼梯为什么发烫有了解释；"
+                    "他拿这东西来做什么，单子上没写。"
+                ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["读取地下铜筒铭牌并核对随附维修单", "由陶简在后院出示领用底单并解释用途"],
-                fail_forward_text="机械维修失败不要求强拆热筒；等冷却或从后院底单核对同一编号，花费时间并保留对委托人动机的疑问。",
+                alternate_paths=["读地下铜筒上的铭牌，和附着的维修单对一对", "请陶简拿出领用底单，说说铜筒怎么用"],
+                fail_forward_text="拆不开就别硬拆。等铜筒凉下来，或者去后院看底单，编号都对得上，只是多花些时间。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
         ],
@@ -510,10 +521,10 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="主持人：守夜人提到地下楼梯间时，应明显压低声音并看向走廊尽头。",
+                                prompt_text="守夜人提到地下楼梯间时压低了声音，朝走廊尽头看了一眼。",
                                 category="npc_reaction",
                                 scene_id="scene.archive_reading_room",
-                                reason="阅览室线索让守夜人意识到调查员已接近真相。",
+                                reason="玩家查到了阅览室的借阅目录",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -556,10 +567,10 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="主持人：若调查员继续下探，先确认是否需要追加理智或危险审阅。",
+                                prompt_text="有人要继续往下走。这里要不要叫理智检定，要不要先提醒一声危险？",
                                 category="hazard_review",
                                 scene_id="scene.archive_basement_stairs",
-                                reason="楼梯间异常带来明确风险与心理压力。",
+                                reason="楼梯间又烫又黑",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -573,8 +584,8 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.archive_decide_descent",
-                title="决定是否继续下探",
-                scene_objective="决定是立即下楼、呼叫支援，还是先稳住情绪。",
+                title="要不要继续往下",
+                scene_objective="马上下楼、叫人来，还是先稳一稳",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "all_of": [
@@ -596,7 +607,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.archive_secure_evidence",
-                title="交叉核验卷宗与铜筒来源",
+                title="查清卷宗和铜筒从哪儿来",
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.archive_inspect_stairs", "status": "completed"}
                 }),
@@ -621,16 +632,16 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 role="档案馆守夜人",
                 initial_attitude="紧张",
                 keeper_notes=[
-                    "他亲见代理借阅人在闭馆后进入，但没有亲见毁档；不要把怀疑说成证词。",
-                    "他先回避擅自放行，安全得到照顾后可以提供副联与目录，不会自愿独自下楼。",
+                    "他看见代理借阅人闭馆后进来，没看见有人毁档。让他只说自己看见的。",
+                    "他会先躲开放人进来的事。让他觉得安全，他就肯拿出副联和目录；要他一个人下楼，不行。",
                 ],
             ),
             ScenarioNPC(
                 npc_id="npc.archive_restorer", name="陶简", role="临时文书修复师",
                 initial_attitude="提防",
                 keeper_notes=[
-                    "他接受代理借阅人的维修委托，起初以为只是烘干受潮文件；发现签收栏不同后留下压印副本。",
-                    "愿意核对设备和副本，但不会替玩家承担危险或因讨好就交出所有工具。拒绝合作时保管间仍有另一套可核验记录。",
+                    "代理借阅人请他来修东西，他以为只是烘干受潮的纸。后来发现签收栏不一样，就悄悄留了一张压印副本。",
+                    "他愿意拿出副本、说明设备，但不会替玩家去冒险，也不会把工具全交出来。谈崩了，保管间里还有原件可查。",
                 ],
             ),
         ],
@@ -638,9 +649,9 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.archive_resolved", title="雨停前的原件",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
-                public_epilogue="调查员把借阅目录、签收附页与铜筒维修单交叉核对，保全了可以再次检验的证据。档案馆停止本夜作业，记录中的差异与设备来源已查清；责任认定仍需后续调查。",
-                public_follow_up_hook="签收附页上的旧堤复检编号可引向河岸工程档案；主持人可在幕间成长后确认下一案。",
-                keeper_notes=["结案不自动认定代理人有罪，不自动熄灭设备、治疗伤势或公开尚未发现的真相。按实际行动编辑尾声。"],
+                public_epilogue="雨快停的时候，借阅目录、签收附页和铜筒的维修单摆在了同一张桌上。那晚发生了什么，已经不用再猜。谁该负责，是天亮以后的事。",
+                public_follow_up_hook="签收附页上那个旧堤复检的编号，指向河岸工程的档案。",
+                keeper_notes=["铜筒还烫不烫、有没有人受伤，按刚才发生的改一改尾声再念。"],
                 required_completed_beat_ids=["beat.archive_secure_evidence"],
                 required_discovered_clue_ids=["clue.archive_duplicate_register", "clue.archive_repair_tag"],
                 required_current_scene_ids=["scene.archive_storage", "scene.archive_repair_shed"],
@@ -648,18 +659,18 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.archive_partial", title="封馆待查",
                 outcome=ScenarioConclusionOutcome.PARTIAL,
-                public_epilogue="调查员记录了夜间借阅与楼梯异常，选择先封闭现场等待支援。设备来源或卷宗差异仍有未核实之处，本案以保留疑点的方式暂时收束。",
-                public_follow_up_hook="馆方等待重新核对借阅单与签收附页，未决线索可保留到下一场。",
-                keeper_notes=["不得从部分结案推断真相已公开、原件完整或现场危险已经消除。"],
+                public_epilogue="调查员记下夜里的借阅和楼梯的异样，封住现场，等天亮再来人。卷宗为什么不一样、热气从哪儿来，还没有全部弄清。",
+                public_follow_up_hook="馆方等着重新核对借阅单和签收附页。",
+                keeper_notes=["还没查到的真相别在这里说破，留给下一场。"],
                 required_completed_beat_ids=["beat.archive_inspect_stairs"],
                 required_discovered_clue_ids=["clue.burn_mark"],
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.archive_withdrawal", title="带着疑问离馆",
                 outcome=ScenarioConclusionOutcome.ABANDONED,
-                public_epilogue="调查员离开档案馆，保留已经确认的行动与可见记录，没有对尚未查明的原因作出结论。本次委托由主持人确认暂告结束。",
-                public_follow_up_hook="是否返回档案馆取决于下一场的人物状态与新的公开委托。",
-                keeper_notes=["只能由主持人结合实际行动选择，不由超时、模型失联或失败检定自动触发。"],
+                public_epilogue="调查员离开了档案馆。楼梯间的焦味还没散，没有人说得清那晚到底是怎么回事。",
+                public_follow_up_hook="守夜人的值班室里，灯还亮着。",
+                keeper_notes=["玩家说要走时用这个结局。"],
             ),
         ],
         language_preference=LanguagePreference.ZH_CN,
@@ -674,7 +685,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
     return ScenarioScaffold(
         scenario_id="scenario.blackout_clinic",
         title="停电诊所的冷光",
-        hook="深夜停电后，一家私人诊所的备用电灯忽明忽暗，护士坚称病历室里传出过金属碰撞声。",
+        hook="深夜停电，私人诊所的备用灯忽明忽暗。护士坚持说，她听见病历室里有金属碰撞的声音。",
         starting_location="河岸私立诊所",
         start_scene_id="scene.clinic_reception",
         tags=["调查", "诊所", "停电", "小型剧本"],
@@ -682,69 +693,71 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.clinic_reception",
                 title="诊所前台",
-                summary="前台台灯靠备用电池勉强亮着，潮湿空气里混着消毒水和焦味。",
+                summary="前台的台灯靠备用电池勉强亮着，潮湿的空气里混着消毒水和焦味。",
                 phase="investigation",
                 revealed=True,
                 linked_clue_ids=["clue.intake_log"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.clinic.review_intake",
-                        text="确认停电前最后接触病历室的人是谁",
+                        text="查出停电前最后进病历室的人",
                         beat_id="beat.clinic_review_intake",
                     )
                 ],
                 keeper_notes=[
-                    "主持真相：管理人趁停电要求把含违规收费记录的封箱改送私人仓库；临时护工只负责移柜，并未亲见销毁。"
-                    "老旧备用线路接入移动柜充电器后过载，冷光来自应急灯，不能仅凭异响认定超自然事件。",
-                    "许护士怕患者身份与病历被公开，愿意提供去标识的时间、封箱编号与交接流程，不会因社交成功交出诊断详情。",
-                    "调查可沿病历柜封条，或沿机房维修单与护工保留的副联推进；患者照护、送电与设备操作不由发现线索自动完成。",
+                    (
+                        "真相：诊所多收了钱，记录都装在一只封箱里。管理人趁停电叫人把箱子改送私人仓库；临时护工只管搬柜子，没看见有人销毁。"
+                        "旧线路接上移动柜的充电器就过载了，冷光是应急灯，不是鬼。"
+                    ),
+                    "许护士怕病人的名字和病历传出去。她愿意说时间、封箱编号和交接的经过；谁得了什么病，怎么问都不讲。",
+                    "两条路都走得通：顺着病历柜的封条查，或者从机房的维修单和护工手里的副联查。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.clinic_records",
                 title="病历室",
-                summary="金属档案柜半开着，冷白应急灯照出地上拖拽留下的浅痕。",
+                summary="金属档案柜半开着，冷白的应急灯照出地上一道拖拽的浅痕。",
                 phase="investigation",
                 revealed=False,
                 linked_clue_ids=["clue.cabinet_key", "clue.clinic_transfer_ledger"],
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.clinic.inspect_records",
-                        text="决定是先核对病历柜，还是先稳住惊慌的护士",
+                        text="先查病历柜，还是先安抚慌张的护士",
                         beat_id="beat.clinic_inspect_records",
                     )
                 ],
                 keeper_notes=[
-                    "许护士可陪同查封条和移柜编号，不要求读取患者身份、诊断或个人档案。钥匙须在玩家提出查找或借用后由主持人交付。",
-                    "强开柜门可能损坏封条或引来工作人员，但未授权的患者资料仍不作为公开线索。钥匙丢失时仍有移柜副联可核对。",
+                    "许护士可以陪着看封条和柜子编号，不用翻病人的资料。钥匙要玩家找到或开口借，才给。",
+                    "硬撬会弄坏封条，也会把人引来。没有钥匙，移柜副联上也有编号。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.clinic_service_yard", title="机房外侧",
-                summary="应急灯把维修架上的旧线路图照得发白，电工正把未接电的充电器挪出雨水。",
+                summary="应急灯把墙上的旧线路图照得发白。电工正把一台没插电的充电器从雨水里挪出来。",
                 linked_clue_ids=["clue.clinic_power_work_order", "clue.clinic_transfer_ledger"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.clinic.trace_power",
-                    text="不擅自送电，先核对维修单与移动柜领用记录",
+                    text="先别急着送电，查查维修单和移动柜的领用记录",
                     beat_id="beat.clinic_inspect_records",
                 )],
                 keeper_notes=[
-                    "唐芸可说明过载风险与维修单时间，不能仅凭线路故障指认毁档者。调查员也可只读取编号，不触碰带电设备。",
-                    "机械维修或电气维修失败仍可从纸质维修单、领用抄页与护工证言核对；代价是等待电工或记录不完整，不自动恢复供电。",
+                    "唐芸能讲清线路为什么过载、维修单是什么时候开的。是谁干的，她不知道。只抄编号的话，不用碰带电的东西。",
+                    "修不好线路，也能从维修单、领用抄页和护工的话里查，只是要等电工腾出手。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.clinic_observation", title="观察室外廊",
-                summary="外廊的长椅旁停着一辆封箱推车，临时护工正在等护士确认下一次交接。",
+                summary="外廊的长椅旁停着一辆装着封箱的推车，临时护工在等护士来交接。",
                 linked_clue_ids=["clue.clinic_handover_receipt", "clue.clinic_transfer_ledger"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.clinic.crosscheck_custody",
-                    text="核对封箱编号、送达地点与停电时序，再决定如何保全记录",
+                    text="查清封箱编号、送去哪儿、停电前后发生了什么，再想怎么保住记录",
                     beat_id="beat.clinic_crosscheck_transfer",
                 )],
                 keeper_notes=[
-                    "患者仍由诊所工作人员照护；进入外廊不等于患者已被救治或危险解除。可在护士陪同下核对去标识的交接副联。",
-                    "老余保留了第一版交接地点，后来被口头要求改送私人仓库；他不清楚箱内具体病历，也没有亲见管理人销毁记录。",
+                    "病人一直有护士照看，不用玩家操心。让护士陪着，就能看交接副联。",
+                    "老余留着第一版交接地点，后来有人口头叫他改送私人仓库。箱里是什么、有没有人销毁记录，他都不知道。",
                 ],
             ),
         ],
@@ -752,42 +765,42 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ScenarioClue(
                 clue_id="clue.intake_log",
                 title="夜班登记簿",
-                text="登记簿显示停电前最后进入病历室的是一名临时护工。",
+                text="登记簿上，停电前最后进病历室的是一名临时护工。",
                 visibility_scope="kp_only",
                 core_clue_flag=True,
-                alternate_paths=["向许护士核对去标识的夜班进出记录", "请临时护工说明移柜任务并核对自己的签入副联"],
-                fail_forward_text="图书馆使用或说服失败仍可获得移柜的大致时间与护工身份；核验更慢或需护士陪同，不公开患者诊断，也不把最后进门当作犯罪证明。",
+                alternate_paths=["请许护士对一对夜班进出记录", "请临时护工说说移柜的事，看他自己的签到副联"],
+                fail_forward_text="查不出来、说不动人，也能问到大概的时间和护工是谁，只是慢一些，护士要在旁边陪着。最后一个进门的，不一定就是做坏事的。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.cabinet_key",
                 title="病历柜钥匙",
-                text="病历柜背后挂着备用钥匙；许护士也可在核对权限与用途后出借值班钥匙。取得钥匙不代表获准公开患者资料。",
+                text="病历柜背后挂着备用钥匙。说清用途，许护士也肯借值班的那把，不过病人的资料谁也不能往外说。",
                 visibility_scope="kp_only",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.clinic_transfer_ledger", title="移柜登记抄页",
-                text="抄页只保留移动柜编号与时间：同一封箱在停电前登记去院内资料室，停电后的交接栏却改为院外仓库。没有患者姓名或诊断。",
+                text="抄页上只有移动柜的编号和时间：同一只封箱，停电前写着送院内资料室，停电后的交接栏却改成了院外仓库。上面没有病人的名字。",
                 visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
-                alternate_paths=["在病历室核对封条编号与去标识的移柜登记", "在机房领用抄页或外廊护工副联核对同一移动柜编号"],
-                fail_forward_text="搜索失败可先发现交接栏被改写的痕迹，再请护士或护工取副联；代价是等待与不完整时序，不强迫开柜或泄露患者信息。",
+                alternate_paths=["在病历室对封条编号和移柜登记", "在机房借领用抄页，或看外廊护工的副联"],
+                fail_forward_text="没找到，也会看出交接栏有涂改。再请护士或护工拿副联来，多等一会儿，时间也只能对个大概。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.clinic_power_work_order", title="备用线路维修单",
-                text="维修单显示备用线路原供应急照明，移动柜充电器在停电前被接入同一回路。记录能解释过载与冷光，但不能单独证明停电是故意制造的。",
+                text="备用线路本来只供应急灯，停电前有人把移动柜的充电器接了上去。线路过载、灯光发冷都说得通；是不是有人故意的，单子上看不出来。",
                 visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
-                alternate_paths=["请机房电工核对纸质维修单与未接电的充电器编号", "由护士提供前台维修单副本，再与病历室移柜时间核对"],
-                fail_forward_text="电气维修失败仍能读出维修单时间和设备编号，可等电工解释；花费时间、不完整说明或证据受潮是代价，不自动触电、恢复供电或消除危险。",
+                alternate_paths=["请机房的电工拿维修单和充电器的编号来比", "请护士拿前台的维修单副本，和移柜时间对一对"],
+                fail_forward_text="修不了，也读得出维修单上的时间和设备编号，等电工来解释就行。代价是多花时间，或者纸受了潮。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
             ScenarioClue(
                 clue_id="clue.clinic_handover_receipt", title="封箱交接副联",
-                text="副联上的封箱编号与移柜登记一致，第一版目的地为院内资料室；随后附上改送私人仓库的手写便条，尚无合法接收方签字。",
+                text="封箱编号和移柜登记一致。第一版写着送院内资料室，后面又别了一张手写便条，改送私人仓库，接收栏没有人签字。",
                 visibility_scope=VisibilityScope.KP_ONLY, core_clue_flag=True,
-                alternate_paths=["在观察室外廊请护工出示自己保留的交接副联", "请护士从前台封箱登记复本核对接收方与更改目的地的便条"],
-                fail_forward_text="社交失败不会抹去交接副本，可由护士陪同核对或回前台取复本；代价是护工更谨慎或需等待，不自动交出整箱病历。",
+                alternate_paths=["请外廊的护工拿出自己留着的交接副联", "请护士从前台的登记复本里找接收人和那张便条"],
+                fail_forward_text="谈不拢，副本也还在：让护士陪着看，或者回前台拿复本。护工会更小心，玩家要多等一会儿。",
                 language_preference=LanguagePreference.ZH_CN,
             ),
         ],
@@ -807,11 +820,11 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                         ],
                         queue_kp_prompts=[
                             QueueKPPromptConsequence(
-                                prompt_text="主持人：护士提到病历室时应立即打断自己，并催调查员先别开门。",
+                                prompt_text="护士说到病历室就突然打住，叫调查员先别开门。",
                                 category="npc_pressure",
                                 scene_id="scene.clinic_reception",
                                 priority=KeeperPromptPriority.HIGH,
-                                reason="护士担心患者隐私与不明交接；先问时间、编号与陪同权限，不擅自开柜。",
+                                reason="护士怕病人的事传出去，也怕那次说不清的交接",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -842,7 +855,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                         ]
                     }
                 ),
-                scene_objective="核对去标识的移柜记录与维修单；可走病历室封条或机房纸质记录，不必借钥匙或读取诊断。",
+                scene_objective="对一对移柜记录和维修单：走病历室或机房都行，不一定要钥匙",
                 complete_conditions=BeatCondition.model_validate({"any_of": [
                     {"clue_discovered": {"clue_id": "clue.cabinet_key"}},
                     {"clue_discovered": {"clue_id": "clue.clinic_power_work_order"}},
@@ -850,10 +863,10 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 consequences=[BeatConsequence(
                     reveal_scenes=[{"scene_id": "scene.clinic_observation"}],
                     queue_kp_prompts=[QueueKPPromptConsequence(
-                        prompt_text="主持人：核对照护与电气风险；不因拿到钥匙或维修单就自动送电、治愈患者或扣减 SAN。",
+                        prompt_text="有人要靠近设备或者拦下交接：问清楚他怎么做，再决定要不要叫检定。",
                         category="hazard", scene_id="scene.clinic_service_yard",
                         priority=KeeperPromptPriority.HIGH,
-                        reason="是否靠近设备、等待工作人员或暂停交接应先由玩家说明，再由主持人裁定。",
+                        reason="玩家走进了病历室",
                     )],
                     mark_scene_objectives_complete=[
                         MarkSceneObjectiveCompleteConsequence(
@@ -866,7 +879,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 )],
             ),
             ScenarioBeat(
-                beat_id="beat.clinic_crosscheck_transfer", title="交叉核验移柜、线路与交接",
+                beat_id="beat.clinic_crosscheck_transfer", title="把移柜、线路和交接连起来",
                 unlock_conditions=BeatCondition.model_validate({
                     "beat_status_is": {"beat_id": "beat.clinic_inspect_records", "status": "completed"}
                 }),
@@ -889,22 +902,22 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 role="夜班护士",
                 initial_attitude="焦急",
                 keeper_notes=[
-                    "她知道移柜但不知管理人要掩盖违规收费；保护患者资料是底线，愿意陪同核对去标识记录，不因一次魅惑放弃隐私。",
-                    "惊慌不等于有罪或失去判断；合理解释用途、保全封条可获得配合，威胁则让她要求主管或其他见证人在场。",
+                    "她知道柜子被搬走了，不知道管理人在遮掩多收的钱。护住病人的资料是她的底线，再讨她喜欢也不会松口。",
+                    "她慌，不等于她有罪，也不等于她糊涂。说清用途、不碰坏封条，她就配合；吓唬她，她会去叫主管或者别的证人。",
                 ],
             ),
             ScenarioNPC(
                 npc_id="npc.clinic_orderly", name="老余", role="临时护工", initial_attitude="戒备",
                 keeper_notes=[
-                    "只执行移柜任务，收到两版交接地点后留下第一版副联；没有亲见销毁，不能替管理人承认动机。",
-                    "怕被当成失窃者，但愿在护士见证下核对编号。被逼迫时仍可改查前台复本，不把冲突变成必打战斗。",
+                    "他只管搬柜子。收到两个交接地点，就把第一张副联留下了。有没有人销毁记录，他没看见。",
+                    "他怕被当成小偷，护士在场就愿意对编号。逼急了他不开口，玩家还能去查前台的复本。",
                 ],
             ),
             ScenarioNPC(
                 npc_id="npc.clinic_technician", name="唐芸", role="夜间维修电工", initial_attitude="谨慎",
                 keeper_notes=[
-                    "希望设备不被乱动，会提供维修单与线路用途；不能仅凭过载推断谁有罪，也不会为讨好调查员冒险送电。",
-                    "无合适技能的调查员也可等她陪同核对纸质编号，不需要强制检定才继续。",
+                    "她不想别人乱动设备，愿意拿维修单、讲线路。谁干的她不猜，也不会为谁冒险去送电。",
+                    "没人会修也没关系，她可以陪着看纸上的编号，不用检定。",
                 ],
             ),
         ],
@@ -912,9 +925,12 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.clinic_resolved", title="照回登记簿",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
-                public_epilogue="调查员核对了移柜编号、备用线路维修单与交接副联，保全了可再次检验的材料。未经核实的交接暂缓，目的地变化与过载时序已被记录；患者情况与责任认定仍由相应人员继续处理。",
-                public_follow_up_hook="私人仓库便条上只有代收地点与日期，可在下一案核对承运方，不携带患者诊断或身份。",
-                keeper_notes=["按实际行动编辑尾声；完整结案不自动治愈、恢复供电、判人有罪或公开整箱病历。"],
+                public_epilogue=(
+                    "移柜编号、线路维修单和交接副联摆在一起，封箱要去哪里终于说得清了。那次没人签字的交接停了下来，备用灯也不再那么瘆人。"
+                    "剩下的，是该谁负责的问题。"
+                ),
+                public_follow_up_hook="那张便条上只有代收的地点和日期，没写是谁来运。",
+                keeper_notes=["来没来电、有没有人受伤，按刚才发生的改一改尾声再念。"],
                 required_completed_beat_ids=["beat.clinic_crosscheck_transfer"],
                 required_discovered_clue_ids=[
                     "clue.clinic_transfer_ledger", "clue.clinic_power_work_order", "clue.clinic_handover_receipt",
@@ -926,18 +942,18 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ScenarioConclusion(
                 conclusion_id="conclusion.clinic_partial", title="守住前台",
                 outcome=ScenarioConclusionOutcome.PARTIAL,
-                public_epilogue="调查员记录了夜班进出与尚未核实的移柜情况，选择先维持现场边界并等待工作人员处理。线路原因与接收方仍有疑点，本案暂时收束，不把推测写成事实。",
-                public_follow_up_hook="封箱编号与接收方仍待核验，可在后续取得去标识的正规副本。",
-                keeper_notes=["部分结案不保证患者安全、证据完整或危险解除；不得未经确认公开病历。"],
+                public_epilogue="调查员记下夜班的进出和移柜的事，守在前台，等工作人员来处理。封箱要送去哪里，线路为什么会坏，今晚还没弄清。",
+                public_follow_up_hook="封箱的编号和接收人还没查到底。",
+                keeper_notes=["没弄清的事别在这里说破，留给下一场。"],
                 required_completed_beat_ids=["beat.clinic_review_intake"],
                 required_discovered_clue_ids=["clue.intake_log"],
             ),
             ScenarioConclusion(
                 conclusion_id="conclusion.clinic_withdrawal", title="在停电夜撤离",
                 outcome=ScenarioConclusionOutcome.ABANDONED,
-                public_epilogue="调查员退出本次委托，保留已经确认的行动与公开记录。诊所未解的问题仍在；主持人结合实际选择确认本场结束，不自动替调查员救治、夺取病历或决定责任。",
-                public_follow_up_hook="是否再次接受调查由下一场的公开委托与人物状态决定。",
-                keeper_notes=["不因失败检定、无人回应或模型不可用自动撤离；仍需明确人工确认。"],
+                public_epilogue="调查员离开了诊所。身后的备用灯又闪了几下，病历室的门还关着。",
+                public_follow_up_hook="许护士说，有消息会再联系他们。",
+                keeper_notes=["玩家说要走时用这个结局。"],
             ),
         ],
         language_preference=LanguagePreference.ZH_CN,
@@ -965,19 +981,17 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
         scenario_id="scenario.fog_harbor_bells",
         title="雾港钟声",
         hook=(
-            "雾港镇停摆二十年的旧钟连续三夜在退潮时鸣响。第三夜后，"
-            "灯塔守夜人林守潮失踪，调查员必须在下一次退潮前查清钟声与失踪的关系。"
+            "雾港镇停了二十年的旧钟，连着三夜在退潮时响起。第三夜过后，潮汐记录员林守潮不见了。下一次退潮之前，得弄清钟声和他的去向。"
         ),
         starting_location="雾港码头",
         start_scene_id="scene.fog_harbor_dock",
-        tags=["调查", "海雾", "钟声", "失踪", "人工审查 Demo"],
+        tags=["调查", "海雾", "钟声", "失踪", "适合第一次开团"],
         scenes=[
             ScenarioScene(
                 scene_id="scene.fog_harbor_dock",
                 title="雾港码头",
                 summary=(
-                    "傍晚六点，末班渡船刚刚离岸。潮水正在退去，湿石阶上只剩半串"
-                    "朝镇内延伸的脚印；远处没有钟锤的旧钟楼传来一声沉闷余响。"
+                    "傍晚六点，末班渡船刚刚离岸。潮水正退，湿石阶上只剩半串通向镇里的脚印。远处那座停了二十年的旧钟楼，传来一声沉闷的余响。"
                 ),
                 revealed=True,
                 linked_clue_ids=[
@@ -987,14 +1001,16 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.fog_harbor.choose_first_lead",
-                        text="选择追查潮湿脚印，或寻找最后见过林守潮的人",
+                        text="跟着湿脚印走，或者去找最后见过林守潮的人",
                         beat_id="beat.fog_harbor_arrival",
                     )
                 ],
                 keeper_notes=[
-                    "失败也给出脚印朝镇内延伸这一核心事实；成功只增加鞋纹、速度或安全位置。",
-                    "若有人打听林守潮的信，可让巡夜邮差沈青在码头收班。首晚六点到七点可请他向对岸查件；"
-                    "等回音时不妨先去旅店。错过末班也能在柜台找信。"
+                    "检定失败也看得出脚印往镇里去。成功了再给鞋纹、走得多快，或者哪里站得稳。",
+                    (
+                        "有人打听林守潮的信，就让巡夜邮差沈青在码头收班。第一晚六点到七点，可以请他向对岸查件；等回音的时候，先去旅店也行。"
+                        "错过了，柜台那边也能找到信。"
+                    )
                 ],
             ),
             ScenarioScene(
@@ -1002,8 +1018,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 title="潮线旅店公共厅",
                 revealed=True,
                 summary=(
-                    "旅店公共厅里仍留着第三夜的座位痕迹。夜班柜员守着柜台，"
-                    "愿意先核对时间和可验证的来客记录。"
+                    "公共厅里还留着第三夜的样子，有两张椅子没人挪过。夜班柜员守着柜台，愿意先跟调查员对一对时间。"
                 ),
                 linked_clue_ids=[
                     "clue.fog_harbor_unsent_message",
@@ -1012,14 +1027,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.fog_harbor.question_alan",
-                        text="核对阿岚关于第三夜的证言与旅店记录",
+                        text="拿阿岚说的第三夜，和旅店的记录对一对",
                         beat_id="beat.fog_harbor_witness",
                     )
                 ],
                 keeper_notes=[
-                    "阿岚先报时间再说人；她不会主动承认自己锁起过缺页账册。",
-                    "核对林守潮的留言后，主持人可安排巡夜邮差沈青到公共厅见面；他愿意协查时再登记。"
-                    "若不等他，玩家照常检查复写纸或追问阿岚。",
+                    "阿岚总是先报时间，再说人。缺页的账册是她锁起来的，没人问到她不会主动讲。",
+                    "玩家看过林守潮的留言后，可以让巡夜邮差沈青来公共厅。他愿意帮忙的话，就派他去查。不等他也行：直接看复写纸，或者追问阿岚。",
                 ],
             ),
             ScenarioScene(
@@ -1027,8 +1041,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 title="旧钟楼外侧广场",
                 revealed=True,
                 summary=(
-                    "封闭多年的钟楼俯瞰退潮海湾，外侧广场可供走访，后门朝向礁岸。"
-                    "通往楼内的入口仍需调查，不能把抵达广场当作进入机械层。"
+                    "停了多年的钟楼俯瞰着退潮的海湾。外面的广场随便走，后门朝着礁岸；楼里怎么进，还得再找。"
                 ),
                 linked_clue_ids=[
                     "clue.fog_harbor_footprints",
@@ -1037,22 +1050,21 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.fog_harbor.connect_evidence",
-                        text="把码头、旅店与钟楼的两条独立证据连接起来",
+                        text="把码头、旅店和钟楼的线索连起来",
                         beat_id="beat.fog_harbor_contradiction",
                     )
                 ],
                 keeper_notes=[
-                    "近看可发现门槛异常干燥，锁芯周围结着新鲜盐晶；只开放可验证的声源与物证，不直接揭示林守潮的位置或搬运者身份。",
-                    "公共厅与钟楼外侧均可在开场走访，可分组调查，不要求先找脚印再访旅店；机械层与潮洞仍需核对线索或由主持人单独确认进入。",
-                    "可用短信和账册核对时间，也可把后门鞋印和账册压痕交叉核对。两份记录核实后才开放机械层；物证不等于阿岚已经作证。",
+                    "凑近看，门槛干得反常，锁芯周围结着新鲜的盐晶。这里只给看得见、听得到的东西，先别说林守潮在哪儿、是谁在搬货。",
+                    "旅店和钟楼外面开场就能去，分头走也行，不用先追脚印。钟楼里面和潮洞，要等线索指到那里。",
+                    "短信和账册能对上时间，后门的鞋印和账册的压痕也能对上。有两样对得上，就让他们进机械层。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.fog_harbor_tower_mechanism",
                 title="旧钟楼机械层",
                 summary=(
-                    "窄楼梯通向停摆钟锤旁的平台，传动杆上覆着盐霜。"
-                    "墙边有一面难辨的刻度盘；装置的连接方式与用途仍需近距离检查。"
+                    "窄楼梯通到停摆的大钟旁边，传动杆上结着一层盐霜。墙上有一面认不太清的刻度盘。这套东西连着什么、做什么用，要凑近了看。"
                 ),
                 revealed=False,
                 linked_clue_ids=[
@@ -1062,22 +1074,20 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.fog_harbor.decode_mechanism",
-                        text="确认钟声、钢索与最低潮窗口之间的关系",
+                        text="弄清钟声、钢索和最低潮的关系",
                         beat_id="beat.fog_harbor_tower_mechanism",
                     )
                 ],
                 keeper_notes=[
-                    "机械不是超自然装置；有人用它在雾中向潮洞传递撤离信号。",
-                    "实际检查可核验新铜销、通往礁岸的钢索与最低潮前二十分钟的刻度关系；"
-                    "这些细节不能仅通过地点介绍取得，仍需按调查行动裁定线索。",
+                    "这套机械没有什么邪门的：有人借着雾，用它给潮洞里的人发撤离的信号。",
+                    "凑近了能看到新铜销、通往礁岸的钢索，刻度正好停在最低潮前二十分钟。玩家动手查了再给，别在进门时就念出来。",
                 ],
             ),
             ScenarioScene(
                 scene_id="scene.fog_harbor_tide_cave",
                 title="退潮潮洞",
                 summary=(
-                    "礁岸下的潮洞在退潮时露出一段湿滑入口。海浪回声掩住深处动静，"
-                    "小艇的轮廓时隐时现；洞内状况与安全路线仍待现场探查。"
+                    "退潮后，礁岸下露出一个湿滑的洞口。海浪的回声盖住了深处的动静，一条小艇的轮廓时隐时现。"
                 ),
                 phase="finale",
                 revealed=False,
@@ -1088,19 +1098,18 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_objectives=[
                     SceneObjective(
                         objective_id="objective.fog_harbor.rescue_lin",
-                        text="在涨潮前找到林守潮并确认其状态",
+                        text="涨潮前找到林守潮，看看他怎么样了",
                         beat_id="beat.fog_harbor_rescue",
                     ),
                     SceneObjective(
                         objective_id="objective.fog_harbor.secure_evidence",
-                        text="取得能独立证明秘密搬运链的公开证据",
+                        text="找到能证明有人偷运的东西",
                         beat_id="beat.fog_harbor_smuggling_evidence",
                     ),
                 ],
                 keeper_notes=[
-                    "林守潮因拒绝继续协助搬运而被困；完整名单只存在于货签夹层中。",
-                    "实际靠近后可检查受潮货签与仍有余温的信号灯；三短一长的敲击须通过现场探查核验，"
-                    "不能从地点介绍直接宣布已找到失踪者或完成救援。",
+                    "林守潮不肯再帮他们搬货，被困在这里。完整的名单只在货签的夹层里。",
+                    "走近了能看到受潮的货签，还有一盏余温未散的信号灯。三短一长的敲击要玩家去听、去答，才知道里面有人。",
                 ],
             ),
         ],
@@ -1109,13 +1118,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_footprints",
                 title="半串潮湿脚印",
                 text=(
-                    "码头与钟楼后门的鞋印纹路相同，却在一处不可能自然干燥的门槛前中断。"
+                    "码头和钟楼后门的鞋印花纹一样，却在一道干得反常的门槛前断了。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["等待潮水退去显出同纹路鞋印", "向周伯核对钟楼后门路线"],
+                alternate_paths=["等潮水退下去，露出同样花纹的鞋印", "问周伯去钟楼后门怎么走"],
                 fail_forward_text=(
-                    "即使侦查失败，退去的潮水也会显出同纹路鞋印；代价是退潮压力推进。"
+                    "没看出来也不要紧，水退下去，同样花纹的鞋印自己就露出来了。代价是时间：离涨潮又近了一点。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -1123,13 +1132,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_unsent_message",
                 title="未寄出的短信",
                 text=(
-                    "林守潮留下的短信提到第三声钟响与退潮时刻，并要求收信人核对旅店记录。"
+                    "林守潮留下的短信提到第三声钟响和退潮的时刻，还请收信的人去对一对旅店的记录。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["检查旅店柜台", "询问巡夜邮差沈青的送信记录"],
+                alternate_paths=["检查旅店柜台", "问巡夜邮差沈青送过哪些信"],
                 fail_forward_text=(
-                    "若调查员忽略柜台，沈青会主动提起未送达的信，但仍隐瞒自己走过的路线。"
+                    "没人查柜台，沈青会自己提起那封没送到的信，只是不肯说自己走过哪条路。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -1137,13 +1146,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 title="第三夜账册缺页",
                 text=(
-                    "旅店账册第三夜的登记页被刻意撕去，蓝色复写纸仍留下午夜后来客的压痕。"
+                    "第三夜的登记页被人撕走了，底下的蓝色复写纸还留着午夜过后来客的压痕。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["检查蓝色复写纸压痕", "用阿岚的时间证言交叉核对来客", "经沈青同意，请他比对自己的交接记录"],
+                alternate_paths=["看蓝色复写纸上的压痕", "拿阿岚说的时间去对来客", "请沈青拿自己的交接记录来比"],
                 fail_forward_text=(
-                    "若没有发现压痕，阿岚在持续追问下会承认自己锁起过缺页账册。"
+                    "没看出压痕，就让阿岚在追问下承认：缺页的账册是她锁起来的。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -1151,15 +1160,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_tide_mechanism",
                 title="钟锤下的退潮刻度",
                 text=(
-                    "钟楼传动杆上的新铜销连接礁岸钢索，刻度把第三声钟响固定在"
-                    "最低潮前二十分钟，证明钟声是人为信号。"
+                    "传动杆上的新铜销连着通往礁岸的钢索，刻度把第三声钟响定在最低潮前二十分钟。钟是人敲的，是给人听的信号。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["检查传动杆磨损", "请周伯解释旧钟楼的维护刻度"],
+                alternate_paths=["看传动杆上的磨损", "请周伯讲讲旧钟楼的刻度"],
                 fail_forward_text=(
-                    "即使机械维修检定失败，下一次海风仍会拉紧钢索并带动刻度盘；"
-                    "代价是调查员失去一部分安全退潮时间。"
+                    "修不明白，下一阵海风也会拉紧钢索、带动刻度盘。代价是能走退潮路的时间又少了一段。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -1167,15 +1174,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_cave_signal",
                 title="潮洞中的三短一长",
                 text=(
-                    "礁岸潮洞先传出三短一长的敲击；听见外面的回应后，洞内又敲了一轮。"
-                    "那里有人能规律应答，不只是海浪的回声。要确认是谁、状况如何，仍须接近核对。"
+                    "礁岸下的潮洞里传出三短一长的敲击。外面应一声，里面又敲一轮：有人在回答，不是海浪的回声。是谁、怎么样了，要靠近了才知道。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["沿钢索追到礁岸", "在最低潮时倾听洞内回声"],
+                alternate_paths=["顺着钢索找到礁岸", "最低潮时听洞里的回声"],
                 fail_forward_text=(
-                    "若聆听或导航失败，林守潮会在下一次浪隙点亮信号灯；"
-                    "调查员仍能定位潮洞，但涨潮压力立即升级。"
+                    "听不清、找不准方向，林守潮也会趁浪头落下时点亮信号灯。潮洞找得到，只是水涨得更快了。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -1183,15 +1188,13 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 clue_id="clue.fog_harbor_smuggling_manifest",
                 title="受潮货签夹层",
                 text=(
-                    "小艇货签夹层保存着旅店登记缩写、搬运日期与收货暗号，"
-                    "能把账册缺页、钟声信号和秘密搬运链连接成可公开核验的证据。"
+                    "小艇货签的夹层里，写着旅店登记的缩写、搬运的日期和收货的暗号。缺页的账册、钟声的信号和偷运的事，在这里连到了一起。"
                 ),
                 visibility_scope=VisibilityScope.KP_ONLY,
                 core_clue_flag=True,
-                alternate_paths=["拆开受潮货签", "请林守潮指出用于记账的暗号"],
+                alternate_paths=["拆开受潮的货签", "请林守潮指出记账用的暗号"],
                 fail_forward_text=(
-                    "若会计或侦查失败，林守潮会指出货签夹层；证据仍可取得，"
-                    "但一部分字迹被海水毁坏，后续追责范围缩小。"
+                    "看不懂，林守潮会指给他们看。东西还是拿得到，只是有些字被海水泡没了，以后追查起来范围小一些。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -1219,7 +1222,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.fog_harbor_witness",
-                title="核对最后目击证言",
+                title="问清最后见过他的人",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "beat_status_is": {
@@ -1235,7 +1238,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                             UpdateNPCAttitudeConsequence(
                                 npc_id="npc.fog_harbor.alan",
                                 attitude="谨慎地愿意配合",
-                                note="调查员核对了时间与短信，阿岚开始提供可验证细节。",
+                                note="对过时间和短信，阿岚开始讲细节了。",
                             )
                         ],
                         mark_scene_objectives_complete=[
@@ -1250,7 +1253,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.fog_harbor_contradiction",
-                title="连接账册与钟声矛盾",
+                title="账册和钟声对不上",
                 unlock_conditions=BeatCondition(any_of=[
                     BeatCondition(beat_status_is=BeatStatusIsCondition(beat_id="beat.fog_harbor_witness", status="completed")),
                     _verified_investigation_lead("clue.fog_harbor_footprints"),
@@ -1274,7 +1277,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.fog_harbor_tower_mechanism",
-                title="解读钟楼退潮信号",
+                title="看懂钟楼的信号",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "beat_status_is": {
@@ -1324,7 +1327,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
             ),
             ScenarioBeat(
                 beat_id="beat.fog_harbor_smuggling_evidence",
-                title="固定秘密搬运证据链",
+                title="拿到偷运的证据",
                 unlock_conditions=BeatCondition.model_validate(
                     {
                         "beat_status_is": {
@@ -1353,7 +1356,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 role="潮线旅店夜班柜员",
                 initial_attitude="戒备",
                 keeper_notes=[
-                    "先报时间再说人；她藏起了缺页账册，也看见过一枚湿纽扣。"
+                    "先报时间再说人。缺页的账册是她藏的，她还见过一枚湿纽扣。"
                 ],
             ),
             ScenarioNPC(
@@ -1361,14 +1364,14 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 name="周伯",
                 role="退役灯塔看守",
                 initial_attitude="护着旧事，不愿多说",
-                keeper_notes=["否认保留钥匙，却能准确描述最近被海盐卡住的后门锁芯。"],
+                keeper_notes=["他说自己没有钥匙，却讲得出后门锁芯最近被海盐卡住的样子。"],
             ),
             ScenarioNPC(
                 npc_id="npc.fog_harbor.shen",
                 name="沈青",
                 role="巡夜邮差",
                 initial_attitude="愿意帮忙，但很紧张",
-                keeper_notes=["钟声说法保持不变，但隐瞒自己替林守潮送过短信。"],
+                keeper_notes=["钟声的事，怎么问他都是一个说法；但他不提自己替林守潮送过短信。"],
             ),
             ScenarioNPC(
                 npc_id="npc.fog_harbor.lin",
@@ -1376,7 +1379,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 role="失踪的潮汐记录员",
                 initial_attitude="被困，但还清醒",
                 keeper_notes=[
-                    "他拒绝继续替搬运者校准钟声，因此被困潮洞；他只在获救后提供可核验名单。"
+                    "他不肯再替搬货的人校钟，才被困在潮洞里。名单要等他被救出来才会说。"
                 ],
             ),
             ScenarioNPC(
@@ -1385,7 +1388,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 role="潮洞搬运头目",
                 initial_attitude="敌对，已无退路",
                 keeper_notes=[
-                    "只在潮洞终局由主持人公开并登记在场；他会先威胁、再寻找退路，不会自动开战。"
+                    "潮洞里才出场。他先吓唬人，再找路跑，不会一上来就动手。"
                 ],
                 combat_profile=ScenarioNpcCombatProfile(
                     strength=65,
@@ -1422,11 +1425,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_id="scene.fog_harbor_inn",
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(
-                    "核对林守潮的留言后，先在旅店公共厅用主持人叙事确认沈青实际到场，并征得他同意。"
-                    "他在柜台比对自留的交接便笺和旅店复写纸，"
-                    "熟悉自己的交接记录，所以给一颗奖励骰；他不会交代夜里走过的路线。"
-                    "若未达到难度，只可提示柜台压痕模糊、可以请阿岚取出原册，不把猜测当作完整账册证据。"
-                    "不必等沈青：调查员可直接查复写纸，或用阿岚的时间证言交叉核对。"
+                    "先让沈青到旅店公共厅，问过他愿不愿意。他在柜台拿自己留的交接便笺和复写纸对，因为熟，给一颗奖励骰。夜里走过哪条路，"
+                    "他不会说。没查出来，他只说压痕太糊，可以请阿岚拿原册。不等他也行：玩家自己看复写纸，或者拿阿岚说的时间去对。"
                 ),
                 midway_message="柜台那盏灯老是晃。我正把复写纸一张张摊开，谁手边有支软铅笔？",
                 skill="图书馆使用",
@@ -1444,9 +1444,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_id="scene.fog_harbor_bell_tower",
                 clue_id="clue.fog_harbor_footprints",
                 assignment=(
-                    "核实来客时刻后，沈青愿意按那班夜邮的路线再走一遍。等他到了钟楼广场，"
-                    "让他对照码头石阶和后门门槛的湿痕。他只肯说鞋底的花纹，不肯说那晚自己见了谁。"
-                    "若痕迹不清，调查员仍可问周伯或等水位下降。"
+                    "对上来客的时间以后，沈青愿意照那晚送信的路再走一遍。等他到了钟楼广场，让他拿码头石阶和后门门槛的湿痕来比。"
+                    "他只肯说鞋底的花纹，不肯说那晚见了谁。看不清也没关系，玩家还能问周伯，或者等水退。"
                 ),
                 skill="侦查", skill_value=55, difficulty=CheckDifficulty.REGULAR, duration_minutes=15,
             ),
@@ -1460,9 +1459,8 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_id="scene.fog_harbor_inn",
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(
-                    "压痕难辨。若阿岚还在柜台，沈青用自己的交接便笺换她当面核对那一夜的装订线。"
-                    "阿岚可以指出哪一页被撕走，不必交出其他住客姓名。"
-                    "若她不愿配合，让沈青转述她提到的换班时间，调查员仍可亲查复写纸或另找她谈。"
+                    "压痕认不出来。阿岚还在柜台的话，沈青拿自己的便笺跟她换，请她当面看看那一夜的装订线。她可以指出撕走的是哪一页，"
+                    "不用说出其他客人的名字。她不肯，沈青就转述她说的换班时间，玩家自己再想办法。"
                 ),
                 skill="说服", skill_value=45, difficulty=CheckDifficulty.REGULAR, duration_minutes=20,
             ),
@@ -1473,10 +1471,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 scene_id="scene.fog_harbor_dock",
                 clue_id="clue.fog_harbor_unsent_message",
                 assignment=(
-                    "沈青把手按在邮袋上：‘只查退件，不拆别人的信。’若他愿意帮忙，让他在交班前"
-                    "从码头值班室拍一封查询电报。对岸一小时后回电，这段时间他可以去旅店。"
-                    "查到退件编号，沈青才从袋底翻出林守潮没寄出去的短信。"
-                    "若没查到，只转述退件往往送回潮线旅店，调查员可去柜台核对。"
+                    "沈青把手按在邮袋上：‘只查退件，不拆别人的信。’他愿意帮忙的话，交班前会从码头值班室拍一封电报，对岸一小时后回。"
+                    "等的时候他可以去旅店。查到了退件编号，他才从袋底翻出林守潮没寄出去的短信。没查到，他只说退件一般送回潮线旅店，"
+                    "玩家可以去柜台找。"
                 ),
                 earliest_start=InvestigationStart(day=1, time="18:00"),
                 latest_start=InvestigationStart(day=1, time="19:00"),
@@ -1499,9 +1496,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 requires_witnessed_promise=True,
                 clue_id="clue.fog_harbor_tide_mechanism",
                 assignment=(
-                    "周伯怕有人顺着钢索下礁。让他读过短信，再拿脚印或缺页的压痕说明有人赶在夜里进出。"
-                    "若他愿意上楼，让他借灯光比对旧潮刻和新铜销。成功才说出第三声钟与最低潮相差多久。"
-                    "若盐霜挡住刻线，调查员仍可亲查传动杆，或等下一阵风拉紧钢索。"
+                    "周伯怕有人顺着钢索下礁。先让他看过短信，再拿脚印或缺页的压痕告诉他，有人赶在夜里进出。他肯上楼的话，"
+                    "就让他借着灯光比对旧刻度和新铜销。成功了，他才说出第三声钟和最低潮差多久。盐霜挡住了刻线，玩家还能自己看传动杆，"
+                    "或者等下一阵风拉紧钢索。"
                 ),
                 skill="机械维修", skill_value=60, difficulty=CheckDifficulty.REGULAR, duration_minutes=10,
             ),
@@ -1521,9 +1518,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 requires_witnessed_promise=True,
                 clue_id="clue.fog_harbor_missing_ledger_page",
                 assignment=(
-                    "让阿岚看到林守潮请人核对记录的那一行。她怕被追究失职，只肯查时间，不说来客是谁。"
-                    "若她亲口答应，可让她用换班签条对照装订线。查到时，她摊开缺页处的复写纸，"
-                    "指向午夜后才有的第二道签收印。没查到时，她只指出原册藏在哪，调查员仍可亲查。"
+                    "让阿岚看到林守潮请人对记录的那一行。她怕担失职的责任，只肯查时间，不说客人是谁。她亲口答应了，"
+                    "就让她拿换班签条去对装订线。查到了，她摊开缺页处的复写纸，指出午夜后才有的第二道签收印。没查到，她只说原册藏在哪儿，"
+                    "玩家自己去看。"
                 ),
                 skill="会计", skill_value=55, difficulty=CheckDifficulty.REGULAR, duration_minutes=15,
             ),
@@ -1535,15 +1532,15 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 title="钟声止于退潮",
                 outcome=ScenarioConclusionOutcome.RESOLVED,
                 public_epilogue=(
-                    "调查员在涨潮前救出林守潮，并保全了受潮货签中的搬运记录。"
-                    "当晚旧钟楼没有再响，码头与旅店留下的证据也首次能够相互核验。"
+                    "涨潮之前，调查员把林守潮带出了潮洞，受潮的货签也保住了。那一晚，旧钟楼没有再响。码头和旅店的记录第一次对得上，"
+                    "雾港的人开始谈起那些夜里搬走的箱子。"
                 ),
                 public_follow_up_hook=(
-                    "货签中仍有一枚外港仓库暗号，主持人可在幕间成长后决定是否延伸为后续案件。"
+                    "货签上还有一个暗号，指向外港的一间仓库。"
                 ),
                 keeper_notes=[
-                    "完整证据足以收束本地搬运链，但不自动决定后续司法或超自然解释。",
-                    "实际救援与证据条件满足后，可撤回安全地点再确认结局，无需重返潮洞。",
+                    "镇上这条偷运的线到此为止。之后谁来追究、还有没有别的东西，留给你决定。",
+                    "人救出来、货签到手以后，回到安全的地方再收尾，不用再进潮洞。",
                 ],
                 required_completed_beat_ids=[
                     "beat.fog_harbor_smuggling_evidence"
@@ -1559,13 +1556,12 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 title="人已归来，钟声未解",
                 outcome=ScenarioConclusionOutcome.PARTIAL,
                 public_epilogue=(
-                    "调查员在潮水封洞前带回林守潮，但受潮货签未能形成完整证据链。"
-                    "雾港暂时安静下来，谁在利用钟声掩护搬运仍留待追查。"
+                    "潮水封住洞口之前，调查员把林守潮带了回来。货签没能读全，是谁借着钟声搬东西，还没有答案。雾港暂时安静了。"
                 ),
-                public_follow_up_hook="未解的货签暗号可作为下一次团的公开调查线索。",
+                public_follow_up_hook="货签上的暗号还没有解开。",
                 keeper_notes=[
-                    "这是救援成功、调查未完全收束的安全部分结局。",
-                    "实际救援条件满足后，可撤回安全地点再确认结局，无需重返潮洞。",
+                    "人救回来了，案子没查完，用这个结局。",
+                    "人救出来以后，回到安全的地方再收尾，不用再进潮洞。",
                 ],
                 required_completed_beat_ids=["beat.fog_harbor_rescue"],
                 required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
@@ -1575,10 +1571,9 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 title="潮后归来",
                 outcome=ScenarioConclusionOutcome.PARTIAL,
                 public_epilogue=(
-                    "原定救援窗口已经错过，调查员通过另行准备与补救带回了林守潮。"
-                    "这不是无代价的及时救援，实际经过与后续影响以主持人本次确认的记录为准。"
+                    "退潮的时间已经过了。调查员另想办法，还是把林守潮带了回来。海水带走了一些东西，有些账要过很久才算得清。"
                 ),
-                public_follow_up_hook="本次补救的实际代价与仍未解决的问题，可由主持人根据记录继续追踪。",
+                public_follow_up_hook="那一晚拖过了潮水，留下的事还没有完。",
                 required_completed_beat_ids=["beat.fog_harbor_rescue"],
                 required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
                 required_clock_outcome="late",
@@ -1588,20 +1583,19 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 title="雾中撤离",
                 outcome=ScenarioConclusionOutcome.ABANDONED,
                 public_epilogue=(
-                    "调查员带着已确认的公开线索离开雾港，没有让未经核验的猜测写入案件结论。"
-                    "旧钟声仍在雾后回荡，本局以主动撤离收束。"
+                    "渡船离开雾港时，雾还没有散。调查员带走了查到的东西，没有带走答案。身后又响了一声钟。"
                 ),
-                public_follow_up_hook="主持人可保留尚未解决的公开线索，待未来团重新进入雾港。",
-                keeper_notes=["撤离必须由主持人确认，不能由系统因超时自动触发。"],
+                public_follow_up_hook="雾港的钟还会再响。",
+                keeper_notes=["玩家说要走时用这个结局。时间到了不等于他们放弃。"],
                 required_completed_beat_ids=["beat.fog_harbor_arrival"],
             ),
         ],
         pressure_clock=ScenarioPressureClock(
-            clock_id="clock.fog_harbor_tide", title="涨潮救援窗口",
+            clock_id="clock.fog_harbor_tide", title="离涨潮还有多久",
             resolution_beat_id="beat.fog_harbor_rescue", deadline_minutes=180,
             warning_remaining_minutes=30,
-            urgent_guidance="潮路即将受阻；提示调查员权衡继续取证或优先救援。核心线索仍可通过替代路径取得。",
-            overdue_guidance="原定潮路已不宜按原方案使用；请裁定等待退潮、追加准备或撤离。不得自动判定 NPC 死亡或删除线索。",
+            urgent_guidance="潮路快断了。提醒玩家：接着找证据，还是先救人？没拿到的线索，别处还能找到。",
+            overdue_guidance="原来那条路走不了了。等下一次退潮、另想办法，还是离开，让玩家选。人是死是活，由你定。",
         ),
         language_preference=LanguagePreference.ZH_CN,
     )

@@ -286,8 +286,7 @@ def test_fresh_clinic_has_alternative_paths_but_saved_old_content_stays_unchange
     assert all(not effect.get("reveal_clues") and not effect.get("apply_statuses")
                for beat in scenario["beats"] for effect in beat["consequences"])
     middle = next(beat for beat in scenario["beats"] if beat["beat_id"] == "beat.clinic_inspect_records")
-    assert "机房纸质记录" in middle["scene_objective"]
-    assert "不必借钥匙或读取诊断" in middle["scene_objective"]
+    assert "走病历室或机房都行" in middle["scene_objective"]
     legacy = blackout_clinic_payload()
     legacy["title"] = "旧团自定诊所"
     legacy["conclusions"] = []

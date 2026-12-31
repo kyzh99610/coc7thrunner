@@ -202,8 +202,8 @@ def test_builtin_run_sheet_explains_revealed_places_and_actual_plot_opening_node
         '雾港码头': '开场就在这里',
         '潮线旅店公共厅': '玩家已经知道，随时能去',
         '旧钟楼外侧广场': '玩家已经知道，随时能去',
-        '旧钟楼机械层': '“连接账册与钟声矛盾”完成之后',
-        '退潮潮洞': '“解读钟楼退潮信号”完成之后',
+        '旧钟楼机械层': '“账册和钟声对不上”完成之后',
+        '退潮潮洞': '“看懂钟楼的信号”完成之后',
     }
     for index, scene in enumerate(scenario.scenes, 1):
         section = part(html, f'manual-scene-{index}')

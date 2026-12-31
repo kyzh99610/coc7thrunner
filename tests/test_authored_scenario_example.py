@@ -243,7 +243,7 @@ def test_whispering_guesthouse_authored_scenario_supports_playable_keeper_flow(
     assert "clue.cellar_sigil" in keeper_final["progress_state"]["activated_fail_forward_clues"]
     assert any(
         prompt["category"] == "sanity_review"
-        and prompt["trigger_reason"] == "核心线索伴随明显精神压力"
+        and prompt["trigger_reason"] == "玩家走到了地窖门前"
         and prompt["source_action_id"] == approved_action["action_id"]
         for prompt in keeper_final["keeper_workflow"]["active_prompts"]
     )
@@ -443,7 +443,7 @@ def test_blackout_clinic_authored_scenario_supports_prompt_priority_and_workflow
         for line in keeper_state["keeper_workflow"]["summary"]["summary_lines"]
     )
     assert any(
-        objective["text"] == "确认停电前最后接触病历室的人是谁"
+        objective["text"] == "查出停电前最后进病历室的人"
         for objective in keeper_state["keeper_workflow"]["summary"]["recently_completed_objectives"]
     )
     assert any(scene["scene_id"] == "scene.clinic_records" for scene in investigator_state["scenario"]["scenes"])

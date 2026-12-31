@@ -40,7 +40,7 @@ def _investigate(client: TestClient, count: int, *, full: bool, rescue: bool = T
         "我沿钢索抵达潮洞，回应三短一长信号并寻找林守潮。",
     ]
     if full:
-        actions.append("我拆开受潮货签夹层，固定搬运日期、暗号与走私证据。")
+        actions.append("我拆开受潮的货签夹层，固定搬运日期、暗号与走私证据。")
     for text in actions:
         _play_round(client, session_id=sid, keeper_id=keeper,
                     investigator_id="investigator-1", action_text=text)

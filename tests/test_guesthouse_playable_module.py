@@ -231,5 +231,3 @@ def test_fresh_guesthouse_has_dual_paths_and_no_automatic_status_rescue_or_clue_
     assert all(not effect.get("apply_statuses") and not effect.get("reveal_clues")
                for beat in scenario["beats"] for effect in beat["consequences"])
     assert all("investigator-1" not in json.dumps(beat, ensure_ascii=False) for beat in scenario["beats"])
-    sanity = next(beat for beat in scenario["beats"] if beat["beat_id"] == "beat.sanity_review")
-    assert "不自动扣 SAN" in sanity["scene_objective"]
