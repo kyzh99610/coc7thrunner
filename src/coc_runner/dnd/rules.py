@@ -38,6 +38,8 @@ SKILLS: dict[str, tuple[str, str]] = {
 }
 DAMAGE_TYPES = ("挥砍", "穿刺", "钝击", "火焰", "冷冻", "闪电", "雷鸣", "强酸", "毒素", "光耀", "黯蚀", "力场", "心灵")
 EXHAUSTION = "力竭"
+# What the 2014 rules add at each level, on top of the ones before it. In 2024 every level costs 2 on d20 rolls and 5 feet.
+TIRED_2014 = ("", "属性检定有劣势", "速度减半", "攻击和豁免也有劣势", "生命上限减半", "一步也走不动")
 CONDITIONS = {
     "目盲": "看不见。自己攻击有劣势，别人打自己有优势。",
     "耳聋": "听不见。",

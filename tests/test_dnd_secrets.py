@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
+import re
 
 from fastapi.testclient import TestClient
 import pytest
@@ -61,13 +62,18 @@ def _prepare(play: Play) -> None:
         play.next_turn()
 
 
+def _numbers(text: str) -> set[str]:
+    """Whole numbers. Ids are random letters and digits, so three digits in a row may turn up inside one."""
+    return set(re.findall(r"(?<![0-9A-Za-z_])\d+(?![0-9A-Za-z_])", text))
+
+
 def test_the_view_a_player_gets_holds_none_of_it() -> None:
     play = room(fighter(), wizard())
     _prepare(play)
     view = view_for(play.table, "hero-布琳")
     everything = repr(asdict(view)) + view.me.model_dump_json()
     assert MARK not in everything and "17" not in "".join(one.text for one in view.log if "DC" in one.text)
-    assert "347" not in everything and "211" not in everything
+    assert not _numbers(everything) & {"347", "211"}
     assert [(one.name, one.state) for one in view.foes] == [("哥布林", "受了伤")]
     assert [one.name for one in view.fight.order if one.name not in {"布琳", "伊文"}] == ["哥布林"]
     assert [(one.kind, one.dc, one.dice, one.condition, one.check_id) for one in view.asks] == [("save", None, "", "", "")]
@@ -106,7 +112,7 @@ def test_no_page_of_a_player_holds_any_of_it(evening: Evening) -> None:
     seat = evening.seats[one.hero_id]
     for path in ("", "/recap", f"?rolled={secret}", "/changes?since=1"):
         page = seat.browser.get(f"{evening.base}/player/{one.hero_id}{path}")
-        assert page.status_code == 200 and MARK not in page.text and "DC 17" not in page.text and "347" not in page.text, path
+        assert page.status_code == 200 and MARK not in page.text and "DC 17" not in page.text and "347" not in _numbers(page.text), path
     assert MARK in evening.desk().text and MARK in evening.own(two.hero_id).text
 
 

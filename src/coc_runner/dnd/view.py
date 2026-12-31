@@ -74,6 +74,8 @@ def health(creature: Creature) -> str:
         return f"生命 {creature.hp}/{creature.max_hp}"
     if not creature.hp:
         return "倒下了"
+    if creature.captive:
+        return "昏过去了"
     if creature.hp >= creature.max_hp:
         return "没受伤"
     return "受了伤" if creature.hp * 2 > creature.max_hp else "伤得很重"
@@ -84,7 +86,7 @@ def _seen(creature: Hero | Foe) -> Seen:
     if isinstance(creature, Hero):
         about = f"{creature.people} {creature.calling} {creature.level} 级" if creature.made else "还在做人物卡"
         return Seen(creature.who, creature.name, health(creature) if creature.made else "", names, "hero", about, creature.look, creature.fate != "up")
-    return Seen(creature.who, creature.name, health(creature), names, "friend" if creature.friendly else "foe", down=not creature.hp)
+    return Seen(creature.who, creature.name, health(creature), names, "friend" if creature.friendly else "foe", down=not creature.hp or creature.captive)
 
 
 def said(table: Table, entry: Entry, name_of_dm: str) -> Said:

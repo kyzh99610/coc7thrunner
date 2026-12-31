@@ -11,7 +11,7 @@ from coc_runner.dnd.models import (
     Ask, Condition, Creature, Deed, Ending, Entry, Fight, Foe, FoeAttack, FoeKind, Hero, Item, Result, Spell, Table, Turn, new_id,
 )
 from coc_runner.dnd.rules import (
-    ABILITIES, CONDITIONS, D20, HELPLESS, SKILLS, Amount, Dice, Refusal, attack_mode, check_mode, combine, fails_outright,
+    ABILITIES, CONDITIONS, D20, HELPLESS, SKILLS, TIRED_2014, Amount, Dice, Refusal, attack_mode, check_mode, combine, fails_outright,
     level_for_xp, read_amount, roll_amount, roll_d20, save_mode,
 )
 
@@ -205,13 +205,16 @@ class Play:
         self.table.asks.remove(ask)
         tired = hero.exhaustion >= 3 if self.table.edition == "2014" else False
         if ask.kind == "initiative":
-            roll = roll_d20(hero.initiative - self._weary(hero), self.dice, mode=check_mode(chosen, hero.condition_names), extra=added)
+            slow = hero.exhaustion >= 1 and self.table.edition == "2014"
+            roll = roll_d20(hero.initiative - self._weary(hero), self.dice, extra=added,
+                            mode=check_mode(chosen, hero.condition_names, tired=slow))
             self._enter(hero.who, roll)
             self.note("roll", f"{hero.name}的先攻：{roll.total}", who=hero.who, dm=roll.text, roll=roll)
             self._begin_rounds()
             return
         if ask.kind == "death":
-            self._death_save(hero, roll_d20(-self._weary(hero), self.dice, mode=chosen, extra=added))
+            self._death_save(hero, roll_d20(-self._weary(hero), self.dice, extra=added,
+                                            mode=combine(chosen, "disadvantage" if tired else "normal")))
             return
         saving = ask.kind in {"save", "concentration"}
         if saving:
@@ -257,6 +260,11 @@ class Play:
             raise Refusal("先选要掷什么。")
         tired = hero.exhaustion >= 1 and self.table.edition == "2014"
         return roll_d20(bonus - self._weary(hero), self.dice, mode=check_mode(mode, hero.condition_names, tired=tired), extra=extra)
+
+    def _top(self, creature: Creature) -> int:
+        """The most hit points somebody can have right now."""
+        worn = isinstance(creature, Hero) and creature.exhaustion >= 4 and self.table.edition == "2014"
+        return max(1, creature.max_hp // 2) if worn else creature.max_hp
 
     def _weary(self, hero: Hero) -> int:
         return hero.exhaustion * 2 if self.table.edition == "2024" else 0
@@ -330,7 +338,7 @@ class Play:
         over = left - before
         if hero.fate == "dead":
             return
-        if over >= hero.max_hp:
+        if over >= self._top(hero):
             self._die(hero, "这一下太重了")
         elif before:
             hero.fate, hero.death_passes, hero.death_fails = "dying", 0, 0
@@ -353,7 +361,7 @@ class Play:
         self.note("fight", f"{why}，{hero.name}死了。", who=hero.who)
 
     def _shake(self, target: Creature, taken: int) -> None:
-        dc = max(10, taken // 2)
+        dc = max(10, taken // 2) if self.table.edition == "2014" else min(30, max(10, taken // 2))
         if isinstance(target, Hero):
             self.table.asks.append(Ask(hero_id=target.hero_id, kind="concentration", what="con", dc=dc, reason=f"保持{target.concentrating}"))
             return
@@ -377,14 +385,16 @@ class Play:
         if isinstance(target, Hero) and target.fate == "dead":
             raise Refusal(f"{target.name}已经死了，治疗救不回来。")
         before = target.hp
-        target.hp = min(target.max_hp, before + max(0, amount))
+        target.hp = max(before, min(self._top(target), before + max(0, amount)))
         self.note("fight", f"{target.name}恢复了 {target.hp - before} 点生命" + (f"（{cause}）" if cause else "") + "。", who=target.who,
                   dm=f"生命 {before} → {target.hp}", only=self._hidden(target))
-        if target.hp and not before:
+        if target.hp and (not before or isinstance(target, Foe) and target.captive):
             self._wake(target)
 
     def _wake(self, target: Creature) -> None:
         target.conditions = [one for one in target.conditions if one.name != "昏迷"]
+        if isinstance(target, Foe):
+            target.captive = False
         if isinstance(target, Hero):
             target.fate, target.death_passes, target.death_fails = "up", 0, 0
             self.table.asks = [one for one in self.table.asks if not (one.kind == "death" and one.hero_id == target.hero_id)]
@@ -436,7 +446,7 @@ class Play:
         hero = self.hero(hero_id)
         if hero.fate != "dead":
             raise Refusal(f"{hero.name}还活着。")
-        hero.hp = max(1, min(hero.max_hp, hp))
+        hero.hp = max(1, min(self._top(hero), hp))
         self._wake(hero)
 
     def seat_card(self, hero_id: str, made: Hero) -> None:
@@ -507,6 +517,15 @@ class Play:
             raise Refusal("场上已经有一个叫这个名字的了。")
         foe.name, foe.ac, foe.max_hp, foe.hp = name, ac, max_hp, min(hp, max_hp)
 
+    def spare(self, foe_id: str) -> None:
+        """The last blow only knocked it out. It stays on the scene, and still counts as beaten."""
+        foe = self.foe(foe_id)
+        if self.table.fight is None or foe.hp:
+            raise Refusal("刚打倒的敌人才能这样留活口。")
+        foe.hp, foe.captive = 1, True
+        foe.conditions = [Condition(name="昏迷"), Condition(name="倒地")]
+        self.note("fight", f"{foe.name}只是昏过去了，还有气。", who=foe.who, only=self._hidden(foe))
+
     def remove_foe(self, foe_id: str) -> None:
         foe = self.foe(foe_id)
         self.table.foes.remove(foe)
@@ -520,7 +539,7 @@ class Play:
         self.going()
         if self.table.fight:
             raise Refusal("已经在打了。")
-        if not any(foe.hp and not foe.friendly for foe in self.table.foes):
+        if not any(foe.fights for foe in self.table.foes):
             raise Refusal("场上还没有敌人。先放几个上来。")
         self.table.short_rest = False
         fight = self.table.fight = Fight(surprised=[one for one in surprised if self.table.creature(one)])
@@ -531,7 +550,7 @@ class Play:
                 self.note("fight", f"{'、'.join(one.name for one in group)}没有防备。", only=only)
         late = "disadvantage" if self.table.edition == "2024" else "normal"
         for foe in self.table.foes:
-            if foe.hp:
+            if foe.hp and not foe.captive:
                 self._enter(foe.who, roll_d20(foe.initiative, self.dice, mode=late if foe.who in fight.surprised else "normal"))
         self.table.asks = [one for one in self.table.asks if one.kind != "initiative"]
         for hero in self._standing():
@@ -617,7 +636,7 @@ class Play:
         fight = self.table.fight
         assert fight is not None
         creature = self.table.creature(fight.current)
-        if creature is None or isinstance(creature, Foe) and not creature.hp or isinstance(creature, Hero) and creature.fate in {"dead", "stable"}:
+        if creature is None or isinstance(creature, Foe) and (not creature.hp or creature.captive) or isinstance(creature, Hero) and creature.fate in {"dead", "stable"}:
             return False
         fight.spent = []
         fight.reacted = [one for one in fight.reacted if one != creature.who]
@@ -635,7 +654,8 @@ class Play:
         fight = self.table.fight
         if fight is None:
             raise Refusal("现在没有在打。")
-        fallen = [foe for foe in self.table.foes if not foe.hp and not foe.friendly]
+        beaten_now = {turn.who for turn in fight.order}  # A prisoner from an earlier fight was counted then.
+        fallen = [foe for foe in self.table.foes if not foe.friendly and (foe.who in beaten_now if foe.captive else not foe.hp)]
         self.table.fight = None
         self.table.asks = [one for one in self.table.asks if one.kind not in {"initiative", "death"}]
         self.table.foes = [foe for foe in self.table.foes if foe.hp]
@@ -892,10 +912,10 @@ class Play:
 
     def _sleep(self, hero: Hero) -> None:
         before = hero.hp
-        hero.hp, hero.temp_hp = hero.max_hp, 0
+        hero.exhaustion = max(0, hero.exhaustion - 1)
+        hero.hp, hero.temp_hp = self._top(hero), 0
         back = hero.level if self.table.edition == "2024" else max(1, hero.level // 2)
         hero.hit_dice_left = min(hero.level, hero.hit_dice_left + back)
-        hero.exhaustion = max(0, hero.exhaustion - 1)
         hero.concentrating = ""
         hero.conditions = [one for one in hero.conditions if one.name not in {"昏迷", "倒地", "闪避"}]
         if not before:
@@ -908,7 +928,7 @@ class Play:
             raise Refusal("短休的时候才能用生命骰。")
         if not hero.hit_dice_left:
             raise Refusal("生命骰用完了，长休后会恢复一些。")
-        if hero.hp >= hero.max_hp:
+        if hero.hp >= self._top(hero):
             raise Refusal("生命是满的，不用花。")
         hero.hit_dice_left -= 1
         self._heal(hero, max(0, roll_amount(Amount(((1, hero.hit_die),), hero.modifier("con")), self.dice).total), "生命骰")
@@ -963,7 +983,13 @@ class Play:
         if not 0 <= level <= 6:
             raise Refusal("力竭是 0 到 6 级。")
         hero.exhaustion = level
-        self.note("fight", f"{hero.name}的力竭是 {level} 级。" if level else f"{hero.name}缓过来了。", who=hero.who)
+        hero.hp = min(hero.hp, self._top(hero))
+        if self.table.edition == "2014":
+            costs = "，".join(TIRED_2014[1:level + 1])
+        else:
+            costs = f"掷 d20 都减 {level * 2}，速度少 {level * 5} 尺"
+        self.note("fight", f"{hero.name}的力竭是 {level} 级" + (f"：{costs}。" if level < 6 else "。") if level else f"{hero.name}缓过来了。",
+                  who=hero.who)
         if level == 6:
             self._die(hero, "耗尽了力气")
 

@@ -320,6 +320,60 @@ def test_one_player_cannot_roll_for_another() -> None:
         play.answer(play.table.asks[0].ask_id, hero_id=two.who)
 
 
+def test_a_beaten_foe_can_be_taken_alive() -> None:
+    hero = fighter()
+    play = brawl(hero)
+    foe = play.table.foes[0]
+    with pytest.raises(Refusal, match="活口"):
+        play.spare(foe.foe_id)
+    _strike(play, 15, 8)
+    assert foe.hp == 0
+    play.spare(foe.foe_id)
+    assert foe.captive and foe.has("昏迷") and told(play) == ["哥布林只是昏过去了，还有气。"]
+    for _ in range(3):  # It takes no turns.
+        play.next_turn()
+        assert play.table.fight.current == hero.who
+    play.end_fight()
+    assert play.table.foes == [foe] and play.table.fight_xp == foe.kind.xp
+    with pytest.raises(Refusal, match="没有敌人"):
+        play.start_fight()
+    play.bring("狼")
+    falls(play, 10)
+    play.start_fight()
+    play.end_fight()
+    assert play.table.fight_xp == 0, "the prisoner was already counted"
+    play.adjust(foe.who, "heal", "3")
+    assert not foe.captive and foe.fights and not foe.has("昏迷")
+
+
+def test_deep_exhaustion_in_the_older_rules() -> None:
+    hero = fighter()
+    play = brawl(hero)
+    play.tire(hero.who, 4)
+    assert hero.hp == hero.max_hp // 2 and "生命上限减半" in told(play)[0]
+    play.adjust(hero.who, "heal", "99")
+    assert hero.hp == hero.max_hp // 2
+    hero.hp, hero.fate = 0, "dying"
+    play.next_turn(), play.next_turn()
+    falls(play, 18, 3)  # A death save is a saving throw, so the worse die counts.
+    play.answer(next(ask for ask in play.table.asks if ask.kind == "death").ask_id)
+    assert hero.death_fails == 1
+    play.end_fight()
+    play.rest("long")
+    assert hero.exhaustion == 3 and hero.hp == hero.max_hp
+
+
+@pytest.mark.parametrize(("edition", "dc"), [("2014", 40), ("2024", 30)])
+def test_a_huge_blow_and_concentration(edition: str, dc: int) -> None:
+    hero = cleric()
+    play = brawl(hero)
+    play.table.edition = edition  # type: ignore[assignment]
+    hero.max_hp = hero.hp = 200
+    play.cast(hero.who, _spell(hero, "祝福术"))
+    play.adjust(hero.who, "hurt", "80")
+    assert play.table.asks[-1].dc == dc
+
+
 def test_exhaustion_follows_the_edition() -> None:
     hero = fighter()
     hero.exhaustion = 1

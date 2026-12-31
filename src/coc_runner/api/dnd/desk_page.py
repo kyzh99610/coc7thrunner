@@ -202,11 +202,13 @@ def _fight(table: Table, forms: Forms) -> str:
     elif current:
         spent = "、".join(fight.spent)
         body += f'<p>等{e(current.name)}行动。{f"用过{e(spent)}。" if spent else ""}</p>'
-    standing = any(foe.hp and not foe.friendly for foe in table.foes)
+    standing = any(foe.fights for foe in table.foes)
     if not standing:
         body += '<p class="notice">敌人都倒下了。</p>'
     end = forms("fight-end", "", "打完了", look="" if not standing else "ghost", css="toolbar", confirm="" if not standing else "再点一次就停手")
     body += f'<div class="toolbar">{forms("next", "", "下一个", css="toolbar", look="" if standing else "secondary")}{end}</div>'
+    if fallen := [(foe.foe_id, foe.name) for foe in table.foes if not foe.hp and not foe.friendly]:
+        body += more("留个活口", forms("spare", pick("foe_id", "谁只是昏过去了", fallen), "他还有气", look="secondary"))
     body += more("改生命、加状态", _adjust(table, forms))
     return card(f"第 {fight.round} 轮{f' · {current.name}的回合' if current else ''}", body, css="fight fight-now", anchor="fight")
 
@@ -248,7 +250,7 @@ def _foes(table: Table, forms: Forms) -> str:
     add = forms("foe-add", '<div class="field-grid">' + pick("kind", "什么", kinds) + count("count", "几个", 1, low=1, high=20)
                 + pick("side", "站在哪边", (("foe", "敌人"), ("friend", "帮手"))) + "</div>" + tick("hidden", "先藏着，玩家还没发现"), "放上来")
     start = ""
-    if not table.fight and any(foe.hp and not foe.friendly for foe in table.foes):
+    if not table.fight and any(foe.fights for foe in table.foes):
         everyone = [*_people(table), *((foe.foe_id, foe.name) for foe in table.foes if foe.hp)]
         start = forms("fight-start", more("有人被突袭", ticks("surprised_", "谁没有防备", everyone)), "开打，掷先攻", look="large")
     return (card("场上的", (rows or '<p class="empty">现在没有别人。</p>') + start) + card("放一个上来", add)

@@ -243,10 +243,15 @@ class Foe(Creature):
     kind: FoeKind
     friendly: bool = False
     hidden: bool = False  # the players have not noticed it yet
+    captive: bool = False  # knocked out rather than killed
 
     @property
     def who(self) -> str:
         return self.foe_id
+
+    @property
+    def fights(self) -> bool:
+        return bool(self.hp) and not self.friendly and not self.captive
 
     def save_bonus(self, ability: str) -> int:
         return self.kind.saves.get(ability, self.modifier(ability))

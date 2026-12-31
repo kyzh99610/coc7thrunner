@@ -244,6 +244,7 @@ DESK_ACTIONS: Mapping[str, Action] = {
     "foe-change": Action(_foe_change, "改了敌人的数字", "foes"),
     "foe-remove": Action(lambda play, form: play.remove_foe(form.get("foe_id", "")), "拿走了敌人", "foes"),
     "foe-attack": Action(_foe_attack, "敌人攻击"),
+    "spare": Action(lambda play, form: play.spare(form.get("foe_id", "")), "留了活口", "fight"),
     "kind-add": Action(_kind_add, "写了一种怪物", "foes"),
     "fight-start": Action(lambda play, form: play.start_fight(surprised=picked(form, "surprised_")), "开打", "fight"),
     "fight-rest": Action(lambda play, form: play.roll_for_the_rest(), "替大家掷先攻", "fight"),

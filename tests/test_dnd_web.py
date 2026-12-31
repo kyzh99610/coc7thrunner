@@ -76,7 +76,7 @@ def test_every_button_that_exists_can_be_found_on_some_page(settings: Settings) 
 
         def fight(play: Play) -> None:
             play.table.asks = []
-            play.bring("土匪", 2)
+            play.bring("土匪", 3)
             play.start_fight()
 
         _change(evening, fight)
@@ -86,7 +86,8 @@ def test_every_button_that_exists_can_be_found_on_some_page(settings: Settings) 
             dm |= _offered(evening.desk())
             player |= _offered(evening.own(one))
             evening.dm.press("/do/next")
-        _change(evening, lambda play: (play.adjust(one, "hurt", "3"), play.adjust(two, "hurt", "99")))
+        _change(evening, lambda play: (play.adjust(one, "hurt", "3"), play.adjust(two, "hurt", "99"),
+                                       play.adjust(play.table.foes[1].who, "hurt", "99")))
         dm |= _offered(evening.desk())
 
         def after(play: Play) -> None:
