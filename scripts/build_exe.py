@@ -70,7 +70,7 @@ def add_licenses(folder: Path) -> None:
 
 def pack(folder: Path) -> Path:
     """A zip that unpacks to one folder. Its own name is plain letters: GitHub drops the others."""
-    target = ROOT / "build-artifacts" / f"coc7thrunner-{metadata.version('coc-runner')}-windows.zip"
+    target = ROOT / "build-artifacts" / f"paotuanzhuo-{metadata.version('coc-runner')}-windows.zip"
     with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=9) as archive:
         for path in sorted(folder.rglob("*")):
             if path.is_file():
