@@ -41,7 +41,14 @@ def _hides_something(session: SessionState, scene: ScenarioScene) -> bool:
 
 
 def _awaits_a_decision(session: SessionState, scene: ScenarioScene) -> bool:
-    return any(beat.keeper_outcome and beat.keeper_outcome.scene_id == scene.scene_id for beat in _undecided(session))
+    """Something to hope for is settled there. Nobody stands about waiting to fail."""
+    return any(beat.keeper_outcome and beat.keeper_outcome.scene_id == scene.scene_id and _worth_hoping_for(session, beat) for beat in _undecided(session))
+
+
+def _shut(session: SessionState) -> list[ScenarioScene]:
+    """Places this Keeper may open and has not yet, in the order of the module. A place behind clues stays shut until they are found."""
+    return [scene for scene in session.scenario.scenes if scene.visibility_scope == VisibilityScope.PUBLIC and scene.entry_policy == "keeper"
+            and scene.scene_id != session.current_scene.scene_id and not _open(session, scene)]
 
 
 def exits(session: SessionState) -> list[ScenarioScene]:
@@ -49,13 +56,14 @@ def exits(session: SessionState) -> list[ScenarioScene]:
     here = session.current_scene.scene_id
     others = [scene for scene in session.scenario.scenes if scene.scene_id != here and scene.visibility_scope == VisibilityScope.PUBLIC]
     free = [scene for scene in others if _open(session, scene)]
-    standing = next((scene for scene in session.scenario.scenes if scene.scene_id == here), None)
-    if any(_hides_something(session, scene) or _awaits_a_decision(session, scene) for scene in [*free, *([standing] if standing else [])]):
+    known = [scene for scene in session.scenario.scenes if scene.scene_id == here or scene in free]
+    if any(_hides_something(session, scene) for scene in known):
         return free
-    # "The Keeper decides" is this Keeper's call; a place behind clues stays shut until they are found.
-    shut = [scene for scene in others if scene not in free and scene.entry_policy == "keeper"
-            and (_hides_something(session, scene) or _awaits_a_decision(session, scene))]
-    return [*free, *shut[:1]]
+    shut = _shut(session)
+    more = [scene for scene in shut if _hides_something(session, scene)]
+    if not more and not any(_awaits_a_decision(session, scene) for scene in known):
+        more = [scene for scene in shut if _awaits_a_decision(session, scene)]
+    return [*free, *more[:1]]
 
 
 def worn_out(session: SessionState, scene: ScenarioScene) -> bool:
@@ -102,13 +110,30 @@ def _pairs(text: str) -> set[str]:
     return {plain[index:index + 2] for index in range(len(plain) - 1)}
 
 
+_LEFT_UNDONE = re.compile("未能|未|没能|没有|没|无法|不能")  # “没能拦住他” is nothing anybody sets out to do, and the words are those of trying to.
+
+
+def _pairs_of(*texts: str) -> set[str]:
+    return set().union(*map(_pairs, texts))
+
+
+def _speaks_of(session: SessionState, said: str, beat: ScenarioBeat) -> bool:
+    """The players mean this very deed. Naming the place or a person is not enough, and nobody fails by a slip of the tongue."""
+    names = _pairs_of(session.scenario.title, *(scene.title for scene in session.scenario.scenes), *(npc.name for npc in session.scenario.npcs))
+    deed = {pair for pair in _pairs(beat.title) - names if "的" not in pair}
+    if _worth_hoping_for(session, beat):
+        return len(deed & _pairs(said)) >= 2
+    return not _LEFT_UNDONE.match(beat.title) and len(deed & _pairs(said)) >= max(2, round(.4 * len(deed)))
+
+
 def decisions_here(session: SessionState, said: str = "") -> list[ScenarioBeat]:
     """What could be settled in this place: once the case is clear, or as soon as the players themselves bring it up."""
     here = session.current_scene.scene_id
     witnesses = present_investigators_at_scene(session, here)
-    clear = not any(lead.clue.core_clue_flag and (lead.here or lead.places) for lead in unseen(session))
+    clear = not any(lead.clue.core_clue_flag and (lead.here or lead.places) for lead in unseen(session)) and not any(
+        _hides_something(session, scene) for scene in _shut(session))  # Half the module unseen is no clear case.
     return [beat for beat in _undecided(session)
-            if (clear and _worth_hoping_for(session, beat) or len(_pairs(beat.title) & _pairs(said)) >= 2)
+            if (clear and _worth_hoping_for(session, beat) or _speaks_of(session, said, beat))
             and (not (outcome := beat.keeper_outcome) or (outcome.scene_id == here and witnesses and not (
                 set(outcome.required_evidence_clue_ids) - keeper_outcome_evidence_sources(session, outcome, witnesses).keys())))]
 

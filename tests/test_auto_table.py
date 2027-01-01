@@ -507,3 +507,43 @@ def test_a_telling_that_breaks_off_ends_with_its_last_whole_sentence() -> None:
 def test_nothing_hangs_in_the_air_when_a_sentence_is_taken_out() -> None:
     assert words.mended(["他深吸一口气，开口了：", "\n", "\n", "说完他看了一眼窗外。"]) == "他深吸一口气，开口了。\n说完他看了一眼窗外。"
     assert words.mended([]) == "" and words.mended(["门开了。", "里面没有人。"]) == "门开了。里面没有人。"
+
+
+def _own_module(client: TestClient, **changes: Any) -> str:
+    """Three places of which only the first is open, and ways to fail that can be had at the door."""
+    def clue(key: int, scene: int, title: str) -> dict[str, Any]:
+        return {"key": key, "title": title, "text": f"{title}上写着一个日子。", "core_clue_flag": False, "primary_scene": scene, "primary_method": "找一找"}
+
+    draft = {
+        "title": "磨坊的账", "hook": "磨坊主请你们来看看账。", "keeper_truth": "账是假的。",
+        "scenes": [{"key": key, "title": title, "summary": f"{title}里很暗。", "objective": "看看。", "keeper_notes": "", "known_at_start": False,
+                    "entry_policy": "open" if key == 1 else "keeper"} for key, title in enumerate(("前厅", "阁楼", "地窖"), 1)],
+        "clues": [clue(1, 1, "旧账本"), clue(2, 2, "铁皮匣"), clue(3, 3, "湿斗篷")],
+        "npcs": [{"key": 1, "name": "顾三", "role": "磨坊主", "motive": "想知道真相。", "boundary": "没有。", "initial_scene": 1}],
+        "keeper_outcomes": [{"key": 1, "scene": 1, "title": "放任磨坊主逃走", "keeper_note": "真的放了。"},
+                            {"key": 2, "scene": 1, "title": "当面撕毁假账", "keeper_note": "真的撕了。"}],
+        "endings": [{"key": 1, "title": "人跑了", "outcome": "failed", "epilogue": "他跑了。", "required_outcomes": [1], "required_clues": []},
+                    {"key": 2, "title": "账清了", "outcome": "resolved", "epilogue": "账清了。", "required_outcomes": [2], "required_clues": []}], **changes}
+    keeper = Seat(client, "主持人")
+    keeper.open("/app/scenarios/workcopies")
+    here = {"origin": "http://testserver"}
+    keeper._look(client.post("/app/scenarios/import", headers=here, files={
+        "scenario_file": ("own.json", json.dumps({"format": "coc-original-scenario/v1", **draft}, ensure_ascii=False).encode(), "application/json")}))
+    keeper._look(client.post("/app/scenarios/workcopies/save", headers=here, data=keeper.page.form("/app/scenarios/preview").filled()))
+    return f"draft:{re.findall(r'name=.workcopy_id.[^>]*value=.([^\"]+).', keeper.page.html)[0]}"
+
+
+def test_a_way_to_fail_at_the_door_neither_keeps_them_there_nor_ends_it_early(app) -> None:
+    _, session_id = _open_table(app, _own_module(app), 2)
+    now = _saved(app, session_id)
+    assert not auto_table.decisions_here(now), "two of the three places have not been seen yet"
+    assert not auto_table.decisions_here(now, "我去前厅看看磨坊主顾三。"), "naming a person is not letting him go"
+    assert [beat.title for beat in auto_table.decisions_here(now, "算了，放任他逃走吧。")] == ["放任磨坊主逃走"]
+    assert [beat.title for beat in auto_table.decisions_here(now, "我当面把假账撕毁。")] == ["当面撕毁假账"]
+    beat = next(beat for beat in now.scenario.beats if beat.title == "放任磨坊主逃走")
+    beat.title = "没能拦住逃走的磨坊主"
+    assert not auto_table.decisions_here(now, "拦住他，别让磨坊主逃走！")
+    _play(_seat(app, session_id), session_id, StandIn(2, picks=lambda key, choices: "" if key == "decision" and "放任磨坊主逃走" in choices else None))
+    now = _saved(app, session_id)
+    assert now.scenario_resolution.conclusion_title == "账清了"
+    assert all(now.canonical_state.scene_runtime[scene.scene_id].entry_count for scene in now.scenario.scenes), "every place was opened, one after the other"
