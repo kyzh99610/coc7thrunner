@@ -15,7 +15,7 @@ from pydantic import Field, ValidationError
 from coc_runner.application.auto_table_words import sentences, tidy
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
 )
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -384,7 +384,7 @@ class ScenarioReader(Reader):
             core = one.important and bool(other and other != scene and way and way != how and one.if_failed.strip())
             helped += core
             rows.append({"key": key, "title": cut_to(clue.title, 60), "text": cut_to(clue.text, 600), "core_clue_flag": core, "primary_scene": scene, "primary_method": how,
-                         **({"alternate_scene": other, "alternate_method": way, "fail_forward": cut_to(one.if_failed, 300)} if core else {})})
+                         **({"alternate_scene": other, "alternate_method": way, "fail_forward": cut_to(missed(one.if_failed.strip()), 300) or "这里没看出更多，得换个地方打听。"} if core else {})})
         if not rows:
             rows = [{"key": 1, "title": "第一条线索", "text": "（没读出线索，自己写一条。）", "core_clue_flag": False, "primary_scene": 1, "primary_method": "在这里找一找"}]
             self._remarks.append("没读出线索。")

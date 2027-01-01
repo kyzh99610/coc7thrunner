@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
-from coc_runner.application.reading_notes import worth_noting
+from coc_runner.application.reading_notes import missed, worth_noting
 from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _Person, _nobody_finds, _public, as_found, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
@@ -339,6 +339,14 @@ def test_a_stranger_who_gets_a_name_later_is_one_person_and_one_ending_is_the_be
     names = [person.name for person in read.draft.npcs]
     assert "神秘男子" not in names and any("老魏" in name for name in names)
     assert [ending.outcome for ending in read.draft.endings].count("resolved") == 1 and any("当作最好的一种" in one for one in read.remarks)
+
+
+def test_failing_does_not_say_what_was_missed() -> None:
+    assert missed("烟囱像是被碎石堵死了，或者你们没注意到那隐蔽的入口，只能另寻他路。") == "烟囱像是被碎石堵死了，只能另寻他路。"
+    assert missed("你们没注意到护符，或者只当它是一块普通的饰品，错过了这份纪念。") == ""
+    assert missed("虽然没找到黏液，但医生会告诉你这里最近收治了不少人。") == "医生会告诉你这里最近收治了不少人。"
+    assert missed("你们未能察觉埋伏，大门打开后，六只巨鼠涌了出来。") == "大门打开后，六只巨鼠涌了出来。"
+    assert missed("脚下一滑，你们摔在底部。包扎花了些时间。") == "脚下一滑，你们摔在底部。包扎花了些时间。"
 
 
 def test_a_title_and_a_first_name_are_enough_to_know_somebody_again() -> None:

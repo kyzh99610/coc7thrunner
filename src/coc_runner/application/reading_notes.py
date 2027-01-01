@@ -127,3 +127,22 @@ class Reader:
             if not result.unusable:
                 raise LocalTurnDraftUnavailable(result.error_message or "本地 AI 现在用不了。")
         return None
+
+
+_UNSEEN = re.compile("(?:没|未)(?:有|能)?(?:够|能)?(?:发现|察觉|(?:注意|找|看|意识|认|听|分辨)(?:到|出|清|见))|错过|忽略了")
+
+
+def missed(text: str) -> str:
+    """What failing looks like to whoever failed. “You do not notice the hidden door” tells them there is one."""
+    kept: list[str] = []
+    for sentence in re.findall("[^。！？]+[。！？]?", text):
+        parts, left, gone = re.findall("[^，；]+[，；]?", sentence), [], False
+        for part in parts:
+            if _UNSEEN.search(part):
+                gone = True
+            elif not (gone and re.match("或者|只当|只能把|以为|误以为|还以为", part)):
+                left.append(re.sub("^(?:但是?|不过|却|然而)", "", part) if gone else part)
+                gone = False
+        if left:
+            kept.append(re.sub("[，；。！？]$", "", "".join(left)) + "。")
+    return "".join(kept)

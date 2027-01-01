@@ -16,7 +16,7 @@ from pydantic import Field
 from coc_runner.application.auto_table_words import sentences
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
 )
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.models import Adventure, Ending, Exit, FoeGroup, FoeKind, Person, Reward, Scene, SceneCheck
@@ -320,7 +320,7 @@ class AdventureReader(Reader):
                 made[place].append(SceneCheck(
                     what=_SKILLS.get(skill, "perception"), when=cut_to(re.sub("(?:的时候|时)$", "", plain(next((said for said in (one.when, note.how) if said.strip() and "检定" not in said), note.title))), 60), passed=passed,
                     dc=(note.dc if 5 <= note.dc <= 25 else _HARD.get(one.how_hard, 13)) if skill else 5,
-                    failed=(plain(one.failed.strip()) or "这一下没看出什么。") if skill else passed))  # What anybody would notice is never missed.
+                    failed=(plain(missed(one.failed.strip())) or "这一下没看出什么。") if skill else passed))  # What anybody would notice is never missed.
         return made
 
     def _sort_foes(self, homes: dict[str, str]) -> tuple[dict[str, dict[str, int]], dict[str, FoeKind]]:
@@ -365,7 +365,7 @@ class AdventureReader(Reader):
             group, hard = fitting([(kinds[name], count) for name, count in fights.get(place.name, {}).items()], level)
             grim += [place.name] if hard else []
             inside = [f"{one.name}：{cut_to(next(filter(None, one.seen), ''), 80)}" for one in known[1:] if any(one.seen)]
-            rewards = [Reward(where=cut_to(one.where, 60) or "在这里", items=[part.strip()[:60] for part in re.split("[、，,；;]", one.what) if part.strip()][:6], gold=min(one.gold, 9999))
+            rewards = [Reward(where=cut_to(one.where, 60) or "在这里", items=[part.strip()[:60] for part in re.split("[、，,；;]", one.what) if part.strip() and not re.fullmatch("无|没有|暂无|未知|不明", part.strip())][:6], gold=min(one.gold, 9999))
                        for one in self._loot if homes.get(find_name(one.place, homes)) == place.name]
             scenes.append(Scene(
                 scene_id=ids[place.name], title=place.name[:40], read_aloud=cut_to(plain(first_look([text for one in known[:1] for text in one.seen])), 500) or f"你们来到了{place.name}。",
@@ -419,9 +419,9 @@ def plain(text: str) -> str:
 
 
 def _once(rewards: list[Reward]) -> list[Reward]:
-    """The same chest, read about twice."""
+    """The same chest, read about twice. And none with nothing in it."""
     kept: list[Reward] = []
     for one in rewards:
-        if not any(set(one.items) & set(old.items) or one.gold and one.gold == old.gold for old in kept):
+        if (one.items or one.gold) and not any(set(one.items) & set(old.items) or one.gold and one.gold == old.gold for old in kept):
             kept.append(one)
     return kept
