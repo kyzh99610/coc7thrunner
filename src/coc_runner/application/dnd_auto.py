@@ -301,7 +301,7 @@ class DndAutoService:
                 raise Refusal("刚才说的话变了。")
             for name, one in ruling.rulings.items():
                 check = offered.checks.get(one.finds)
-                if one.roll != words.NO_ROLL or check:
+                if one.roll != words.NO_ROLL or check and not check.sure:
                     play.ask([called[name]], what=check.what if check else _SKILL_KEYS[one.roll], dc=check.dc if check else words.HARD[one.hard], check_id=check.check_id if check else "")
         self.tables.change(table.table_id, act, label="AI 主持人要检定")
         self._rulings.setdefault(table.table_id, {})[tuple(deed.deed_id for deed in batch)] = ruling
@@ -315,8 +315,8 @@ class DndAutoService:
                 continue
             one = ruling.rulings.get(hero.name) or HeroRuling()
             check = offered.checks.get(one.finds)
-            result = next((each for each in reversed(table.results) if each.hero_id == hero.hero_id), None) if check or one.roll != words.NO_ROLL else None
-            good = result is not None and bool(result.good)
+            result = next((each for each in reversed(table.results) if each.hero_id == hero.hero_id), None) if check and not check.sure or one.roll != words.NO_ROLL else None
+            good = check is not None and check.sure or result is not None and bool(result.good)
             if check and good:
                 found.append(check)
             told.append(Told(hero.hero_id, hero.name, " ".join(deed.text for deed in mine),

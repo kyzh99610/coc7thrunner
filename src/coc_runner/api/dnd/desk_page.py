@@ -190,9 +190,9 @@ def _here(table: Table, forms: Forms) -> str:
                      hidden={"what": one.what, "dc": one.dc, "reason": one.when, "check_id": one.check_id, "passed": "1", "text": one.passed})
 
     checks = "".join(
-        f'<div class="keeper-prompt"><p><b>{e(check_name(one.what))} DC {one.dc}</b>　{e(one.when)} {tag("已经知道了", "success") if one.check_id in table.done_checks else ""}</p>'
-        + (f'<p class="helper">过了：{e(one.passed)}</p>' if one.passed else "") + (f'<p class="helper">没过：{e(one.failed)}</p>' if one.failed else "")
-        + (ask_for(one) if people else "") + "</div>" for one in scene.checks)
+        f'<div class="keeper-prompt"><p><b>{"不用掷" if one.sure else f"{e(check_name(one.what))} DC {one.dc}"}</b>　{e(one.when)} {tag("已经知道了", "success") if one.check_id in table.done_checks else ""}</p>'
+        + (f'<p class="helper">过了：{e(one.passed)}</p>' if one.passed else "") + (f'<p class="helper">没过：{e(one.failed)}</p>' if one.failed and not one.sure else "")
+        + (forms("tell", "", "说给大家听", hidden={"check_id": one.check_id, "passed": "1", "text": one.passed}, look="secondary") if one.sure else ask_for(one) if people else "") + "</div>" for one in scene.checks)
     foes = ""
     if scene.foes:
         groups = "、".join(f"{one.kind} ×{one.count(len(names))}" for one in scene.foes)

@@ -292,7 +292,7 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
     public = not any(deed.private for deed in deeds)
     context = {
         "place": _place(table), "people": _people(table, "".join(deed.text for deed in deeds)),
-        "can_be_found": [{"title": title, "roll": check_name(one.what), "text": cut(one.passed, 200)} for title, one in offered.checks.items()][:8],
+        "can_be_found": [{"title": title, "roll": "不用掷" if one.sure else check_name(one.what), "text": cut(one.passed, 200)} for title, one in offered.checks.items()][:8],
         "ways": _ways(table, offered),
         "foes": _foes(table, offered), **({"fight_note": cut(table.scene.fight_note, 300)} if offered.fight and table.scene.fight_note else {}),
         "rewards": list(offered.rewards), "party": [f"{hero.name}，{health(hero)}" for hero in table.heroes],

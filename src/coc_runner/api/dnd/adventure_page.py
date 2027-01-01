@@ -33,7 +33,7 @@ def _scene(table: Table, scene: Scene, forms: Forms) -> str:
     here = scene.scene_id == table.scene_id
     fixed = {"scene_id": scene.scene_id}
     drop = lambda what, key: forms("scene-drop", "", "去掉", hidden={**fixed, "what": what, "key": key}, look="ghost", css="toolbar")  # noqa: E731
-    checks = "".join(f"<li>{e(one.when or check_name(one.what))}：{e(check_name(one.what))} DC {one.dc}{f'。过了：{e(one.passed)}' if one.passed else ''}{drop('check', one.check_id)}</li>" for one in scene.checks)
+    checks = "".join(f"<li>{e(one.when or check_name(one.what))}：{"不用掷" if one.sure else f"{e(check_name(one.what))} DC {one.dc}"}{f'。过了：{e(one.passed)}' if one.passed else ''}{drop('check', one.check_id)}</li>" for one in scene.checks)
     foes = "".join(f"<li>{e(one.kind)}：{one.base} 个，每位玩家再加 {one.per_hero:g} 个{drop('foe', one.kind)}</li>" for one in scene.foes)
     rewards = "".join(f"<li>{e(one.where)}：{e('、'.join(one.items))}{f' {one.gold} 金币' if one.gold else ''}{drop('reward', one.reward_id)}</li>" for one in scene.rewards)
     exits = "".join(f"<li>去{e(target.title)}{f'：{e(one.how)}' if one.how else ''}{drop('exit', one.to)}</li>" for one in scene.exits if (target := table.adventure.scene(one.to)))

@@ -10,6 +10,12 @@ from coc_runner.domain.models import SessionEvent, SessionState
 
 TABLE_TALK = "table_talk"
 _ASKS = re.compile(r"[?？]|[吗么呢嘛不][。.…~～！!]*$|什么|怎么|哪|谁|多少|几[个层点人次天把]|能不能|可不可以|有没有|是不是|主持|(?i:\bkp\b|\bdm\b|\bgm\b)|守秘人|求|想问|请问")
+# Nobody's investigator does any of this, brackets or not. “嗯” and “好” may be somebody agreeing to go, so they are left alone.
+_NOT_A_DEED = re.compile(
+    r"[\s哈呵嘿嘻啊额呃哦噢喔唉诶欸艹草6wW.。…?？!！~～、,，]+|(?:笑死|笑死我了|牛|牛逼|绝了|好家伙|离谱|无语|救命|\+1|233+|666+|hhh+|lol)[\s哈。.…!！~～]*"
+    r"|(?:大家)?(?:等我?(?:一下|下|一会儿?|会儿?)|稍等(?:一下|下)?|马上回来|(?:我)?回来了|暂离|挂机|(?:我|刚才?|好像|又)*(?:掉线|断网|卡|断线)了?|打错字?了|手滑了?|发错了?|撤回|在吗|有人吗|人呢|到谁了|该谁了|轮到谁了?)[。.…!！?？~～]*"
+    r"|(?:大家|你们)?(?:先)?(?:等我?(?:一下|下|一会儿?|会儿?)?|稍等)[，, ]?(?:我)?(?:先|得|要)?(?:去)?(?:上个?厕所|上个?洗手间|接个?电话|拿个?外卖|拿个?快递|倒杯水|喝口水|吃个?饭|充个?电)[^，。]{0,4}[。.…!！~～]*", re.I)
+_TO_THE_KEEPER = re.compile(r"@?(?:kp|dm|gm|主持人?|守秘人|城主)[，, 、]?\s*[^：:\n]{2,60}?(?:[?？]|[吗呢么]|哪(?:里|儿)?|谁|多少|什么(?:技能|东西|意思|线索)?)[。.…~～?？]*", re.I)
 
 
 class TableTalkRequest(BaseModel):
@@ -21,8 +27,12 @@ class TableTalkRequest(BaseModel):
 
 
 def only_talk(written: str) -> str:
-    """What stands in the brackets if all of it does, the way players have always marked what their character does not say. Otherwise nothing."""
+    """What stands in the brackets if all of it does, the way players have always marked what their character does not say. Otherwise nothing.
+
+    Laughter, “back in a minute” and “KP, where are we?” need no brackets."""
     text = written.strip()
+    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text):
+        return text
     if not text.startswith(("（", "(")):
         return ""
     depth, last = 0, len(text) - 1

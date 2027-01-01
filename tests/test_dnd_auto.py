@@ -17,7 +17,7 @@ from coc_runner.dnd import tactics
 from coc_runner.dnd.adventures import built_in
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.cards import ready_made
-from coc_runner.dnd.models import Adventure, Ending, Exit, Scene, Sitting, Table
+from coc_runner.dnd.models import Adventure, Ending, Exit, Scene, SceneCheck, Sitting, Table
 from coc_runner.dnd.service import DndService
 from coc_runner.main import create_app
 from tests.dnd_party import brawl, fighter, room, wizard
@@ -198,6 +198,20 @@ def test_bluffing_the_dungeon_master_gets_a_hero_nowhere(tables) -> None:
         table = tables.table(table_id)
         assert any(answer in one.text and one.who != person.hero_id for one in table.log[-4:]), [one.text for one in table.log[-4:]]
     assert len(model.asked) == asked and table.done_checks == done and not table.fight
+
+
+def test_what_nobody_can_miss_is_told_without_a_roll(tables) -> None:
+    thanks = "侏儒们送上一枚发条护符，谢谢你们。"
+    cellar = Adventure(title="地窖", endings=[], scenes=[Scene(scene_id="a", title="地窖", read_aloud="空空的地窖。", checks=[SceneCheck(what="perception", dc=5, when="跟侏儒道别", passed=thanks, failed=thanks)])])
+    table = tables.create(adventure=cellar, title="", players=["甲"], ready=True, level=1)
+    auto, table_id = DndAutoService(tables), table.table_id
+    auto.seat(table_id, dm=True, seats=[])
+    tables.change(table_id, lambda play: play.start(), label="开场")
+    model = StandIn(3, picks=lambda key, choices: choices[-1] if key == "finds" else {"roll": words.NO_ROLL, "fight": "否", "rest": "不休息", "ending": ""}.get(key))
+    tables.change(table_id, lambda play: play.declare(table.heroes[0].hero_id, "我跟侏儒们道别。"), label="说话")
+    _play(auto, table_id, model, steps=12)
+    now = tables.table(table_id)
+    assert now.done_checks == [cellar.scenes[0].checks[0].check_id] and thanks in now.log[-1].text and not any(one.kind == "roll" for one in now.log)
 
 
 def test_nobody_is_led_away_while_being_told_that_it_is_not_so(tables) -> None:
