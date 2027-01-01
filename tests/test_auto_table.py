@@ -496,6 +496,7 @@ def test_a_telling_that_breaks_off_ends_with_its_last_whole_sentence() -> None:
     assert words.whole("相框的玻璃裂了。翻过来，背面用钢笔写着") == "相框的玻璃裂了。"
     assert words.whole("信纸一碎就散，落款只认得出") == "信纸一碎就散。"
     assert words.whole("汤芸听见") == "" and words.whole("门开着") == "门开着。"
+    assert words.whole("他说：「明天再来。」") == words.whole("他说：「明天再来。") == "他说：“明天再来。”"
     assert words.whole("他说：“明天再来。”") == words.whole("他说：“明天再来。") == "他说：“明天再来。”"
     assert words.whole("边缘磨得很亮，说明 từng 被人拿在手里。") == "边缘磨得很亮，说明被人拿在手里。"
     assert words.whole("有人 recently 翻动过其中几本。") == "有人翻动过其中几本。"

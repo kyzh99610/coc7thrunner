@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from coc_runner.application.auto_table_words import NO_CHANGE, cut, mended, sentences, tempers
+from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, sentences, tempers
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Hero, Person, Result, Reward, Scene, SceneCheck, Table
@@ -200,7 +200,7 @@ def _recently(table: Table, heard_by: Sequence[str], most: int) -> list[str]:
     called = {hero.hero_id: hero.name for hero in table.heroes}
     told = [(f"{called[one.who]}：" if one.who in called and one.kind == "deed" else "") + one.text for one in table.log
             if one.kind in {"say", "deed", "scene"} and one.text and (one.only is None or set(heard_by) <= set(one.only))]
-    return [cut(text, 260) for text in told[-most:]]
+    return [for_model(cut(text, 260)) for text in told[-most:]]
 
 
 def _foes(table: Table, offered: Offers) -> list[str]:
@@ -225,7 +225,7 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
         "foes": _foes(table, offered), **({"fight_note": cut(table.scene.fight_note, 300)} if offered.fight and table.scene.fight_note else {}),
         "rewards": list(offered.rewards), "party": [f"{hero.name}，{health(hero)}" for hero in table.heroes],
         "recently": _recently(table, [deed.hero_id for deed in deeds], 7),
-        "actions": [{"who": called[deed.hero_id], "does": cut(deed.text, 300)} for deed in deeds],
+        "actions": [{"who": called[deed.hero_id], "does": for_model(cut(deed.text, 300))} for deed in deeds],
         **({"endings": [{"title": one.title, "about": cut(one.text, 160)} for one in table.adventure.endings]} if offered.endings else {}),
         **({"pace": pace} if pace else {}),
     }
@@ -258,7 +258,7 @@ class Told:
 def telling_context(table: Table, told: Sequence[Told], *, then: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     context = {
         "place": _place(table), "people": _people(table, "".join(one.does for one in told)), "ways": _ways(table, offers(table)), "recently": _recently(table, [one.hero_id for one in told], 5),
-        "actions": [{"who": one.name, "does": cut(one.does, 300), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),
+        "actions": [{"who": one.name, "does": for_model(cut(one.does, 300)), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),
                      **({"goes_wrong": cut(one.missed, 200)} if one.missed else {})} for one in told],
         **({"then": dict(then)} if then else {}),
     }

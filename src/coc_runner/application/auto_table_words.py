@@ -232,9 +232,14 @@ def _met(session: SessionState, npc: ScenarioNPC, actors: Sequence[str]) -> bool
     return bool(runtime and runtime.known_to_investigators and (not runtime.visible_to or set(actors) <= set(runtime.visible_to)))
 
 
+def for_model(text: str) -> str:
+    """Speech the way the prompts ask for it. Asked for “”, a model writes a plain quotation mark one time in ten, and that ends its answer."""
+    return text.replace("“", "「").replace("”", "」")
+
+
 def tidy(text: str) -> str:
     """Speech in the quotation marks the rest of the table uses, and no sentence that breaks off."""
-    text = re.sub(r"[‘'「『]([^‘’'「」『』\n]+)[’'」』]", r"“\1”", text)
+    text = re.sub(r"[‘'『]([^‘’'『』\n]+)[’'』]", r"“\1”", text.replace("「", "“").replace("」", "”"))
     return _finished(re.sub(r'"([^"\n]+)"', r"“\1”", text).strip())
 
 
@@ -318,7 +323,7 @@ def told_lately(session: SessionState, sources: Sequence[AuthoritativeAction], m
     now = {source.canonical_event_id for source in sources}
     seen = [event for event in session.timeline if event.event_id not in now and all(
         event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
-    return _spoken(seen, most)
+    return [for_model(text) for text in _spoken(seen, most)]
 
 
 def _known(session: SessionState, sources: Sequence[AuthoritativeAction]) -> list[ScenarioClue]:
@@ -370,7 +375,7 @@ def ruling_context(
         "may_enter": [_person(session, npc) for npc in offered.entering.values()][:3],
         "known": [{"title": clue.title, "text": cut(clue.text, 120)} for clue in _known(session, sources)][-8:],
         "recently": told_lately(session, sources, 6),
-        "actions": [{"who": called[source.actor_id], "does": cut(source.text, 300),
+        "actions": [{"who": called[source.actor_id], "does": for_model(cut(source.text, 300)),
                      "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()}}
                     for source in sources],
         **({"reminders": [cut(text, 160) for text in reminders]} if reminders else {}),
@@ -401,7 +406,7 @@ def telling_context(
         "people_here": [_person(session, npc) for npc in voices_here(session, sources[0].actor_id)[:4]],
         "known": [clue.title for clue in _known(session, sources)][-8:],
         "recently": told_lately(session, sources, 5),
-        "actions": [{"who": one.name, "does": cut(one.action.text, 300), "roll": one.roll,
+        "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
                      "learns": cut(one.learns, 300)} for one in told],
         **({"then": dict(then)} if then else {}),
     }

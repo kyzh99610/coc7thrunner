@@ -21,10 +21,10 @@ from coc_runner.domain.errors import ConflictError
 
 HERE = "/app/local-ai"
 router = APIRouter(prefix=HERE, tags=["web-app"])
-# What came of asking them all the same questions, and of whole games with the two smaller ones.
+# What came of asking them all the same questions, and of whole games.
 TRIED = {
-    "qwen4:35b-a3b": "考过同样的题：判得最准，也更慢。要占 22 GB 显存",
-    "qwen3.5:9b": "试过整局：又快又稳，推荐先用它。占 6 GB 左右显存",
+    "qwen4:35b-a3b": "试过整局：讲得最好，判得最准，稍慢。要占 22 GB 显存",
+    "qwen3.5:9b": "试过整局：又快又稳，推荐先用它。占 7 GB 左右显存",
     "qwen3:14b": "试过整局：情节通顺，慢一些",
 }
 PROVIDERS = {"ollama": "Ollama", "openai_compatible": "LM Studio 等兼容 OpenAI 的软件", "llamacpp": "llama.cpp"}
