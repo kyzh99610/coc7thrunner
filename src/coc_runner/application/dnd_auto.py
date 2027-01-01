@@ -18,7 +18,7 @@ from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGET
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
-from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, no_shrugs, without_old_pictures
+from coc_runner.application.straight_answers import AMBIENCE, answers_to, dodges, lately, no_shrugs, without_old_pictures
 from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
@@ -605,10 +605,18 @@ def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
     return in_his_own_words(_heard(table, one, results), who, people, [hero.name for hero in table.heroes], keep=f"{one.learns}{one.missed or ''}")
 
 
+def _same_answers(table: Table, does: str) -> set[str]:
+    """Where in the log this very question was answered before. Two people may give the same answer to it."""
+    heroes = {hero.hero_id for hero in table.heroes}
+    return answers_to(does, [(str(at), each.text, each.kind == "deed" and each.who in heroes) for at, each in enumerate(table.log) if each.kind in {"deed", "say"}],
+                      [*(each.name for each in table.adventure.people), *(hero.name for hero in table.heroes)]) if words.talks_to(table, does) else set()
+
+
 def _heard(table: Table, one: Told, results: Mapping[str, str]) -> str:
     """What the model has written for this hero, without what is not its to write. Bystanders may still be in it."""
-    before = [each.text for each in table.log if each.kind in {"say", "scene"}][-6:]
     heroes, learns = {hero.hero_id for hero in table.heroes}, f"{one.learns}{one.missed or ''}"
+    same = _same_answers(table, one.does)
+    before = [each.text for at, each in enumerate(table.log) if each.kind in {"say", "scene"} and str(at) not in same][-6:]
     theirs = [each.text for each in table.log if each.kind == "deed" and each.who in heroes][-8:]
     cast = [each.name for each in table.adventure.people]
     return nobody_speaks_for([hero.name for hero in table.heroes if hero.name != one.name], cast, in_nobodys_mouth(cast, fresh(
@@ -622,11 +630,13 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
     open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *then.values()]
     has = "\n".join([*open_words, *(fact for hero in table.heroes for fact in words.on_file(table, hero)[0])])
     earlier, says, lines = [one.text for one in table.log if one.kind in {"say", "scene"}][-12:], words.answers(table, told), []
+    same = {one.name: _same_answers(table, one.does) for one in told}
+    heard = {name: [one.text for at, one in enumerate(table.log) if one.kind in {"say", "scene"} and str(at) not in keys][-12:] for name, keys in same.items()}
     names = [*(hero.name for hero in table.heroes), *(part for each in table.adventure.people for part in dict.fromkeys((each.name, each.name.split("·")[0])))]
     painted = lately(earlier)
     for one in told:
         text = cut(words.withhold(table, nothing_handed_over(_news(table, one, answer.results), has=has), allowed=open_words), 320) if answer else ""
-        text = without_old_pictures(not_so(denied, text), used=painted, names=names, does=one.does, keep="".join([one.learns, one.missed or "", *says.get(one.name, [])]), told=earlier)
+        text = without_old_pictures(not_so(denied, text), used=painted, names=names, does=one.does, keep="".join([one.learns, one.missed or "", *says.get(one.name, [])]), told=heard[one.name])
         if len(table.heroes) > 1:
             text = by_name(text, one.name, hears=words.asks_somebody(table, one.does))
         if one.name in says and dodges(text, [*says[one.name], *words.mentioned(table, one.does)]):

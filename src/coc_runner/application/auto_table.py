@@ -682,6 +682,8 @@ class AutoTableService:
             then["along"] = ALONG.format("、".join(newly))
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
         players = [called[person.actor_id] for person in session.participants]
+        # Two people may give the same answer to the same question. That is not saying it twice.
+        heard = {one.name: words.told_lately(session, sources, 12, but=one.action.text) if words.talks_to(session, one.action.text) else before for one in told}
 
         cast, asked = [npc.name for npc in session.scenario.npcs], {one.name: words.asks_somebody(session, one.action.text) for one in told}
         meant = {one.name: words.talks_to(session, one.action.text) for one in told}
@@ -690,7 +692,7 @@ class AutoTableService:
 
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
             found = {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
-                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name, cast), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns))
+                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name, cast), does=one.action.text, before=heard[one.name], learns=one.learns, theirs=theirs), one.name, learns=one.learns))
                      for one in told} if answer else {}
             own = {one.name: in_his_own_words(text, meant[one.name], people, players, keep=one.learns) for one in told if (text := found.get(one.name)) is not None}
             out_of_turn.clear()
@@ -757,7 +759,7 @@ class AutoTableService:
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
             text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
-            text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=before)
+            text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=heard[one.name])
             # Somebody else has answered in his name, or nobody says that he is not there.
             return "" if who and not one.learns and "不在" not in text or evasive({one.name: text}) else text
         said = {one.name: words.cut(kept(one), 400) or insisted.get(one.name) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.asks_somebody(session, one.action.text) or words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays, says=says.get(one.name, []), knows=words.mentioned(session, one.action.text)) for one in told}

@@ -20,6 +20,27 @@ def _about(text: str) -> set[str]:
     return runs(_ASIDE.sub("，", text), size=2)
 
 
+def same_matter(asked: str, earlier: str, names: Iterable[str] = ()) -> bool:
+    """“How many guests are there?”, put to somebody else or a second time. Then the same answer is the right one."""
+    asked, earlier = (text.partition("：")[2] or text for text in (asked, earlier))
+    for name in sorted(names, key=len, reverse=True):
+        asked = asked.replace(name, "，")
+    return len(mine := _about(asked)) >= 2 and len(mine & _about(earlier)) >= max(2, .4 * len(mine))
+
+
+def answers_to(asked: str, log: Iterable[tuple[str, str, bool]], names: Iterable[str] = ()) -> set[str]:
+    """Which entries of the log (key, text, whether a player said it) came right after this very question had been asked before."""
+    names, open_questions, answered, found = list(names), [], False, set()
+    for key, text, by_player in log:
+        if by_player:
+            open_questions, answered = [*([] if answered else open_questions), text], False
+        else:
+            answered = True
+            if any(same_matter(asked, one, names) for one in open_questions):
+                found.add(key)
+    return found
+
+
 def told_already(line: str, told: Iterable[str]) -> bool:
     mine = runs(line, size=2)
     return any(len(mine & runs(one, size=2)) >= .5 * len(mine) for one in told)

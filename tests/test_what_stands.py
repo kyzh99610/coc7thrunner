@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
+from coc_runner.application.straight_answers import answers_to
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
     NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
@@ -239,3 +240,27 @@ def test_the_record_is_only_what_these_players_have_heard(app) -> None:  # noqa:
     session = _saved(app, session_id)
     assert words.stands(session, [], "地下储物间和旅店老板") and all(line in "".join(event.text for event in session.timeline).replace("“", "「").replace("”", "」") or "说：" in line
                for line in words.stands(session, [], "地下储物间和旅店老板"))
+
+
+def test_two_people_may_give_the_same_answer(app) -> None:  # noqa: F811
+    say, _, _, _ = _keeper(app, ["秦老板说：“楼上住着四位客人，都是来看海的。”", "灯泡嗡嗡响了两声，没灭。", "秦老板说：“楼上住着四位客人，都是来看海的。”"])
+    assert "四位客人" in say("我问秦老板：楼上住着几位客人？").timeline[-1].text
+    say("我看看头顶的灯泡。")
+    assert "四位客人" in say("我再问秦老板：楼上住着几位客人？").timeline[-1].text
+
+
+def test_which_answers_belong_to_the_same_question() -> None:
+    log = [("a", "我问千鹤：饭店里住着几位客人？", True), ("b", "千鹤说：“三位。”", False), ("c", "我问千鹤：你弟弟哪天不见的？", True), ("d", "千鹤说：“上周三。”", False),
+           ("e", "风停了。", False), ("f", "我看看窗外。", True), ("g", "窗外全是雾。", False)]
+    assert answers_to("我问克兰：饭店里现在住着几位客人？", log, ["千鹤", "克兰"]) == {"b"}
+    assert answers_to("我再问千鹤：你弟弟到底哪天不见的？", log, ["千鹤"]) == {"d", "e"}
+    assert answers_to("我问克兰：你睡得好吗？", log, ["千鹤", "克兰"]) == set()
+
+
+def test_only_the_secret_half_of_an_answer_is_left_out() -> None:
+    def tells(part: str) -> bool:
+        return "民俗" in part
+    told = "他答：“我上个月刚到的。住了快一个月，一直在研究民俗。”"
+    assert words.spoken_without(told, tells) == "他答：“我上个月刚到的。”"
+    for kept in ("他答：“我在研究民俗。”", "他翻着民俗书说：“我上个月刚到的。”", "他答：“我上个月刚到的。”", "墙上贴着民俗画。"):
+        assert words.spoken_without(kept, tells) == kept  # The whole sentence goes, or nothing has to.

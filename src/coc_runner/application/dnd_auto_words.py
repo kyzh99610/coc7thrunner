@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, talks_round, tempers, without_slips
+from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, offer, plain_facts, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
@@ -536,7 +536,10 @@ def withhold(table: Table, text: str, *, allowed: Iterable[str]) -> str:
               *(scene.read_aloud for scene in story.scenes if scene.scene_id not in table.visited), *(one.text for one in story.endings),
               *(part for scene in story.scenes for one in scene.checks if one.check_id not in table.done_checks for part in (one.passed, one.failed))]
     secret, spoilers = runs(*hidden, size=_TELLTALE) - runs(*fair, size=_TELLTALE), _spoilers(table, "\n".join(hidden), "\n".join(fair))
-    return mended(part for part in sentences(without_slips(text)) if not runs(part, size=_TELLTALE) & secret and not spoilers & set(_SPOILS.findall(part)))
+
+    def tells(part: str) -> bool:
+        return bool(runs(part, size=_TELLTALE) & secret or spoilers & set(_SPOILS.findall(part)))
+    return mended(one for part in sentences(without_slips(text)) if not tells(one := spoken_without(part, tells)))
 
 
 __all__ = ["DndRuling", "DndTelling", "HARD", "HeroRuling", "NO_ROLL", "Offers", "Person", "RESTS", "Result", "RoundTold", "Told", "YES", "all_ai"]

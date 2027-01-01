@@ -1,7 +1,7 @@
 """What the local model is shown when it plays at a table, the shape its answer must have, and what is never let through."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 import json
@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
-from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
@@ -549,9 +549,11 @@ def _settled(session: SessionState) -> dict[str, list[str]]:
     return {"settled": done} if (done := auto_table.settled(session)) else {}
 
 
-def told_lately(session: SessionState, sources: Sequence[AuthoritativeAction], most: int) -> list[str]:
-    """What these players have been told, without what they are asking for now."""
+def told_lately(session: SessionState, sources: Sequence[AuthoritativeAction], most: int, *, but: str = "") -> list[str]:
+    """What these players have been told, without what they are asking for now. ``but``: and without the answers to this very question."""
     now = {source.canonical_event_id for source in sources}
+    if but:
+        now |= answers_to(but, [(event.event_id, event.text, event.actor_type == ActorType.INVESTIGATOR) for event in session.timeline], all_names(session))
     seen = [event for event in session.timeline if event.event_id not in now and all(
         event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
     return [for_model(text) for text in _spoken(session, seen, most)]
@@ -1296,6 +1298,16 @@ def mended(parts: Iterable[str]) -> str:
 _CONFESSES = re.compile("承认了?(?:这)?一切|(?:全都?|一五一十)[^，。]{0,4}(?:招|承认|交代|说了出来)|我就是(?:真?凶|幕后|那个人)|(?:人)?是我(?:干|杀|做|害)的|(?:摘下|扯下|撕下|卸下)了?[^，。]{0,6}(?:面具|伪装)|(?:我是|也是|就是)[^，。]{1,10}，?(?:也是|就是)[^，。]{2,10}[！!]")
 
 
+def spoken_without(part: str, tells: Callable[[str], bool]) -> str:
+    """One sentence of a speech gives something away. The rest of what he says may still be heard."""
+    lead, quote, rest = part.partition("“")
+    speech, end, behind = rest.rpartition("”")
+    if not tells(part) or not quote or not end or "“" in speech or tells(f"{lead}。{behind}"):
+        return part
+    left = "".join(one for one in re.split("(?<=[。！？!?；])", speech) if not tells(one))
+    return f"{lead}“{left}”{behind}" if len(plain_text(left)) >= 6 and not tells(left) else part
+
+
 def withhold(session: SessionState, audience: Sequence[str], text: str, *, allowed: Iterable[str]) -> str:
     """Drop every sentence that gives away what these players have not earned. Nobody reads this text before they do."""
     known = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
@@ -1315,6 +1327,7 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
     kept: list[str] = []
     gone = False
     for part in sentences(without_slips(text)):
-        gone = tells(part) or gone and bool(re.fullmatch("[^，。“”]{0,8}[说道喊吼][道着]?。", part.strip()))  # What was said has gone, and so does “he says”.
+        part = part if _CONFESSES.search(part) else spoken_without(part, tells)
+        gone = not part or tells(part) or gone and bool(re.fullmatch("[^，。“”]{0,8}[说道喊吼][道着]?。", part.strip()))  # What was said has gone, and so does “he says”.
         kept += [] if gone else [part]
     return mended(kept)
