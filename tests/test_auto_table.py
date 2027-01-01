@@ -309,6 +309,15 @@ def test_a_sentence_that_breaks_off_is_not_shown(said: str, kept: str) -> None:
     assert words.tidy(said) == kept
 
 
+def test_what_a_player_does_and_says_become_one_line() -> None:
+    def line(does: str, says: str = "", goes_to: str = "") -> str:
+        return words.as_declaration(words.PlayerTurn(does=does, says=says, goes_to=goes_to))
+
+    assert line("我把伞靠在门边，问柜台后面的人：", "昨晚这扇门是谁锁的？") == "我把伞靠在门边，问柜台后面的人：“昨晚这扇门是谁锁的？”"
+    assert line("我对周磬说：“先坐。”", "“先坐。”") == "我对周磬说：“先坐。”", "said twice is shown once"
+    assert line("我合上本子。", goes_to="旧钟楼") == "我合上本子，然后去旧钟楼。"
+
+
 def test_every_temper_has_its_words() -> None:
     assert tuple(words.tempers()) == TEMPERS and all(temper["label"] and temper["plays"] for temper in words.tempers().values())
 

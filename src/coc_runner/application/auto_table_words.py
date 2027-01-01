@@ -51,6 +51,7 @@ def tempers() -> dict[str, dict[str, str]]:
 
 class PlayerTurn(BaseModel):
     does: str = Field(min_length=2, max_length=400)
+    says: str = Field(default="", max_length=400)  # Apart from the deed: models trip over quotation marks inside an answer.
     goes_to: str = ""
 
 
@@ -215,7 +216,7 @@ def player_context(
         "recently": _spoken([event for event in first.visible_events if event.event_id in shared], 7),
         "teammates_now": list(said_now),
     }
-    schema = _object({called[actor]: _object({"does": {"type": "string"}, "goes_to": _one_of(["", *(scene.title for scene in exits)])})
+    schema = _object({called[actor]: _object({"does": {"type": "string"}, "says": {"type": "string"}, "goes_to": _one_of(["", *(scene.title for scene in exits)])})
                       for actor in actors})
     return context, schema
 
@@ -244,6 +245,9 @@ def _finished(text: str) -> str:
 
 def as_declaration(turn: PlayerTurn) -> str:
     text = cut(tidy(re.sub(r"\s+", " ", turn.does)), 200)
+    speech = cut(re.sub(r"\s+", " ", re.sub(r"[“”\"「」『』]", "", turn.says)).strip(), 120)
+    if speech and speech[:-1] not in text:
+        text = f"{text.rstrip('。.，,：:')}：“{speech}”" if text else f"我说：“{speech}”"
     place = turn.goes_to.strip()
     if not text:
         return f"我去{place}。" if place else ""
