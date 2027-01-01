@@ -349,6 +349,7 @@ from coc_runner.application.player_turn_resolution import (
     pending_draft_rule_check_receipt_ids, inspect_player_turn, resolve_player_action_expected_version,
     resolve_player_rule_check_expected_version,
 )
+from coc_runner.domain.table_talk import TableTalkRequest, only_talk
 from coc_runner.domain.turn_evidence import KEEPER_SCENE_TRANSITION_ACTION_TYPE
 from coc_runner.application.scenario_resolution import (
     blocker_label,
@@ -395,7 +396,9 @@ from coc_runner.application.pictures import (
     KeeperPictureRequest, KeeperPictureShow, add_picture, drop_picture, picture_for, show_picture,
 )
 from coc_runner.api.web_table_dice import read_table_dice, render_dice_tray
+from coc_runner.api.web_table_talk import render_table_talk
 from coc_runner.application.table_dice import roll_hidden_check, roll_table_dice
+from coc_runner.application.table_talk import say_aside
 from coc_runner.api.web_timed_plot import (
     event_time_html, missing_timed_plot_reason, render_clock_checkpoint_hint, render_clock_plan_completion_notice,
     render_keeper_clock_plan, render_keeper_timed_plot, render_next_timed_plot_advance,
@@ -4325,6 +4328,7 @@ def _render_keeper_workspace_page(
         f'<a href="{keeper_history_href(session_id)}">完整记录</a></div>'
         + _render_event_cards(events, empty_text="开场之后，这里会留下最近的几件事。", limit=6,
                               picture_base=f"/app/sessions/{session_id}/keeper")
+        + ("" if ended else render_table_talk(session_id, operator_id=operator_id))
         + (render_dice_tray(f"/app/sessions/{session_id}/keeper/dice", keeper=True, hidden_html=(
             f'<input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">')) if not ended else "")
         + "</section></div></div>"
@@ -6110,6 +6114,7 @@ def _render_investigator_workspace_page(
         '<div class="content-grid keeper-now"><div>'
         + str(view.get("auto_table_choice") or "")
         + render_requested(requested)
+        + str(view.get("auto_table_rethink") or "")
         + conflict
         + render_investigator_opening(view)
         + _render_investigator_turn_status(view, viewer_id=viewer_id)
@@ -6150,6 +6155,7 @@ def _render_investigator_workspace_page(
             f'<h2>最近发生</h2><a href="{escape(href)}/recap">完整回顾</a></div>'
             + _render_event_cards(visible_events, empty_text="开场之后，这里会留下最近的几件事。", limit=5,
                                   picture_base=href)
+            + ("" if ended else render_table_talk(session_id, viewer_id=viewer_id))
             + (render_dice_tray(f"{href}/dice", keeper=False) if active else "") + "</section>"
         )
         + "</div></div>"
@@ -6498,7 +6504,7 @@ def _load_investigator_web_view(
     if session.auto_table is not None:
         if service.auto_tables is not None:
             service.auto_tables.visited(session)
-        view["auto_table_choice"], view["auto_table_note"] = render_player_auto_table(session, viewer_id, service.auto_tables)
+        view["auto_table_choice"], view["auto_table_rethink"], view["auto_table_note"] = render_player_auto_table(session, viewer_id, service.auto_tables)
         view["live_with_ai"] = lambda table: live_with_ai(table, service.auto_tables, session, viewer_id)
     if include_case_archive and (state := session.character_states.get(viewer_id)) is not None:
         view["own_case_archive"] = [memory.model_dump(mode="json") for memory in state.case_memory_history]
@@ -8121,6 +8127,9 @@ async def web_app_investigator_action(
             raise ValueError("请写下请求，别替同伴安排或答复。")
         if favor_to and (not protected or authenticated_role != viewer_id):
             return render_message_page("只有调查员本人能提出委托。", status_code=403)
+        if (aside := only_talk(action_text)) and not (has_material or answering or citing or travel_destination_scene_id):
+            say_aside(service, session_id, TableTalkRequest(actor_id=viewer_id, text=aside[:300], private=private_choice == "true"))
+            return RedirectResponse(f"/app/sessions/{session_id}/investigator/{viewer_id}#investigator-recent-visible-events", status_code=303)
         if answering:
             if not protected or authenticated_role != viewer_id:
                 return render_message_page("只有调查员本人能回应。", status_code=403)

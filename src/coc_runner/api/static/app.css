@@ -107,6 +107,9 @@ pre code { padding: 0; background: none; overflow-wrap: normal; }
 #keeper-idea-roll, #keeper-table-ideas { margin-top: 22px; }
 .event-list + details { margin-top: 12px; }
 .dice-tray { margin-top: 10px; }
+.table-talk { margin-top: 14px; }
+.table-talk .toolbar { margin-top: 8px; }
+.table-talk .helper { margin-top: 6px; }
 .picture { margin: 8px 0; max-width: 360px; }
 .picture a { display: block; border: 1px solid var(--line); border-radius: var(--control); overflow: hidden; background: var(--surface-muted); }
 .picture img { display: block; width: 100%; height: auto; max-height: 300px; object-fit: contain; }

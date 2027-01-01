@@ -547,7 +547,7 @@ class Entry(Part):
 
     entry_id: str = Field(default_factory=lambda: new_id("entry"))
     at: datetime = Field(default_factory=now)
-    kind: Literal["say", "deed", "roll", "fight", "note", "scene", "loot"] = "note"
+    kind: Literal["say", "deed", "roll", "fight", "note", "scene", "loot", "talk"] = "note"  # "talk" is said across the table, not in the story
     who: str = ""  # hero id, foe id, "dm" or nothing
     text: Prose = ""
     dm_text: Prose = ""
@@ -599,6 +599,7 @@ class Sitting(Part):
     met: list[str] = Field(default_factory=list)  # scenes whose foes have come out
     told: str = ""  # the last line of the record that has been put into words
     quiet: int = Field(default=0, ge=0)  # rounds without a step forward
+    heard: str = ""  # the last question across the table that has been dealt with
 
     @property
     def on(self) -> bool:

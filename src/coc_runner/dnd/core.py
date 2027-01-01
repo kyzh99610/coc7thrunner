@@ -90,7 +90,7 @@ class Core:
         self, kind: str, text: str, *, who: str = "", dm: str = "", only: Sequence[str] | None = None, roll: D20 | None = None,
         good: bool | None = None,
     ) -> Entry:
-        if kind not in {"say", "deed"}:
+        if kind not in {"say", "deed", "talk"}:
             text = _NEXT_TO_NUMBER.sub(" ", text)
         entry = Entry.model_validate({
             "kind": kind, "text": text, "who": who, "dm_text": dm, "only": None if only is None else list(only), "good": good,

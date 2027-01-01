@@ -26,8 +26,8 @@ NON_AUTHORITATIVE_DISCLAIMER = (
 OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
 LocalLLMWorkspaceKey = Literal[
-    "keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply", "auto_player", "auto_ruling", "auto_telling",
-    "dnd_player", "dnd_ruling", "dnd_telling", "dnd_round",
+    "keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply", "auto_player", "auto_ruling", "auto_telling", "auto_answer",
+    "dnd_player", "dnd_ruling", "dnd_telling", "dnd_round", "dnd_answer",
     "scenario_part", "scenario_story", "scenario_places", "scenario_clues", "scenario_endings",
 ]
 PROMPT_FILES = {
@@ -42,10 +42,12 @@ PROMPT_FILES = {
     "auto_player": ("auto_player_system_prompt.txt", "auto_player_user_prompt.txt"),
     "auto_ruling": ("auto_ruling_system_prompt.txt", "auto_ruling_user_prompt.txt"),
     "auto_telling": ("auto_telling_system_prompt.txt", "auto_telling_user_prompt.txt"),
+    "auto_answer": ("auto_answer_system_prompt.txt", "auto_answer_user_prompt.txt"),
     "dnd_player": ("dnd_player_system_prompt.txt", "dnd_player_user_prompt.txt"),
     "dnd_ruling": ("dnd_ruling_system_prompt.txt", "dnd_ruling_user_prompt.txt"),
     "dnd_telling": ("dnd_telling_system_prompt.txt", "dnd_telling_user_prompt.txt"),
     "dnd_round": ("dnd_round_system_prompt.txt", "dnd_round_user_prompt.txt"),
+    "dnd_answer": ("dnd_answer_system_prompt.txt", "dnd_answer_user_prompt.txt"),
     **{f"scenario_{step}": (f"scenario_{step}_system_prompt.txt", f"scenario_{step}_user_prompt.txt")
        for step in ("part", "story", "places", "clues", "endings")},
 }

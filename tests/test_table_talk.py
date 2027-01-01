@@ -1,0 +1,300 @@
+"""What people really do at a table: ask a question in brackets, change their minds before the dice, refuse to be dragged along."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+import json
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.application import auto_table_words as words
+from coc_runner.application.auto_table import Kind, WAITING, next_step
+from coc_runner.application.dnd_auto import Kind as DndKind, next_step as dnd_next_step
+from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.config import Settings
+from coc_runner.dnd.models import Sitting
+from coc_runner.dnd.play import Refusal
+from coc_runner.domain import auto_table
+from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.table_talk import only_talk, talk, wants_an_answer
+from coc_runner.main import create_app
+from tests.dnd_party import Evening
+from tests.table import Seat
+from tests.test_auto_table import StandIn, _open_table, _saved, _seat
+from tests.test_chat_table import GROUP, JIANG, LIN, Table
+
+
+@pytest.fixture
+def app(tmp_path) -> Iterator[TestClient]:
+    with TestClient(create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'talk.db').as_posix()}"))) as client:
+        yield client
+
+
+class Two:
+    """林舟 is a person, 江宁 may be one too. The Keeper is a stand-in."""
+
+    def __init__(self, app: TestClient, *, ai: tuple[str, ...] = (), keeper: bool = True, module: str = "whispering_guesthouse", **answers: Any) -> None:
+        self.app, self.answers = app, {"roll": words.NO_ROLL, "finds": "", "enters": "", "goes_to": "", "fright": "不用", "decision": "", **answers}
+        self.desk, self.id = _open_table(app, module, 2)
+        self.auto = _seat(app, self.id, names=ai, keeper=keeper) if keeper or ai else None
+        self.model = StandIn(2, picks=lambda key, choices: self.answers.get(key) if self.answers.get(key) in choices else None)
+        self.people = [person.actor_id for person in self.now.participants]
+
+    @property
+    def now(self) -> Any:
+        return _saved(self.app, self.id)
+
+    def seat(self, number: int = 0) -> Seat:
+        player = Seat(self.app, self.now.participants[number].display_name)
+        player.open(f"/app/sessions/{self.id}/investigator/{self.people[number]}")
+        return player
+
+    def until_it_waits(self) -> Any:
+        assert self.auto is not None
+        for _ in range(20):
+            if (step := self.auto.advance(self.id, LocalLLMService(self.model, enabled=True))).kind in WAITING:
+                return step
+        raise AssertionError("the table never came to rest")
+
+
+# --- what is said ----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("written", "said"), [
+    ("（这里几楼？）", "这里几楼？"), ("(我去接个电话)", "我去接个电话"), ("（好）（等我一下）", "好 等我一下"), ("（悄悄地）我溜进去", ""), ("我看看（小声）", ""), ("", "")])
+def test_brackets_around_all_of_it_make_it_table_talk(written, said) -> None:
+    assert only_talk(written) == said
+
+
+def test_a_question_is_told_from_chatter() -> None:
+    assert all(map(wants_an_answer, ("这里一共几层？", "我能补个侦查吗", "kp 我的枪还在不在", "门是锁着的么。", "有没有后门")))
+    assert not any(map(wants_an_answer, ("哈哈哈", "我去倒杯水", "这个老板真吓人", "先这样")))
+
+
+def test_a_word_across_the_table_is_nobodys_turn(app) -> None:
+    table = Two(app, keeper=False)
+    player = table.seat()
+    before = inspect_player_turn(table.now).waiting_actor_ids
+    player.press("/talk", text="这里一共几层？")
+    assert "林舟：（这里一共几层？）" in player.page.text and inspect_player_turn(table.now).waiting_actor_ids == before
+    player.press("/action", action_text="（我先去接个电话）")
+    assert "林舟：（我先去接个电话）" in player.page.text and player.page.has("/action"), "in brackets, the box for deeds takes it the same way"
+    table.desk.open(f"/app/sessions/{table.id}/keeper")
+    table.desk.press("/keeper/talk", text="两层，外加阁楼。")
+    assert "主持人：（两层，外加阁楼。）" in table.seat(1).page.text
+
+
+def test_a_question_only_for_the_keeper_stays_between_them(app) -> None:
+    table = Two(app)
+    player = table.seat()
+    player.press("/talk", text="我能偷偷把钥匙藏起来吗？", private=True)
+    table.until_it_waits()
+    asked, answer = talk(table.now)
+    assert asked.visible_to == answer.visible_to == [table.people[0]] and answer.text.startswith("主持人：（")
+    assert "钥匙藏起来" not in table.seat(1).page.html
+
+
+def test_the_ai_keeper_answers_once_and_leaves_chatter_alone(app) -> None:
+    table = Two(app)
+    table.until_it_waits()
+    player = table.seat()
+    player.press("/talk", text="哈哈哈，这个老板真吓人")
+    assert next_step(table.now).kind == Kind.PLAYERS
+    player.open(player.page.url)
+    player.press("/talk", text="这里有后门吗？")
+    assert next_step(table.now).kind == Kind.ANSWER
+    step = table.until_it_waits()
+    assert step.kind == Kind.PLAYERS and [event.actor_id == table.now.keeper_id for event in talk(table.now)] == [False, False, True]
+    context = table.model.asked[-1][1]
+    assert context["asked"] == [{"who": "林舟", "says": "这里有后门吗？"}] and "keeper_notes" not in json.dumps(context)
+    table.until_it_waits()
+    assert len(talk(table.now)) == 3
+
+
+# --- before the dice -------------------------------------------------------------------------------------------------
+
+def test_hearing_what_it_takes_a_player_may_do_something_else(app) -> None:
+    table = Two(app, ai=("江宁",), roll="侦查")
+    player = table.seat()
+    player.press("/action", action_text="我把墙上的画都翻过来看。")
+    assert "掷骰" in table.until_it_waits().why
+    player.open(player.page.url)
+    player.press("/rethink")
+    assert "/requested-check" not in player.page.html and player.page.has("/action")
+    table.answers["roll"] = words.NO_ROLL
+    player.press("/action", action_text="我坐下来喝口茶。")
+    assert table.until_it_waits().kind == Kind.PLAYERS and not player.open(player.page.url).has("/rethink")
+
+
+def test_there_is_no_way_back_once_the_dice_are_down(app) -> None:
+    table = Two(app, ai=("江宁",), roll="侦查")
+    player = table.seat()
+    player.press("/action", action_text="我把墙上的画都翻过来看。")
+    table.until_it_waits()
+    player.open(player.page.url)
+    player.press("/requested-check")
+    with pytest.raises(ConflictError):
+        table.auto.rethink(table.id, table.people[0])
+
+
+# --- going somewhere together ----------------------------------------------------------------------------------------
+
+def test_an_ai_friend_proposes_and_nobody_is_dragged_along(app) -> None:
+    table = Two(app, ai=("江宁",), module="last_goodnight")
+    table.until_it_waits()
+    way = auto_table.exits(table.now)[0].title
+    table.answers["goes_to"] = way
+    player, here = table.seat(), table.now.current_scene.scene_id
+    player.press("/action", action_text="我不走，我要留在这里再问问老板。")
+    table.until_it_waits()
+    assert table.now.current_scene.scene_id == here
+    player.open(player.page.url)
+    player.press("/action", action_text="行，那走吧。")
+    table.until_it_waits()
+    assert table.now.current_scene.title == way
+
+
+@pytest.mark.parametrize(("said", "goes"), [
+    (["我跟上。"], True), (["走，去阁楼。"], True), (["好，一起。", "我也去"], True), (["我换个地方找找。"], True), (["我去问老板昨晚的事。"], False),
+    (["我留下，你们去吧。"], False), (["我跟着他走。", "先别走，我还没看完。"], False), (["我把抽屉拉开。"], False)])
+def test_who_has_agreed_to_go(said, goes) -> None:
+    assert words.agreed_to_go(said, "阁楼") is goes
+
+
+# --- what a small model gets wrong -----------------------------------------------------------------------------------
+
+def _turn(does: str, says: str = "", goes_to: str = "") -> str:
+    return words.as_declaration(words.PlayerTurn(does=does, says=says, goes_to=goes_to))
+
+
+def test_speech_is_neither_doubled_nor_left_hanging() -> None:
+    assert _turn("我退半步，低声道：“先看清退路。”", "先看清退路再动手。") == "我退半步，低声道：“先看清退路再动手。”"
+    assert _turn("我照向暗门，轻声对周叙说：") == "我照向暗门"
+    assert _turn("我压低声音对司机说") == ""
+    assert _turn("我把昨晚的事照实说") == "我把昨晚的事照实说"
+
+
+def test_with_people_at_the_table_an_ai_player_only_proposes_to_leave() -> None:
+    wish = words.PlayerTurn(does="我合上账本。", says="", goes_to="阁楼")
+    assert words.as_declaration(wish, asks=True) == "我合上账本。这里弄完，要不要一起去阁楼？"
+    assert words.as_declaration(wish) == "我合上账本，然后去阁楼。"
+
+
+def test_nobody_drops_dead_for_the_drama(app) -> None:
+    now = Two(app).now
+    name = now.scenario.npcs[0].name
+    told = f"灯闪了一下。{name}倒在血泊中。你们面面相觑。"
+    assert words.alive(now, told, allowed=["我把抽屉拉开。"]) == "灯闪了一下。你们面面相觑。"
+    assert words.alive(now, told, allowed=[f"我朝{name}开枪。"]) == told, "what the players themselves did is the Keeper's to tell"
+    assert words.alive(now, f"{name}说，这里死过人。", allowed=[]) == f"{name}说，这里死过人。"
+
+
+def test_the_keeper_does_not_speak_for_the_players(app) -> None:
+    now = Two(app).now
+    npc = now.scenario.npcs[0].name
+
+    def told(text: str, learns: str = "") -> str:
+        return words.in_nobodys_mouth(now, text, "林舟", learns=learns)
+    assert told("林舟压低声音道：“钟停在三点。”门外有人走过。") == "门外有人走过。"
+    assert told("林舟指着账本，语气凝重：“老校长曾是孤儿。”", "老校长曾是孤儿，被人收养。") == "林舟弄明白了一件事：老校长曾是孤儿。"
+    for fine in (f"林舟敲了敲柜台，{npc}头也不抬：“打烊了。”", "林舟问了一句，对方冷冷地说：“不知道。”", "门里有人喊：“谁？”"):
+        assert told(fine) == fine
+
+
+def test_the_same_scene_is_not_told_over_and_over() -> None:
+    before = ["司机依旧挡在暗门前，眼神警惕，手按着腰带，对你们的问题只字不提。"]
+    assert words.fresh("司机依旧挡在暗门前，眼神警惕，手按着腰带，对江宁的问题只字不提。门后有水声。", does="", before=before) == "门后有水声。"
+
+
+def test_a_player_without_an_idea_does_not_ask_the_same_thing_twice(app) -> None:
+    table = Two(app, ai=("江宁",))
+    taken: list[str] = []
+    for _ in range(6):
+        taken.append(words.spare_action(table.now, table.people[1], taken))
+    assert len(set(taken)) >= 4 and all(one != after for one, after in zip(taken, taken[1:]))
+
+
+# --- in a group chat -------------------------------------------------------------------------------------------------
+
+def test_a_group_talks_the_way_groups_talk(app) -> None:
+    table = Table(app)
+    table.sit_down()
+    table.keeper()
+    table.chat.news()
+    assert table.says(LIN, "（老板是男的女的？）") == [] and next_step(table.now).kind == Kind.ANSWER
+    table.keeper()
+    assert any(said.room == GROUP and "主持人：（" in said.text for said in table.chat.news())
+    table.says(LIN, "我走到柜台前")
+    turn = len(inspect_player_turn(table.now).source_actions)
+    assert turn == 1 and not any("没有" in said.text for said in table.says(LIN, "敲敲桌子"))
+    assert "林舟：（敲敲桌子）" in [event.text for event in talk(table.now)], "the rest of what somebody types is heard and is no second turn"
+
+
+def test_fingers_used_to_a_dice_bot_find_what_they_expect(app) -> None:
+    table = Table(app)
+    table.sit_down()
+    table.keeper()
+    table.chat.news()
+    assert "还没要你掷" in table.says(JIANG, ".ra 侦查")[0].text
+    table.says(JIANG, ".r 2d6 看看运气")
+    assert any("2D6" in event.text.upper() and "看看运气" in event.text for event in table.now.timeline)
+    table.says(JIANG, "。rh")
+    hidden = table.now.timeline[-1]
+    assert hidden.visibility_scope != "public"
+    assert "不认得" in table.says(JIANG, ".st 力量50")[0].text
+
+
+# --- and in the other game -------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def evening(tmp_path) -> Iterator[Evening]:
+    with Evening(Settings(db_url=f"sqlite:///{(tmp_path / 'dnd.sqlite').as_posix()}"), heroes="ready") as evening:
+        evening.sit_down()
+        evening.desk()
+        evening.dm.press("/do/start")
+        yield evening
+
+
+def test_dnd_players_talk_across_the_table_too(evening: Evening) -> None:
+    first, second = (hero.hero_id for hero in evening.table().heroes)
+    evening.own(first)
+    deeds = len(evening.table().deeds)
+    evening.seats[first].press("/do/talk", text="这座桥有多宽？")
+    evening.own(first)
+    evening.seats[first].press("/do/act", text="（我去倒杯水）")
+    assert len(evening.table().deeds) == deeds and "（这座桥有多宽？）" in evening.own(second).said and "（我去倒杯水）" in evening.own(second).said
+    evening.own(first)
+    evening.seats[first].press("/do/talk", text="我能偷偷拿走戒指吗？", private=True)
+    assert "偷偷拿走戒指" not in evening.own(second).html and evening.desk().html.count("偷偷拿走戒指") == 2, "once in the record, once where the Dungeon Master is looking"
+    evening.dm.press("/do/talk", text="三步宽。")
+    assert "（三步宽。）" in evening.own(second).text
+
+
+def _change(evening: Evening, act: Any) -> None:
+    evening.app.state.dnd.change(evening.table_id, act, label="准备")
+
+
+def test_dnd_questions_go_to_the_ai_only_if_it_runs_the_table(evening: Evening) -> None:
+    first = evening.table().heroes[0].hero_id
+    _change(evening, lambda play: play.aside("这里有几个出口？", hero_id=first))
+    table = evening.table()
+    assert dnd_next_step(table.model_copy(update={"auto": Sitting(dm=False, seats=[table.heroes[1].hero_id])})).kind != DndKind.ANSWER
+    assert dnd_next_step(table.model_copy(update={"auto": Sitting(dm=True)})).kind == DndKind.ANSWER
+    _change(evening, lambda play: play.aside("哈哈，这座桥", hero_id=first))
+    answered = evening.table()
+    step = dnd_next_step(answered.model_copy(update={"auto": Sitting(dm=True)}))
+    assert [one.text for one in step.item] == ["这里有几个出口？"]
+
+
+def test_dnd_a_check_can_be_thought_over_until_the_dice_are_thrown(evening: Evening) -> None:
+    first, second = (hero.hero_id for hero in evening.table().heroes)
+    _change(evening, lambda play: play.declare(first, "我从桥栏杆上走过去。"))
+    _change(evening, lambda play: play.ask([first], what="acrobatics", dc=15))
+    assert "换个做法" in evening.own(first).said and "换个做法" not in evening.own(second).said
+    evening.seats[first].press("/do/think-again")
+    assert not evening.table().asks and not evening.table().deeds
+    _change(evening, lambda play: play.ask([first], what="wis", kind="save", dc=15))
+    assert "换个做法" not in evening.own(first).said, "a saving throw is nobody's idea"
+    with pytest.raises(Refusal):
+        _change(evening, lambda play: play.think_again(first))

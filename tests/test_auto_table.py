@@ -15,11 +15,13 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import AutoTableService, Kind, WAITING, next_step
+from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService, LocalTurnDraftUnavailable
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.config import Settings
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import TEMPERS, AutoTable
+from coc_runner.domain.dice import roll_d100
 from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, SessionStatus, ViewerRole
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -192,24 +194,14 @@ def test_people_and_ai_share_a_table(app) -> None:
     assert step.kind == Kind.PLAYERS and "掷骰" in step.why
 
     # A roll that fails belongs to the player: nobody goes on until they push it, pay for it, or let it be.
-    app.app.state.session_service.dice_execution_backend = None
-    for _ in range(30):
-        player.open(f"/app/sessions/{session_id}/investigator/{me}")
-        if player.page.has("/requested-check"):
-            player.press("/requested-check")
-        if player.page.has("/leave-it"):
-            assert next_step(_saved(app, session_id)).kind == Kind.PLAYERS
-            player.press("/leave-it")
-            assert not player.page.has("/leave-it")
-            player.browser.post(f"/app/sessions/{session_id}/investigator/{me}/leave-it", headers={"origin": "http://testserver"})
-            break
-        until_it_waits()
-        player.open(f"/app/sessions/{session_id}/investigator/{me}")
-        if player.page.has("/action") and not player.page.has("/requested-check"):
-            player.press("/action", action_text="我再换个地方找一找。")
-            until_it_waits()
-    else:
-        pytest.skip("thirty rolls and not one of them failed")
+    app.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=lambda target, **given: roll_d100(target, **{**given, "seed": 1}))  # A plain failure.
+    player.open(f"/app/sessions/{session_id}/investigator/{me}")
+    player.press("/requested-check")
+    assert next_step(_saved(app, session_id)).kind == Kind.PLAYERS
+    player.press("/leave-it")
+    assert not player.page.has("/leave-it")
+    player.browser.post(f"/app/sessions/{session_id}/investigator/{me}/leave-it", headers={"origin": "http://testserver"})
     before = _saved(app, session_id).state_version
     until_it_waits()
     assert _saved(app, session_id).state_version > before
@@ -472,7 +464,7 @@ def test_the_keeper_does_not_read_the_players_their_own_words() -> None:
     assert words.sentences("老板说：“别去。别回头。”灯灭了！\n没人应") == ["老板说：“别去。别回头。”", "灯灭了！", "\n", "没人应"]
     assert words.by_name("她沿着扶手摸过去。", "小满") == words.by_name("你沿着扶手摸过去。", "小满") == "小满沿着扶手摸过去。" and words.by_name("你们听见钟声。", "小满") == "你们听见钟声。"
     both = ("林舟", "江宁")
-    assert words.together([f"林舟{words.NO_CHANGE}", "门开了。", f"江宁{words.NO_CHANGE}"], both) == ["门开了。", f"林舟、江宁{words.NO_CHANGE}"]
+    assert words.together([f"林舟{words.NO_CHANGE[1]}", "门开了。", f"江宁{words.NO_CHANGE[1]}"], both) == ["门开了。", f"林舟、江宁{words.NO_CHANGE[1]}"]
     assert words.together(["你们往回走。", "林舟听见钟声。", "你们往回走。", "", "江宁听见钟声。"], both) == ["你们往回走。", "林舟、江宁听见钟声。"]
 
 
@@ -487,9 +479,9 @@ def test_a_keeper_that_only_parrots_still_answers_everybody(app) -> None:
 
     model = StandIn(7, says=says, picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "decision": "", "goes_to": ""}.get(key))
     _play(table, session_id, model, steps=6)
-    told = [event.text for event in _saved(app, session_id).timeline if words.NO_CHANGE in event.text]
+    told = [event.text for event in _saved(app, session_id).timeline if any(one in event.text for one in words.NO_CHANGE)]
     assert told and not any("号铺子的门板" in text for text in told)
-    assert all(name in told[0] for name in NAMES[:2]) and told[0].count(words.NO_CHANGE) == 1
+    assert all(name in told[0] for name in NAMES[:2]) and sum(map(told[0].count, words.NO_CHANGE)) == 1
 
 
 def test_a_saying_is_not_written_twice_and_does_not_become_a_refrain() -> None:

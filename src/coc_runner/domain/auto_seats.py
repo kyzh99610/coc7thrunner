@@ -18,6 +18,8 @@ class AutoTable(BaseModel):
     tempers: dict[str, str] = Field(default_factory=dict, max_length=4, exclude_if=lambda value: not value)  # by seat
     # Failed rolls their owners have settled for, so the Keeper need not wait for a pushed roll or Luck.
     settled: list[str] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
+    # What was said across the table and has been answered, or needed no answer.
+    heard: list[str] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
 
     @property
     def on(self) -> bool:

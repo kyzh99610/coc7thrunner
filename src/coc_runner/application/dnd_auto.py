@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind, Next
-from coc_runner.application.auto_table_words import PlayerTurns, as_declaration, by_name, cut, fresh, same_again, together, whole
+from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, same_again, together, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -79,6 +79,8 @@ def next_step(table: Table, rulings: Mapping[tuple[str, ...], DndRuling] | None 
     if table.status != "playing":
         return Next(Kind.CLOSED, why="还没开场。" if table.status == "lobby" else "这场冒险已经结束。")
     seats = [hero.hero_id for hero in table.heroes if hero.hero_id in auto.seats]
+    if auto.dm and (asked := words.asked(table)):
+        return Next(Kind.ANSWER, item=asked)
     if table.fight:
         if auto.dm and table.fight.round > 1 and table.fight.order and table.fight.at == 0 and len(_untold(table)) >= 3:
             return Next(Kind.TELL, item="round")
@@ -153,13 +155,15 @@ class DndAutoService:
         step = next_step(table, self._rulings.get(table_id))
         if step.kind in WAITING:
             return step
-        if step.kind in {Kind.DECLARE, Kind.RULE, Kind.TELL}:
+        if step.kind in {Kind.DECLARE, Kind.RULE, Kind.TELL, Kind.ANSWER}:
             llm = llm.for_players() if step.kind == Kind.DECLARE else llm
             require_this_computer(llm)
         if step.kind == Kind.DECLARE:
             self._declare(table, step, llm, still_on)
         elif step.kind == Kind.RULE:
             self._rule(table, llm, still_on)
+        elif step.kind == Kind.ANSWER:
+            self._answer(table, step.item, llm, still_on)
         elif step.kind == Kind.TELL and step.item == "round":
             self._tell_round(table, llm, still_on)
         elif step.kind == Kind.TELL:
@@ -254,7 +258,7 @@ class DndAutoService:
             for hero in heroes:
                 turn = turns.root.get(hero.name) if turns else None
                 before = [one.text for one in now.log if one.kind == "deed" and one.who == hero.hero_id][-3:]
-                text = as_declaration(turn, before) if turn else ""
+                text = as_declaration(turn, before, asks=not all_ai(now)) if turn else ""
                 if not text or same_again(text, [*before, *taken]):
                     text = words.spare_deed(now, hero, taken)
                 taken.append(text)
@@ -263,6 +267,21 @@ class DndAutoService:
                 self.tables.change(table.table_id, lambda play, hero=hero, text=text: _speak(play, hero.hero_id, text), label="玩家的打算")  # type: ignore[misc]
 
     # --- the Dungeon Master ------------------------------------------------------------------------------------------
+
+    def _answer(self, table: Table, asked: Sequence[Entry], llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        """A short word across the table. Nobody's turn is used up, and nothing in the story moves."""
+        context, schema = words.answer_context(table, asked)
+        answer = self._ask(llm, "dnd_answer", "回答玩家在桌边问的话", context, schema, Aside, _FAIR)
+        if not still_on():
+            return
+        text = cut(words.withhold(table, whole(answer.answer), allowed=[one.text for one in asked]), 200) if answer else ""
+
+        def act(play: Play) -> None:
+            if play.table.auto:
+                play.table.auto.heard = asked[-1].entry_id
+            if text:
+                play.aside(text, only=asked[0].only or ())
+        self.tables.change(table.table_id, act, label="")
 
     def _rule(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
         batch, offered = _batch(table), words.offers(table)
@@ -302,7 +321,7 @@ class DndAutoService:
         scene, auto = offered.ways.get(ruling.goes_to), table.auto or Sitting()
         fighting, reward = ruling.fight == words.YES and offered.fight, offered.rewards.get(ruling.gives)
         ending = next((one for one in table.adventure.endings if one.title == ruling.ending and one.title in offered.endings), None)
-        then = {**({"goes_to": scene.title} if scene else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {}),
+        then = {**({"goes_to": scene.title} if scene else {}), **({"stays": ruling.stays} if ruling.stays else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {}),
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
@@ -445,7 +464,10 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         empty = not offered.checks and _SKILL_KEYS.get(one.roll) in _SEARCHING
         roll = one.roll if one.roll in _SKILL_KEYS and not empty and not finds else words.NO_ROLL
         rulings[name] = HeroRuling() if fighting else HeroRuling(finds=finds, roll=roll, hard=one.hard if one.hard in words.HARD else "中等")
-    goes_to = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else ""
+    goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else "", ""
+    people = [deed.text for deed in batch if table.auto and deed.hero_id not in table.auto.seats]
+    if goes_to and people and not agreed_to_go(people, goes_to):
+        goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
     ending = ruling.ending if ruling.ending in offered.endings else ""
     quiet = table.auto.quiet if table.auto else 0
     late = quiet >= 2 * _patience(table) + _TRIES  # A lock that has held this long is no reason to stay.
@@ -455,14 +477,14 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
             tried = words.nearest(offered, "".join(deed.text for deed in batch))
             best = max((hero for hero in table.heroes if hero.name in rulings), key=lambda hero: _knack(hero, offered.checks[tried].what))
             rulings[best.name] = HeroRuling(finds=tried)
-        elif new in offered.ways:
+        elif new in offered.ways and not people:  # Nobody who is really at the table is dragged along.
             goes_to = new
         elif offered.fight:
             fighting, rulings = True, dict.fromkeys(rulings, HeroRuling())
         elif offered.endings:
             lately = runs(*(one.text for one in table.log[-40:] if one.only is None), size=2)
             ending = max(offered.endings, key=lambda title: len(lately & runs(*(one.text for one in table.adventure.endings if one.title == title), size=2)))
-    return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "fight": words.YES if fighting else "否",
+    return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "results": {} if stays else ruling.results, "fight": words.YES if fighting else "否",
                                      "gives": ruling.gives if ruling.gives in offered.rewards else "", "rest": ruling.rest if ruling.rest in offered.rests else "不休息", "ending": ending})
 
 
@@ -481,7 +503,7 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
             text = by_name(text, one.name)
         if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
             text = f"{text}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
-        lines.append(text or words.plain_result(one))
+        lines.append(text or words.plain_result(one, len(table.log)))
     before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
     after = fresh(whole(answer.after), does="".join(one.does for one in told), before=before) if answer else ""
     after = cut(words.withhold(table, after, allowed=open_words), 160)

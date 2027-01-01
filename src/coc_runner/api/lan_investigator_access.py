@@ -23,7 +23,7 @@ _FORM_NAMES = frozenset({
     "action", "action/withdraw", "attendance-return", "attribute-check", "skill-check", "combined-skill-check",
     "requested-check", "companion-relief", "opposed-check", "san-check", "clue-share-requests", "notebook",
     "consultations", "memories", "midway-reply", "open-letter", "answer-visit", "retrace", "field-visits",
-    "luck-spends", "push-check-requests", "leave-it", "development/luck", "development/skill", "chase/action",
+    "luck-spends", "push-check-requests", "leave-it", "talk", "rethink", "development/luck", "development/skill", "chase/action",
     "chase/quarry-action", "chase/firearm-attack", "chase/melee-attack", "firearm-aim",
     "firearm-reload", "firearm-repair", "npc-melee-attack", "npc-firearm-attack", "npc-defense",
     "npc-fighting-maneuver", "npc-fighting-maneuver-defense", "npc-firearm-response",
@@ -39,7 +39,7 @@ _FORM_PATTERNS = tuple(re.compile(pattern) for pattern in (
 _PICTURE = re.compile(r"pictures/[0-9a-f]{64}")
 _DND_PAGE_NAMES = frozenset({"", "changes", "recap"})
 _DND_FORM_NAMES = frozenset(f"do/{name}" for name in (
-    "make", "ready", "remake", "act", "take-back", "roll", "check", "dice", "attack", "quick", "step", "end-turn", "cast", "let-go", "use",
+    "make", "ready", "remake", "act", "talk", "think-again", "take-back", "roll", "check", "dice", "attack", "quick", "step", "end-turn", "cast", "let-go", "use",
     "turn-back", "hit-die", "level", "item-use", "item-drop", "item-give", "item-add", "item-wear", "take-off", "item-sell", "buy", "stash-take",
     "stash-money", "stash-split", "coins", "notes",
     "card-basic", "card-numbers", "card-attack", "card-attack-add", "card-attack-drop", "card-casting", "card-spell", "card-spell-add",

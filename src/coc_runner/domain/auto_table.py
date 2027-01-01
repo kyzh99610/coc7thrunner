@@ -58,6 +58,12 @@ def exits(session: SessionState) -> list[ScenarioScene]:
     return [*free, *shut[:1]]
 
 
+def worn_out(session: SessionState, scene: ScenarioScene) -> bool:
+    """They have been there, and nothing is left to be found or decided."""
+    runtime = session.canonical_state.scene_runtime.get(scene.scene_id) if session.canonical_state else None
+    return bool(runtime and runtime.entry_count) and not _hides_something(session, scene) and not _awaits_a_decision(session, scene)
+
+
 def is_open(session: SessionState, scene: ScenarioScene) -> bool:
     return _open(session, scene)
 
@@ -143,10 +149,14 @@ def may_enter(session: SessionState) -> list[ScenarioNPC]:
     clues = [clue for clue in session.scenario.clues if clue.clue_id in scene.linked_clue_ids]
     about = "\n".join([scene.summary, *scene.keeper_notes, *(part for clue in clues for part in (
         clue.text, clue.fail_forward_text or "", *clue.alternate_paths))])
-    return [npc for npc in session.scenario.npcs
+    free = [npc for npc in session.scenario.npcs
             if npc.initial_scene_id is None and _could_walk_in(npc, about, scene.title)
             and (runtime := session.canonical_state.npc_runtime.get(npc.npc_id)) is not None
             and not (runtime.present_in_scene and runtime.active_scene_id == here)]
+    # In a crowded place not everybody is introduced on arriving. They are still there.
+    waiting = [npc for npc in session.scenario.npcs if (runtime := session.canonical_state.npc_runtime.get(npc.npc_id)) is not None
+               and runtime.present_in_scene and runtime.active_scene_id == here and not runtime.known_to_investigators]
+    return [*free, *waiting]
 
 
 @dataclass(frozen=True, slots=True)

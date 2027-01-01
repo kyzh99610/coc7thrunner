@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from coc_runner.api.dnd.card_page import render_card_tab, render_first_card
 from coc_runner.api.dnd.parts import (
-    MODE_OPTIONS, Forms, card, drawer, e, lines, more, phrases, pick, pips, prose, record_line, result_card, seat_forms, tag, tick, ticks, write,
+    MODE_OPTIONS, Forms, card, drawer, e, lines, more, phrases, pick, pips, prose, record_line, result_card, seat_forms, tag, tick, ticks, write, table_talk,
 )
 from coc_runner.api.dnd.player_bag import render_bag
 from coc_runner.api.dnd.player_fight import able, lent_ticks, powers, render_answers, render_fight, spell_targets
@@ -103,7 +103,9 @@ def _asks(view: PlayerView, forms: Forms) -> str:
         how = {"advantage": "有优势", "disadvantage": "有劣势"}.get(ask.mode, "")
         title = ask_title(ask, view.me) + (f" {signed(bonus)}" if bonus is not None else "")
         blocks.append(card(f"要你掷：{title}", (f"<p>{e(why)}</p>" if why else "") + (f"<p>{tag(how, 'warn')}</p>" if how else "")
-                           + forms("roll", _roll_extras(view.me, ask.kind), "掷骰", hidden={"ask_id": ask.ask_id}, look="large"), css="keeper-next-step"))
+                           + forms("roll", _roll_extras(view.me, ask.kind), "掷骰", hidden={"ask_id": ask.ask_id}, look="large")
+                           + (forms("think-again", "", "骰子还没掷，换个做法", look="ghost", css="toolbar") if view.deeds and ask.kind == "check" and not view.fight else ""),
+                           css="keeper-next-step"))
     return "".join(blocks)
 
 
@@ -203,7 +205,7 @@ def _talk(view: PlayerView, forms: Forms) -> str:
                           + prose("text", "写给大家看", rows=3, limit=2000, needed=True, example="我蹲下来看看门缝里有没有光，小声问：“有人吗？”", anchor="act-text")
                           + tick("private", "只让主持人知道"), "说出来", look="large")
                + (f'<h3>主持人还没回应的</h3><ul class="event-list">{waiting}</ul>' if waiting else ""), anchor="act", css="keeper-narration")
-    return told + act
+    return told + act + table_talk(forms)
 
 
 def _lines(said: Sequence[Said], *, timed: bool = True) -> str:

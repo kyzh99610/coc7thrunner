@@ -327,7 +327,11 @@ def test_a_player_at_an_ai_keepers_table_can_answer_it_but_not_run_it(table) -> 
     empty = {"origin": ORIGIN, "content-type": "application/x-www-form-urlencoded"}  # What a browser sends for a form with only a button.
     refused = guest.post(mine + "/leave-it", headers=empty, follow_redirects=False)
     assert refused.status_code == 409 and "没有等你决定的掷骰了" in refused.text
-    for path in (SESSION + "/keeper/auto-table", SESSION + "/keeper/auto-table/run", mine + "/auto-table/go", mine.replace("-1", "-2") + "/leave-it"):
+    asked = guest.post(mine + "/talk", data={"text": "这里几楼？"}, headers={"origin": ORIGIN}, follow_redirects=False)
+    assert asked.status_code == 303 and "（这里几楼？）" in guest.get(mine).text
+    assert guest.post(mine + "/rethink", headers=empty, follow_redirects=False).status_code == 409, "nothing has been asked for yet"
+    version = service.snapshot_session(SESSION_ID)["state_version"]
+    for path in (SESSION + "/keeper/talk", mine.replace("-1", "-2") + "/talk", mine.replace("-1", "-2") + "/rethink", SESSION + "/keeper/auto-table", SESSION + "/keeper/auto-table/run", mine + "/auto-table/go", mine.replace("-1", "-2") + "/leave-it"):
         assert guest.post(path, data={"run": "go", "ai_keeper": ""}, headers={"origin": ORIGIN}, follow_redirects=False).status_code == 403, path
     assert guest.get(mine + "/auto-table/changes").status_code == 403
     assert service.snapshot_session(SESSION_ID)["state_version"] == version

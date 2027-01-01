@@ -19,6 +19,7 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.npc_dialogue import KEEPER_NPC_DIALOGUE_RESOLUTION_ACTION_TYPE
 from coc_runner.domain.player_declaration import is_keeper_declaration_author
+from coc_runner.domain.table_talk import TABLE_TALK
 from coc_runner.domain.turn_evidence import (
     KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE, KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE, KEEPER_SCENE_TRANSITION_ACTION_TYPE,
@@ -63,6 +64,8 @@ def keeper_table(snapshot: Mapping[str, Any]) -> LiveTable:
     for actor_id, attendance in (snapshot.get("participant_attendance") or {}).items():
         if attendance.get("return_requested_at"):
             news.append((f"return:{actor_id}:{attendance['return_requested_at']}", f"{names.get(actor_id, '调查员')} 想回来"))
+    news += [(f"talk:{event['event_id']}", str(event.get("text") or "")[:60]) for event in (snapshot.get("timeline") or [])[-3:]
+             if (event.get("structured_payload") or {}).get("control_type") == TABLE_TALK and str(event.get("actor_id")) in names]
     return LiveTable(
         changes_href=session_path(session_id, "changes"), version=int(snapshot["state_version"]),
         rejoin_href=session_path(session_id, "join"), news=news,

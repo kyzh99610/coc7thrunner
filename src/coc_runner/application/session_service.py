@@ -24034,7 +24034,7 @@ class SessionService:
             )
             event_text = (
                 request.result_narration if participant.display_name in request.result_narration
-                else f"{participant.display_name}的调查结果：{request.result_narration}"
+                else f"{participant.display_name}：{request.result_narration}"
                 if effective_language == LanguagePreference.ZH_CN
                 else (
                     f"The Keeper resolved {participant.display_name}'s investigation: "

@@ -85,6 +85,23 @@ class Play(Resting):
         self.table.deeds.append(deed)
         self.note("deed", text, who=hero.who, only=[hero_id] if private else None)
 
+    def aside(self, text: str, *, hero_id: str = "", only: Sequence[str] = ()) -> None:
+        """A word across the table. It is nobody's deed."""
+        if not text.strip():
+            raise Refusal("先写点什么。")
+        self.note("talk", text.strip(), who=self.hero(hero_id).who if hero_id else DM, only=list(only) or None)
+
+    def think_again(self, hero_id: str) -> None:
+        """Hearing what would have to be rolled, a player would rather do something else."""
+        mine = [one for one in self.table.asks if one.hero_id == hero_id]
+        if self.table.fight or not any(one.hero_id == hero_id for one in self.table.deeds) or len(mine) != 1 or mine[0].kind != "check" or mine[0].dice or mine[0].condition or mine[0].together:
+            raise Refusal("这一掷躲不开。")
+        if len(self.table.asks) > 1 or self.table.results:
+            raise Refusal("同伴已经在掷了，这一轮先掷完。")
+        self.table.asks = []
+        self.table.deeds = [one for one in self.table.deeds if one.hero_id != hero_id]
+        self.note("note", f"{self.hero(hero_id).name}改主意了。", who=hero_id)
+
     def take_back(self, hero_id: str, deed_id: str) -> None:
         deed = next((one for one in self.table.deeds if one.deed_id == deed_id and one.hero_id == hero_id), None)
         if deed is None:

@@ -8,8 +8,9 @@ from coc_runner.api.web_app_layout import LiveTable
 from coc_runner.api.web_investigator_page import render_player_note
 from coc_runner.api.web_keeper_page import render_keeper_tool
 from coc_runner.api.web_navigation import session_path
+from coc_runner.api.web_table_talk import render_rethink
 from coc_runner.application import auto_table_words as words
-from coc_runner.application.auto_table import Kind, next_step, undecided_failures
+from coc_runner.application.auto_table import Kind, can_rethink, next_step, undecided_failures
 from coc_runner.application.auto_table_runner import AutoTableRunner, Status, all_ai
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS
@@ -157,11 +158,11 @@ def _going_on(session: SessionState, viewer_id: str, runner: AutoTableRunner | N
             '<button class="button-button" type="submit">继续</button></form><p class="helper">')
 
 
-def render_player_auto_table(session: SessionState, viewer_id: str, runner: AutoTableRunner | None) -> tuple[str, str]:
-    """A choice this player has to make, and one quiet line about who at the table is not a person."""
+def render_player_auto_table(session: SessionState, viewer_id: str, runner: AutoTableRunner | None) -> tuple[str, str, str]:
+    """A choice this player has to make, a way out of a roll, and one quiet line about who at the table is not a person."""
     table = session.auto_table
     if table is None or session.status == SessionStatus.COMPLETED:
-        return "", ""
+        return "", "", ""
     names = [person.display_name for person in session.participants if person.actor_id in table.seats and person.actor_id != viewer_id]
     lines = [*(["这一桌由 AI 主持。"] if table.keeper else []), *([f'{"、".join(names)}由 AI 来玩。'] if names else []),
              *(["你的位置现在由 AI 来玩。想自己来，请主持人在主持台上改。"] if viewer_id in table.seats else [])]
@@ -173,4 +174,5 @@ def render_player_auto_table(session: SessionState, viewer_id: str, runner: Auto
             "可以花幸运补上，或者孤注一掷再来一次（在「检定」里）。不想试了，就让故事往下走。"),
             f'<form method="post" action="{session_path(session.session_id, "investigator", viewer_id, "leave-it")}">'
             '<button class="button-button" type="submit">认了，继续</button></form>')
-    return choice, note
+    way_out = render_rethink(session.session_id, viewer_id) if table.keeper and viewer_id not in table.seats and can_rethink(session, viewer_id) else ""
+    return choice, way_out, note

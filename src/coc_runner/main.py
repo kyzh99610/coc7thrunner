@@ -26,6 +26,7 @@ from coc_runner.api.web_problems import explain_in_words
 from coc_runner.api.web_live_table import InPlaceRedirectMiddleware, router as live_table_router
 from coc_runner.api.routes.auto_table import player_router as auto_table_player_router, router as auto_table_router
 from coc_runner.api.routes.reading_room import router as reading_room_router
+from coc_runner.api.routes.table_talk import player_router as table_talk_player_router, router as table_talk_router
 from coc_runner.api.routes.health import router as health_router
 from coc_runner.api.routes.host_access import router as host_access_router
 from coc_runner.api.routes.knowledge import router as knowledge_router
@@ -225,6 +226,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     app.include_router(web_app_assets_router)
     app.include_router(live_table_router)
     app.include_router(auto_table_player_router)
+    app.include_router(table_talk_player_router)
     if investigator_guest:
         app.include_router(web_app_router)
         app.include_router(session_records_router)
@@ -238,6 +240,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     app.include_router(dnd_router)
     app.include_router(keeper_turn_draft_router)
     app.include_router(auto_table_router)
+    app.include_router(table_talk_router)
     app.include_router(local_ai_configuration_router)
     app.include_router(chat_settings_router)
     app.include_router(reading_room_router)

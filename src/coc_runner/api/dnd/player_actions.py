@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from coc_runner.api.dnd.card_actions import CARD_ACTIONS
 from coc_runner.api.dnd.forms import Form, amount, line, maybe, number, one_of, picked, ticked, words
+from coc_runner.domain.table_talk import only_talk
 from coc_runner.dnd.cards import STANDARD_ARRAY, make_hero, ready_made, roll_scores
 from coc_runner.dnd.models import Hero
 from coc_runner.dnd.play import AT_FOES, AT_FRIENDS, Play
@@ -59,7 +60,14 @@ def _remake(play: Play, me: str, form: Form) -> None:
     play.seat_card(me, Hero(hero_id=me, name=hero.player or hero.name, player=hero.player, level=hero.level))
 
 
+def _talk(play: Play, me: str, form: Form) -> None:
+    play.aside(line(form, "text", "桌边说一句", limit=300, needed=True), hero_id=me, only=[me] if ticked(form, "private") else ())
+
+
 def _act(play: Play, me: str, form: Form) -> None:
+    if aside := only_talk(form.get("text", "")):
+        play.aside(aside[:300], hero_id=me, only=[me] if ticked(form, "private") else ())
+        return
     play.declare(me, words(form, "text", "你做什么", limit=2000, needed=True), private=ticked(form, "private"))
 
 
@@ -147,6 +155,8 @@ PLAYER_ACTIONS: Mapping[str, Action] = {
     "ready": Action(_ready, "选了现成的人物"),
     "remake": Action(_remake, "重新做人物卡"),
     "act": Action(_act, "说了要做什么", "act"),
+    "talk": Action(_talk, "说了一句", "table-talk"),
+    "think-again": Action(lambda play, me, form: play.think_again(me), "换个做法", "act"),
     "take-back": Action(lambda play, me, form: play.take_back(me, form.get("deed_id", "")), "收回了一句话", "act"),
     "roll": Action(_roll, "掷骰"),
     "check": Action(_check, "掷骰"),

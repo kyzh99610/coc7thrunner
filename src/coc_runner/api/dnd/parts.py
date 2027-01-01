@@ -128,6 +128,13 @@ def lines(text: str, css: str = "") -> str:
     return f'<div class="preserve-lines {e(css)}">{e(text)}</div>' if text else ""
 
 
+def table_talk(forms: Forms, *, dm: bool = False, lately: str = "") -> str:
+    """One line across the table: a question to the Dungeon Master, a word to the others. Never anybody's turn."""
+    example = "例如 今天先到这一仗为止" if dm else "例如 这座桥有多宽？我能过个察觉吗？"
+    return card("", (f'<ul class="event-list">{lately}</ul>' if lately else "") + forms("talk", write("text", "桌边说一句（不算行动）", limit=300, needed=True, example=example) + ("" if dm else tick("private", "只问主持人")), "说"),
+                anchor="table-talk")
+
+
 MODE_OPTIONS: Options = tuple(MODES.items())
 
 
@@ -144,7 +151,8 @@ def record_line(*, kind: str, name: str, text: str, at: str, private: bool, note
     when = f' <span class="helper">{when}</span>' if when else ""
     if kind == "scene":
         return f'<li class="scene-mark"><h3>{e(text)}</h3></li>'
-    who = f"<b>{e(name)}</b>：" if kind in {"say", "deed"} and name else ""
+    who = f"<b>{e(name)}</b>：" if kind in {"say", "deed", "talk"} and name else ""
+    text = f"（{text}）" if kind == "talk" else text
     whisper = f"{tag('私下')} " if private else ""
     behind = f'<span class="helper">{e(note)}</span>' if note else ""
     return f'<li class="said-{e(kind)}"><div class="preserve-lines">{whisper}{who}{e(text)}</div>{behind}{when}</li>'

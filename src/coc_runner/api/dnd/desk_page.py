@@ -8,7 +8,7 @@ from coc_runner.api.dnd.adventure_page import render_adventure_tab
 from coc_runner.api.dnd.desk_fight import KINDS, adjust, difficulty, render_desk_fight, render_foes, seated, state_pick
 from coc_runner.api.dnd.desk_help import render_help
 from coc_runner.api.dnd.parts import (
-    MODE_OPTIONS, Forms, card, count, desk_forms, drawer, e, filled, lines, more, phrases, pick, pips, prose, record_line, result_card, tag, tick, ticks, write,
+    MODE_OPTIONS, Forms, card, count, desk_forms, drawer, e, filled, lines, more, phrases, pick, pips, prose, record_line, result_card, tag, tick, ticks, write, table_talk,
 )
 from coc_runner.api.web_app_layout import ENTER_BUTTON, LiveTable, PageTab, local_time, render_desk
 from coc_runner.api.web_keeper_page import bar
@@ -157,7 +157,8 @@ def _say(table: Table, forms: Forms) -> str:
     body = (f'<fieldset class="declarations"><legend>玩家说</legend>{deeds}</fieldset>' if deeds else "")
     body += prose("text", "你说", rows=5, limit=6000, needed=True, example="大家看到了什么，后来怎样了。", anchor=SAY) + more("只说给某几个人听", ticks("only_", "谁听得到", names.items()))
     aside = forms.other("seen-all", "都看到了，不用回应") if deeds else ""
-    return card("接着讲", forms("narrate", body, "说给大家听", look="large", extra=aside), css="keeper-narration", anchor="say")
+    return card("接着讲", forms("narrate", body, "说给大家听", look="large", extra=aside), css="keeper-narration", anchor="say") + table_talk(
+        forms, dm=True, lately="".join(_line(table, one) for one in [one for one in table.log[-20:] if one.kind == "talk"][-4:]))
 
 
 def _ask(table: Table, forms: Forms) -> str:

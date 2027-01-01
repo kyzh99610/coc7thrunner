@@ -22,6 +22,8 @@ from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.application.push_check_workflow import pending_push_check_authorizations
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.table_dice import roll_table_dice
+from coc_runner.application.table_talk import say_aside
 from coc_runner.domain.errors import ConflictError, StoredSessionUnreadable
 from coc_runner.domain.investigator_location import player_declaration_audience
 from coc_runner.domain.models import (
@@ -29,15 +31,21 @@ from coc_runner.domain.models import (
     PlayerActionRequest, SessionEvent, SessionState, SessionStatus, VisibilityScope,
 )
 from coc_runner.domain.secrets import is_clue_known_to_investigator
+from coc_runner.domain.table_dice import TableDiceRequest
+from coc_runner.domain.table_talk import TableTalkRequest, only_talk
 
 CODE_LASTS = 30 * 60
 WRONG_CODES = 5  # In one room, before it has to wait for a fresh code.
 MAX_ROOMS = 20
 LONGEST = 1200  # A declaration on the page has the same limit.
 _ROLLING = re.compile(r"_(check_)?prompt$|_call$")
+# What players of dice bots have in their fingers: “.ra 侦查”, “。rd6”, “.rh”.
+_DICE_BOT = re.compile(r"[.。．/](r(?:a|c|h|d|b|p)?|sc|en|st|log|init|ri|help|jrrp|pc|coc|dnd)(?![a-z])\s*(.*)", re.IGNORECASE)
 _TROUBLE = (ValueError, LookupError, PermissionError, ConflictError)
 HELP = ("直接说你要做什么，比如“我翻翻柜台后面的登记簿”。\n"
-        "掷：掷主持人要你掷的骰子。\n"
+        "（放在括号里）：桌边话，问主持人一句，不算行动。\n"
+        "掷：掷主持人要你掷的骰子。写“.ra 侦查”也行；“.r 2d6”随手掷几颗。\n"
+        "换个做法：AI 主持要你掷骰，还没掷就改主意。\n"
         "再试 换个什么办法：失败以后拼一次。\n"
         "花幸运：把差一点的失败补成成功。\n"
         "就这样：不再试了，接着往下走。\n"
@@ -253,8 +261,15 @@ class ChatTable:
         if session.status != SessionStatus.ACTIVE:
             return [{SessionStatus.PLANNED: "还没开场，等主持人。", SessionStatus.PAUSED: "这一桌暂停着。"}.get(session.status, "这局已经讲完了。")]
         try:
+            if aside := only_talk(text):
+                return [self._aside(session, actor, aside, private=private)]
+            if typed := _DICE_BOT.fullmatch(text):
+                return [self._typed_dice(session, actor, typed[1].lower(), typed[2], private=private)]
             if text in {"掷", "骰", "掷骰", "roll"}:
                 return [self._roll(session, actor)]
+            if text == "换个做法":
+                AutoTableService(self.sessions).rethink(session.session_id, actor)
+                return ["好，那你要怎么做？"]
             if pushed := re.fullmatch(r"再试\s*(.*)", text):
                 return [self._push(session, actor, pushed[1].strip())]
             if text == "花幸运":
@@ -270,13 +285,34 @@ class ChatTable:
         if rolls_for(session, [actor]):
             return "先把骰子掷了：发“掷”。"
         if actor not in inspect_player_turn(session).waiting_actor_ids:
-            return "这一轮你已经说过了，等主持人讲结果。"
+            # In a group people write five short lines instead of one long one. The rest is heard, and the turn is taken already.
+            self._aside(session, actor, text, private=private)
+            return "刚才没成。想再拼一次就写“再试 换个什么办法”，认了就发“就这样”，故事接着走。" if undecided_failures(session, [actor]) else ""
         answer = self.sessions.submit_player_action(session.session_id, PlayerActionRequest(
             actor_id=actor, action_text=text[:LONGEST], expected_state_version=session.state_version,
             structured_action={"type": "free_text_action"}, **player_declaration_audience(session, actor, private_to_keeper=private),
         ), authenticated_investigator_id=actor)
         self._own.add(answer.authoritative_event.event_id)
         return "记下了，只有主持人看得到。" if private else ""
+
+    def _aside(self, session: SessionState, actor: str, text: str, *, private: bool) -> str:
+        said = say_aside(self.sessions, session.session_id, TableTalkRequest(actor_id=actor, text=text[:300], private=private))
+        self._own.add(said.event_id)
+        return ""
+
+    def _typed_dice(self, session: SessionState, actor: str, what: str, rest: str, *, private: bool) -> str:
+        if what in {"ra", "rc", "rb", "rp", "sc"}:
+            return self._roll(session, actor) if rolls_for(session, [actor]) else "主持人还没要你掷。先说你要做什么，要掷的话他会叫你。"
+        if what not in {"r", "rd", "rh"}:
+            return "这个指令我不认得。发“帮助”看怎么玩；人物卡在自己的页面上改。"
+        if not rest.strip() and what != "rh" and rolls_for(session, [actor]):
+            return self._roll(session, actor)
+        wanted = re.match(r"\s*([0-9dD+\-＋－]*)\s*(.*)", rest)
+        dice = (f"1d{wanted[1]}" if what == "rd" and wanted[1][:1].isdigit() else wanted[1]) or "1d100"
+        roll_table_dice(self.sessions, session.session_id, TableDiceRequest(
+            actor_id=actor, expression=dice, reason=wanted[2][:120], audience="keeper" if private or what == "rh" else "table",
+            throw_key=secrets.token_hex(16)), keeper=False)
+        return ""
 
     def _roll(self, session: SessionState, actor: str) -> str:
         if step := rolls_for(session, [actor]):

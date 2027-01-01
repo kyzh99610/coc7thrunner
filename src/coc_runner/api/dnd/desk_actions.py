@@ -28,6 +28,10 @@ def _narrate(play: Play, form: Form) -> None:
     play.narrate(words(form, "text", "你说", limit=6000, needed=True), only=picked(form, "only_"), answers=picked(form, "deed_"))
 
 
+def _talk(play: Play, form: Form) -> None:
+    play.aside(line(form, "text", "桌边说一句", limit=300, needed=True))
+
+
 def _seen_all(play: Play, form: Form) -> None:
     play.seen(deeds=[one.deed_id for one in play.table.deeds])
 
@@ -283,6 +287,7 @@ def _scene_remove(play: Play, form: Form) -> None:
 DESK_ACTIONS: Mapping[str, Action] = {
     "start": Action(lambda play, form: play.start(), "开场"),
     "narrate": Action(_narrate, "讲了一段", "say"),
+    "talk": Action(_talk, "说了一句", "table-talk"),
     "seen": Action(lambda play, form: play.seen(results=[form.get("result_id", "")]), "看过一次检定"),
     "seen-all": Action(_seen_all, "看过大家说的"),
     "tell": Action(_tell, "说了一段"),

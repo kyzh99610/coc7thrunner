@@ -1,0 +1,7 @@
+当前任务：{{task_label}}
+
+asked 是玩家刚才在桌边说的话；place 是大家现在的地方；people_here 是在场的人物；can_go_to 是能去的地方；known 是已经找到的线索；recently 是刚才发生的事（最后一条最新）；card 是提问的人的人物卡；rules 是有关的规则。
+
+{{context_json}}
+
+只返回 JSON。

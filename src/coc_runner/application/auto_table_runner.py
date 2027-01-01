@@ -22,7 +22,7 @@ _PATIENT_FOR = 2 * 60 * 60  # How long an unattended table is watched before it 
 _TRIES = 6
 _DOING = {
     Kind.DECLARE: "{names}正在想要做什么……", Kind.ROLL: "{names}在掷骰……", Kind.RULE: "AI 主持人正在裁定……",
-    Kind.TELL: "AI 主持人正在讲结果……", Kind.END: "故事要收尾了……", Kind.FIGHT: "正在打……", Kind.TIDY: "正在收拾战场……",
+    Kind.TELL: "AI 主持人正在讲结果……", Kind.ANSWER: "AI 主持人在回话……", Kind.END: "故事要收尾了……", Kind.FIGHT: "正在打……", Kind.TIDY: "正在收拾战场……",
 }
 
 

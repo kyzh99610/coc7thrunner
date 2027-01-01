@@ -11,9 +11,11 @@ from pydantic import BaseModel, Field
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, sentences, tempers
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.dnd.core import check_name
-from coc_runner.dnd.models import Adventure, Deed, Hero, Person, Result, Reward, Scene, SceneCheck, Table
+from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
 from coc_runner.dnd.rules import SKILLS
 from coc_runner.dnd.view import PlayerView, health, view_for
+from coc_runner.domain.table_talk import wants_an_answer
+from coc_runner.toolbox.finding import find
 
 NO_ROLL = "不用掷"
 _LOOKING = {"investigation", "perception", "arcana", "history", "nature", "religion", "survival"}  # skills one can search a room with
@@ -72,7 +74,8 @@ def _one_of(values: Iterable[str]) -> dict[str, Any]:
 # --- the players -----------------------------------------------------------------------------------------------------
 
 def _spoken(view: PlayerView, most: int) -> list[str]:
-    told = [f"{one.name}：{one.text}" if one.kind == "deed" else one.text for one in view.log if one.kind in {"say", "deed", "scene", "loot"} and one.text]
+    told = [f"{one.name}：{one.text}" if one.kind == "deed" else f"{one.name}：（{one.text}）" if one.kind == "talk" else one.text
+            for one in view.log if one.kind in {"say", "deed", "scene", "loot", "talk"} and one.text]
     return [cut(text, 260) for text in told[-most:]]
 
 
@@ -199,9 +202,34 @@ def _place(table: Table) -> dict[str, Any]:
 
 def _recently(table: Table, heard_by: Sequence[str], most: int) -> list[str]:
     called = {hero.hero_id: hero.name for hero in table.heroes}
-    told = [(f"{called[one.who]}：" if one.who in called and one.kind == "deed" else "") + one.text for one in table.log
-            if one.kind in {"say", "deed", "scene"} and one.text and (one.only is None or set(heard_by) <= set(one.only))]
+    told = [(f"{called[one.who]}：" if one.who in called and one.kind in {"deed", "talk"} else "") + (f"（{one.text}）" if one.kind == "talk" else one.text)
+            for one in table.log if one.kind in {"say", "deed", "scene", "talk"} and one.text and (one.only is None or set(heard_by) <= set(one.only))]
     return [for_model(cut(text, 260)) for text in told[-most:]]
+
+
+def asked(table: Table) -> list[Entry]:
+    """Questions across the table that the AI at its head has not dealt with. Those asked privately are never mixed with the others."""
+    auto, people = table.auto or Sitting(), {hero.hero_id for hero in table.heroes} - set(table.auto.seats if table.auto else ())
+    places = [place for place, one in enumerate(table.log) if one.entry_id == auto.heard]
+    waiting = [one for one in table.log[places[-1] + 1 if places else 0:] if one.kind == "talk" and one.who in people and wants_an_answer(one.text)]
+    return [one for one in waiting if one.only == waiting[0].only][:4]
+
+
+def answer_context(table: Table, questions: Sequence[Entry]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Only what the one who asks may know: the answer is read by nobody before the players do."""
+    hero = next(one for one in table.heroes if one.hero_id == questions[0].who)
+    view, said = view_for(table, hero.hero_id), "".join(one.text for one in questions)
+    called = {one.hero_id: one.name for one in table.heroes}
+    context = {
+        "asked": [{"who": called[one.who], "says": for_model(one.text)} for one in questions],
+        "place": {"name": view.scene_title, "looks_like": cut(table.scene.read_aloud, 400)},
+        "recently": _recently(table, questions[0].only or [one.hero_id for one in table.heroes], 8),
+        "party": [f"{one.name}，{one.people} {one.calling} {one.level} 级，{health(one)}" for one in table.heroes],
+        "card": {"name": hero.name, "carries": [one.name for one in view.me.items][:14], "spells": [one.name for one in view.me.spells][:12],
+                 "numbers": {name: hero.skill_bonus(key, ability) for key, (name, ability) in SKILLS.items() if name in said}},
+        "rules": [cut(told, 260) for one in questions for _, told in find(one.text, rules="dnd5", chair="player", limit=2)][:3],
+    }
+    return context, _object({"answer": {"type": "string"}})
 
 
 def _foes(table: Table, offered: Offers) -> list[str]:
@@ -287,12 +315,12 @@ def guess_ruling(table: Table, deeds: Sequence[Deed], offered: Offers) -> DndRul
         fight=YES if offered.fight and re.search("攻击|动手|砍|射|杀", said) else NO)
 
 
-def plain_result(one: Told) -> str:
+def plain_result(one: Told, turn: int = 0) -> str:
     if one.learns:
         return f"{one.name}：{one.learns}"
     if one.missed is not None:
         return one.missed or f"{one.name}忙了好一阵，没有弄明白。"
-    return f"{one.name}{NO_CHANGE}"
+    return f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
 
 
 # --- keeping secrets -------------------------------------------------------------------------------------------------
