@@ -99,7 +99,8 @@ def opening(text: str) -> str:
 
 
 def worth_noting(text: str) -> list[str]:
-    return [] if re.fullmatch(r"\W*(?:(?:暂?无(?:具体|明确|特别|相关)?(?:的)?(?:信息|欲望|说明|描述|要求)|无|没有|不详|未知|未提及|不明|暂无|已死亡|(?:文本|文中|原文|剧本)?(?:中)?(?:未|没有)(?:明确)?(?:说明|提及|提到))\W*)*", text) else [text]
+    text = re.sub("(?:^|(?<=[。；]))(?:未知|不详|未明确|无明确[^，。；]{0,4})[，,]可能[^。；]*[。；]?", "", text)  # What the book does not say is not guessed at.
+    return [] if re.fullmatch(r"\W*(?:(?:暂?无(?:具体|明确|特别|相关)?(?:的)?(?:信息|欲望|说明|描述|要求)|无|没有|不详|未知|未明确|未提及|不明|暂无|已死亡|(?:文本|文中|原文|剧本)?(?:中)?(?:未|没有)(?:明确)?(?:说明|提及|提到))\W*)*", text) else [text]
 
 
 def made_up(text: str, piece: str) -> bool:

@@ -782,7 +782,7 @@ def in_nobodys_mouth(others: Iterable[str], text: str, name: str, *, learns: str
     return "".join(kept).strip()
 
 
-_QUOTED = re.compile("“([^“”]{8,})”")
+_QUOTED = re.compile("[“「]([^“”「」]{8,})[”」]")  # What the model is shown has the other kind of marks.
 _DECIDED = re.compile("(?:你们|众人|大家|一行人|[两二三四五六几]人|调查员们?)(?:[^，。！？]{0,6}|[^。！？“”]{1,24}，(?:也|都|便|就)?)(?:决定|打算|准备(?!好))")
 
 
@@ -802,6 +802,7 @@ def told_by_keeper(text: str, name: str) -> str:
     return "".join(map(third, sentences(text)))
 
 
+_REFUSES = re.compile("别(?:再|来|想)*(?:[跟向找从][我他她这][^，。]{0,3}?)?(?:问|打听|打探|烦|管|套)|无可奉告|(?:与|跟|和)你们?无关|不关你|没(?:有)?什么(?:好|可)说|滚|少管|不(?:能|方便|便|想)(?:多)?说")
 _FAILS = re.compile("纹丝不动|(?:打|推|撞|砸|踹|撬|拉|搬|掰)不[开动]|没(?:能|有)?(?:打|推|撞|砸|踹|撬|拉|搬)(?:开|动)|(?:打|砸|踢|扑|抓|刺|砍|射)(?:了个)?空|没(?:能)?(?:成功|得手|打中|砸中|抓住|按住|绑住)|失了?手|白费|徒劳")
 
 
@@ -816,8 +817,9 @@ def left_unanswered(does: str, text: str, players: Iterable[str]) -> bool:
 
 
 def takes_it_back(one: Told, text: str) -> bool:
-    """The dice said yes, and the telling says no."""
-    return bool(one.roll and not one.missed and _FAILS.search(_unquoted(text)))
+    """The dice said yes, and the telling says no: the door stays shut, or whoever was talked round still says “none of your business”."""
+    talked = one.roll and re.search("话术|说服|取悦|恐吓|魅惑", str(one.roll.get("what")))
+    return bool(one.roll and not one.missed and (_FAILS.search(_unquoted(text)) or talked and _REFUSES.search("".join(re.findall("“[^”]*”", text)))))
 
 
 def nothing_settled(text: str) -> str:

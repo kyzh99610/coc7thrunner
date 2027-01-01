@@ -17,7 +17,7 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
 from coc_runner.application.reading_notes import opening
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -135,6 +135,11 @@ def _read(model: Librarian, text: str = BOOK, **more: Any):
 
 # --- the words in a file ---------------------------------------------------------------------------------------------
 
+def test_who_is_missing_does_not_sit_in_the_first_room() -> None:
+    assert all(_MISSING.search(role) for role in ("失踪的程序员，游戏的作者", "程序员，离奇失踪", "早稻田学生，下落不明"))
+    assert not any(_MISSING.search(role) for role in ("失踪的程序员的妹妹", "调查五起失踪案的刑警", "寻找失踪哥哥的画家", "失踪者的房东"))
+
+
 def test_the_opening_does_not_run_ahead() -> None:
     assert opening("1932 年，沈宅。老太太上个月走了。你们在书房下面发现一个隐蔽的入口。女儿请你们来清点藏书。如果你们拒绝，她会哭。") == "1932 年，沈宅。老太太上个月走了。女儿请你们来清点藏书。"
 
@@ -216,6 +221,8 @@ def test_what_is_found_is_written_for_the_table() -> None:
     assert as_found("若调查员询问，她会交出镜子。") == "她会交出镜子。"
     assert as_found("纸上写着「别回头」。看完损失 1D3 点理智。如果失败，守秘人可以让他晕倒。") == "纸上写着“别回头”。"
     assert as_found("三名高分玩家失踪。") == "三名高分玩家失踪。"
+    assert as_found("周先生 — 线索 C2(周先生每晚一点出门剪线),+3。") == "周先生每晚一点出门剪线。"
+    assert as_found("小指上多了一根红线。若掷出 1，他袖子里露出一截草。找草人时 +1 奖励骰。") == "小指上多了一根红线。他袖子里露出一截草。"
     assert as_found("线索 L13：你们亲眼看见第十三关。背面写着日期（线索 DT）。") == "你们亲眼看见第十三关。背面写着日期。"
     assert as_found("她送来三顶帽子。需判断是否以恶意对待好意。玩家有机会捡到图纸。") == "她送来三顶帽子。"
     assert as_found("铭文很短，一看就懂，。医学。") == "铭文很短，一看就懂。"
@@ -366,6 +373,12 @@ def test_a_title_and_a_first_name_are_enough_to_know_somebody_again() -> None:
     reader = ScenarioReader(LocalLLMService(Librarian(), enabled=True))
     reader._people = {name: _Person(name) for name in ("伯特·特纳", "莎拉·特纳", "伯特总管", "特纳太太", "艾伦·金", "艾伦·布朗", "艾伦医生", "警探")}
     assert reader._by_title("伯特总管").name == "伯特·特纳"
+    for name in ("汤川修一", "灰原迅", "灰原烈", "白峰雫", "白峰玄斋"):
+        reader._people[name] = _Person(name)
+    assert reader._by_title("汤川刑警").name == "汤川修一" and reader._by_title("迅").name == "灰原迅" and not reader._by_title("白峰老师")
+    reader._people |= {name: _Person(name, role=role, place=place) for name, role, place in (
+        ("久我文子", "老旅馆老板娘", "旅馆"), ("老板娘", "老板娘，爱笑", "旅馆"), ("老板", "酒馆老板", "酒馆"), ("久我真琴", "护士，老板娘的外甥女", "旅馆"))}
+    assert reader._by_trade(reader._people["老板娘"]).name == "久我文子" and not reader._by_trade(reader._people["老板"])
     assert not any(map(reader._by_title, ("特纳太太", "艾伦医生", "警探", "莎拉·特纳")))  # Which of them, the book has to say.
 
 

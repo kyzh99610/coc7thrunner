@@ -17,6 +17,7 @@ _NOT_A_DEED = re.compile(
     r"|(?:大家|你们)?(?:先)?(?:等我?(?:一下|下|一会儿?|会儿?)?|稍等)[，, ]?(?:我)?(?:先|得|要)?(?:去)?(?:上个?厕所|上个?洗手间|接个?电话|拿个?外卖|拿个?快递|倒杯水|喝口水|吃个?饭|充个?电)[^，。]{0,4}[。.…!！~～]*", re.I)
 _TO_THE_KEEPER = re.compile(r"@?(?:kp|dm|gm|主持人?|守秘人|城主)[，, 、]?\s*[^：:\n]{2,60}?(?:[?？]|[吗呢么]|哪(?:里|儿)?|谁|多少|什么(?:技能|东西|意思|线索)?)[。.…~～?？]*", re.I)
 
+_MAY_I = re.compile(r"@?(?:kp|dm|gm|主持人?|守秘人|城主)[，, 、]?\s*(?:请问|问一下)?[^：:，,。\n]{0,6}?(?:能不能|可不可以|能否|可否|要不要|会不会|是不是)[^。！!\n]{2,50}", re.I)
 # The player has lost the thread. Nobody's hero asks the air “so where are we again?”.
 _LOST = re.compile(r"(?:(?:我们|咱们|大家|我|刚才|现在|这会儿|话说|所以|那|呃|诶|哎)[，, ]?)*(?:(?:现在|到底|是)*在(?:哪(?:里|儿)?|什么地方)|(?:说|讲|玩|进行)到(?:哪(?:里|儿)?|什么地方)|(?:是)?什么情况|(?:该|轮到)谁|该干(?:嘛|什么|啥)|要(?:干(?:嘛|什么|啥))|(?:的)?任务是什么|发生了?什么)(?:来着|了|来了|的|说|行动|说话)*[啊呀呢吧哈]?[。.…~～?？!！]*")
 
@@ -37,7 +38,7 @@ def only_talk(written: str) -> str:
 
     Laughter, “back in a minute” and “KP, where are we?” need no brackets."""
     text = written.strip()
-    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text) or _LOST.fullmatch(text) or _BY_THE_WAY.fullmatch(text):
+    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text) or _MAY_I.fullmatch(text) or _LOST.fullmatch(text) or _BY_THE_WAY.fullmatch(text):
         return text
     if not text.startswith(("（", "(")):
         return ""

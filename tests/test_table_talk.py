@@ -65,7 +65,7 @@ class Two:
 @pytest.mark.parametrize(("written", "said"), [
     ("（这里几楼？）", "这里几楼？"), ("(我去接个电话)", "我去接个电话"), ("（好）（等我一下）", "好 等我一下"), ("（悄悄地）我溜进去", ""), ("我看看（小声）", ""), ("", ""),
     # Without any brackets, as people type it.
-    ("哈哈哈哈", "哈哈哈哈"), ("？？？", "？？？"), ("233333", "233333"), ("等我一下，我去接个电话", "等我一下，我去接个电话"), ("kp，我们现在在哪？", "kp，我们现在在哪？"), ("KP 我有什么技能", "KP 我有什么技能"), ("在吗", "在吗"), *((one, one) for one in ("我们现在在哪来着？", "话说现在是什么情况", "刚才说到哪了", "该谁了？", "发生了什么？", "我在哪", "话说那个巨人跟来了没", "对了，我的枪还在吗？")), ("手滑了", "手滑了"),
+    ("哈哈哈哈", "哈哈哈哈"), ("？？？", "？？？"), ("233333", "233333"), ("等我一下，我去接个电话", "等我一下，我去接个电话"), ("kp，我们现在在哪？", "kp，我们现在在哪？"), ("KP 我有什么技能", "KP 我有什么技能"), ("kp 我能不能直接黑进他的电脑", "kp 我能不能直接黑进他的电脑"), ("在吗", "在吗"), *((one, one) for one in ("我们现在在哪来着？", "话说现在是什么情况", "刚才说到哪了", "该谁了？", "发生了什么？", "我在哪", "话说那个巨人跟来了没", "对了，我的枪还在吗？")), ("手滑了", "手滑了"),
     ("嗯。", ""), ("好", ""), ("等一下，我先看看柜台。", ""), ("我去厕所看看", ""), ("主持人：门开了。", ""), ("KP 我搜一下柜台有没有夹层", ""), ("我哈哈大笑。", ""), ("打错了，我是说去后院", ""), ("请问这里有空房吗？", ""), ("问一下老板，昨晚谁来过。", ""), ("对了，我去把门锁上。", ""), ("对了，你昨晚在哪？", "")])
 def test_brackets_around_all_of_it_make_it_table_talk(written, said) -> None:
     assert only_talk(written) == said
@@ -193,6 +193,19 @@ def test_the_cemetery_is_found_by_asking_and_the_hidden_village_is_not() -> None
     for said, place in (("我们去墓地。", "废弃墓地"), ("我昨天去过墓地。", "天主墓地"), ("我问他墓地在哪。", "天主墓地"), ("我们去地窖。", "天主墓地")):
         assert not words.easily_found([said], place), said
     assert words.names_one_of(["我们直接去魔女之村。"], ["天主墓地", "魔女之村"]) == "魔女之村" and not words.names_one_of(["我问他魔女之村的事。"], ["魔女之村"])
+
+
+def test_nobody_says_the_same_line_three_times() -> None:
+    line = "老板扭过脸去：“他自己惹的事，别想跟我打听。”"
+    assert words.fresh(line, does="我翻墙上的笔记。", before=[words.for_model(line)]) == ""
+
+
+def test_who_was_talked_round_does_talk(app) -> None:
+    source = type("Deed", (), {"text": "我递根烟，套他的话。"})()
+    yes = words.Told(source, "林舟", {"what": "话术", "result": "极难成功"})  # type: ignore[arg-type]
+    assert words.takes_it_back(yes, "老板接过烟：“他自己惹的事，别想跟我打听。”") and not words.takes_it_back(yes, "老板接过烟：“他走之前跟人吵过一架。”")
+    no = words.Told(source, "林舟", {"what": "话术", "result": "失败"}, missed=True)  # type: ignore[arg-type]
+    assert not words.takes_it_back(no, "老板接过烟：“无可奉告。”")
 
 
 def test_a_question_gets_an_answer_and_not_an_echo() -> None:

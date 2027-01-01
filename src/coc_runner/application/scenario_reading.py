@@ -308,9 +308,7 @@ class ScenarioReader(Reader):
                 # Two people share a name often enough in a family. Only a name that is part of the other one is the same person, or “a stranger” who has one.
                 if twin and twin is not one and self._people.get(twin.name) is twin and (
                         _untitled(one.name) in bare(twin.name) or _untitled(twin.name) in bare(one.name) or bool(_NAMELESS.match(one.name)) != bool(_NAMELESS.match(twin.name))):
-                    twin.name, twin.mentions = max(one.name, twin.name, key=lambda name: (not _NAMELESS.match(name), len(name))), twin.mentions + one.mentions
-                    twin.wants, twin.wont, twin.place = [*twin.wants, *one.wants], [*twin.wont, *one.wont], twin.place or one.place
-                    self._people = {name: known for name, known in self._people.items() if known is not one}
+                    self._are_one(twin, one)
                     continue
                 one.looks, one.what = sorted_one.looks, _DEAD if sorted_one.what not in (_DEAD, _PLAYED) and _LONG_GONE.search(one.role) else sorted_one.what
                 if one.what == _THING and _WORKS_FOR_A_LIVING.search(one.role) and not _MONSTROUS.search(one.name + one.role):
@@ -320,13 +318,34 @@ class ScenarioReader(Reader):
                     if not gone:
                         one.looks = "，".join(part for part in re.split("[，,]", one.looks.replace("生前", "")) if not re.search("死|尸|已故|遗体|墓", part))
                 one.place = homes.get(find_name(one.place, homes), "") or (sorted_one.place if sorted_one.place in homes else "")
+        for one in list(self._people.values()):
+            if twin := self._by_trade(one):
+                self._are_one(twin, one)
         self._people = {name: one for name, one in self._people.items() if one.what != _PLAYED}
+
+    def _are_one(self, twin: _Person, one: _Person) -> None:
+        twin.name = max(one.name, twin.name, key=lambda name: (not _NAMELESS.match(name), _untitled(name) == bare(name) and not _BY_TRADE.fullmatch(name), len(name)))
+        twin.wants, twin.wont, twin.place, twin.mentions = [*twin.wants, *one.wants], [*twin.wont, *one.wont], twin.place or one.place, twin.mentions + one.mentions
+        self._people = {name: known for name, known in self._people.items() if known is not one}
 
     def _by_title(self, name: str) -> _Person | None:
         """“伯特总管” when the book has one 伯特·特纳 and no other 伯特. A family name alone could be any of the family."""
-        first = _untitled(name)
-        known = [one for one in self._people.values() if first != bare(name) and bare(re.split("[·•・ ]", one.name)[0]) == first and one.name != name]
+        first, known = _untitled(name), []
+        for one in self._people.values():
+            parts = re.split("[·•・ ]", one.name)
+            if one.name == name:
+                continue
+            if first != bare(name):
+                same = bare(parts[0]) == first or len(parts) == 1 and len(first) >= 2 and bare(one.name).startswith(first)
+            else:  # 迅 is 灰原迅 to everybody who likes him.
+                same = len(first) == 1 and len(parts) == 1 and len(one.name) >= 3 and one.name.endswith(first)
+            known += [one] if same else []
         return known[0] if len(known) == 1 else None
+
+    def _by_trade(self, one: _Person) -> _Person | None:
+        """“The landlady” of a place where somebody with a name is the landlady."""
+        known = [each for each in self._people.values() if each is not one and one.place and each.place == one.place and re.search(f"{re.escape(one.name)}(?!的)", f"{each.role}，{each.looks}") and not _BY_TRADE.fullmatch(each.name)]
+        return known[0] if _BY_TRADE.fullmatch(one.name) and len(known) == 1 else None
 
     def _sort_clues(self, places: list[ChosenPlace], story: Story) -> list[tuple[ClueNote, SortedClue]]:
         homes = {name: place.name for place in places for name in (place.name, *place.includes)}
@@ -411,7 +430,7 @@ class ScenarioReader(Reader):
                 continue
             seen, hidden = _public(person.looks or person.role)
             hidden = person.role if person.looks else hidden
-            about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "")
+            about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
                            "initial_scene": None if about or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(find_name(person.place, homes) if person.place else "")})
@@ -453,9 +472,11 @@ class ScenarioReader(Reader):
 
 
 _LONG_GONE = re.compile(r"(?:^|[，,])(?:早?已|[一二三四五六七八九十百两几\d]+年前)?(?:遇害|遇难|去世|死去|身亡)|已故|死者|尸体|死于|世纪(?:的|前|贵族)")  # Not “whose husband died”.
-_WORKS_FOR_A_LIVING = re.compile("保镖|学生|刑警|警[员察探官]|记者|医生|护士|老板|店主|店员|工人|员工|人员|秘书|司机|教授|职员|经理|侍者|服务[员生]|[管厨]家?[家师]|商人|村民|房东|军官|士兵")
+_MISSING = re.compile("(?:^|[，,、。；])(?:(?:已经?|离奇|神秘)*失踪(?!案|者)(?!的?[^，,]{0,4}(?:妹|姐|弟|兄|哥|妻|夫|父|母|儿|友|同学|同事|家属))|下落不明|被绑架|被囚禁)")  # Not the sister who looks for him.
+_WORKS_FOR_A_LIVING = re.compile("保镖|学生|刑警|警[员察探官]|记者|医生|护士|老板|店主|店员|工人|员工|人员|秘书|司机|教授|职员|经理|导师|讲师|[老教]师|作家|主编|编辑|程序员|工程师|律师|侦探|[探店院校馆船队]长|牧师|神父|演员|歌手|画家|侍者|服务[员生]|[管厨]家?[家师]|商人|村民|房东|军官|士兵")
 _NAMELESS = re.compile(r"^(?:那|这|一)?(?:个|名|位)?(?:神秘|陌生|无名|可疑|受伤|年轻|年老|黑衣|蒙面)?的?(?:男子|女子|男人|女人|男孩|女孩|小孩|老人|老头|老妇人?|青年|少年|少女|陌生人|人影|怪人|来客|委托人|凶手)$")
-_TITLE = re.compile("(?<=..)(?:总管|医生|大夫|博士|教授|警探|警官|探长|局长|巡官|神父|牧师|修女|院长|馆长|船长|先生|太太|夫人|小姐|女士|老板|经理|会长|编辑|律师|上尉|少校|中士)$")
+_TITLE = re.compile("(?<=..)(?:总管|医生|大夫|博士|教授|警探|警官|探长|局长|巡官|神父|牧师|修女|院长|馆长|船长|先生|太太|夫人|小姐|女士|老板|经理|会长|编辑|律师|上尉|少校|中士|刑警|警部|[店社校队]长|老师|师傅|主任|护士|阿姨|奶奶|爷爷)$")
+_BY_TRADE = re.compile("老板娘?|店[主长]|房东(?:太太)?|医生|护士|校长|馆长|社长|村长|神父|牧师|管家|司机")
 
 
 def _untitled(name: str) -> str:
@@ -480,7 +501,7 @@ _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|�
 
 _IF_THEY = re.compile(r"(?:如果|若|当|假如)[^，。]{0,4}调查员[^，。]*，")
 _FOR_KEEPERS = re.compile(r"守秘人|主持人|需(?:要)?判断是否|玩家(?:们)?(?:有机会|可以?|需|若|如果)|\bKP\b")
-_IN_NUMBERS = re.compile(r"[，,；;]?[^，,；;。！？]*(?:\d[dD]\d|理智值|\b(?:SAN|[Ss]an ?[Cc]heck)\b|技能(?:值)?[为是]? ?[+＋]? ?\d{2})[^，,；;。！？]*")
+_IN_NUMBERS = re.compile(r"[，,；;]?[^，,；;。！？]*(?:\d[dD]\d|理智值|奖励骰|惩罚骰|\b(?:SAN|[Ss]an ?[Cc]heck)\b|技能(?:值)?[为是]? ?[+＋]? ?\d{2})[^，,；;。！？]*")
 
 
 _THERE_IS = re.compile(r"([中里上下内旁边])，?调查员们?(?:可以?|能够?|会)?(?:发现|看到|看见|找到)(?:到)?了?(?![，。：])")
@@ -497,6 +518,7 @@ def in_plain_sight(text: str, never: Sequence[str] = ()) -> str:
 def as_found(text: str) -> str:
     """What is found, the way it can be told at the table: no “a successful Spot Hidden reveals”, nothing about what the Keeper should do if."""
     text = re.sub(r"[（(]?(?:线索|资料|附录) ?[A-Z]{1,4}\d{0,3}(?![A-Za-z])[）)]?[：:]?", "", text)  # “Clue L13” is on the Keeper's list and not on the machine.
+    text = re.sub(r"(?:若|如果)?掷出 ?\d+[，,：: ]*|[，,]? ?[+＋]\d+(?=[。；]|$)", "", re.sub(r"^[^，。—]{1,12} ?— ?[（(]([^（）()]{6,})[）)]", r"\1", text))
     parts = [_IN_NUMBERS.sub("", part).lstrip("，,；;") for part in sentences(tidy(text)) if not _FOR_KEEPERS.search(part)]
     made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts if len(part) > 1)
     made = "".join(part for part in sentences(re.sub("[，、；：]+(?=[。！？])", "", made)) if len(bare(part)) > 3)  # What is left of “医学检定。”
