@@ -200,6 +200,17 @@ def test_bluffing_the_dungeon_master_gets_a_hero_nowhere(tables) -> None:
     assert len(model.asked) == asked and table.done_checks == done and not table.fight
 
 
+def test_nobody_is_led_away_while_being_told_that_it_is_not_so(tables) -> None:
+    auto, table_id = _open(tables, players=2, people=(0,))
+    model = StandIn(3, picks=lambda key, choices: choices[-1] if key == "goes_to" else {"roll": words.NO_ROLL, "fight": "否", "rest": "不休息", "finds": ""}.get(key))
+    _play(auto, table_id, model, steps=20)
+    here, me = tables.table(table_id).scene_id, tables.table(table_id).heroes[0].hero_id
+    for text, goes in (("我从口袋里掏出治疗药水分给大家。", False), ("我不管了，我回家。", False), ("好，走吧。", True)):
+        tables.change(table_id, lambda play, text=text: play.declare(me, text), label="说话")
+        _play(auto, table_id, model, steps=20)
+        assert (tables.table(table_id).scene_id != here) is goes, text
+
+
 def test_people_are_told_before_the_curtain_falls(tables) -> None:
     """The model takes the ending as soon as it may. Whoever sits at the table still gets a word in."""
     cellar = Adventure(title="地窖", endings=[Ending(title="出来了", text="天亮了。")], scenes=[Scene(scene_id="a", title="地窖", read_aloud="空空的地窖。")])

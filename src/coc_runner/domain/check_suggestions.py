@@ -37,13 +37,25 @@ _WORDS = {
     "skill:导航": "方向|海图|地图|方位|绕出去|认路",
     "skill:乔装": "乔装|打扮成|伪装成|换上他的|换上她的",
     "skill:投掷": "扔|投出|抛",
-    "attribute:strength": "推开|撞开|抬|搬|掰|拉开|顶住|拽",
+    "skill:手枪": "开了?[一两几]?枪|射击|扣动?扳机|[一两几]枪",
+    "attribute:strength": "推开|撞开|砸开|踹开|踢开|撞门|破门|扯开|抬|搬|掰|拉开|顶住|拽",
     "attribute:dexterity": "接住|一把抓住|躲开|保持平衡|缩回",
     "attribute:constitution": "憋气|憋住|忍住|熬|一口喝",
     "attribute:power": "抵抗|稳住心神|不去看|定下神",
     "attribute:intelligence": "推理|联系起来|想明白|琢磨|推断|回想",
     "attribute:education": "听说过|认得|认出|常识|知不知道",
 }
+# Laying hands on somebody. A landlord does not simply let himself be tied to a chair.
+_HANDS_ON = re.compile(
+    "[一几两]拳|揍|(?:打(?![量听开扫招交])|踢|踹|砸|捅|刺|砍|抡|撞)(?:向|倒|晕|昏|死|翻|断|在|中|伤)?了?(?:他|她|它|对方|那人|那家伙|老板|守卫|凶手)(?!的?(?:电话|话|主意|注意|招呼|岔|交道))|(?:打(?![量听开扫招交])|踢|踹|砸|捅|刺|砍|抡)[^，。！？；开门窗锁箱柜]{0,8}(?:脑袋|头上|后脑|脸|肚子|胸口|鼻子|膝盖|后背|手腕)"
+    "|(?<!把绳子)[绑捆](?:起来|在(?!我|自己|腰)|住|了)|掐(?:住)?[^，。]{0,4}脖子|勒住|扑倒|按倒|撂倒|放倒|打晕|敲晕|制服|扭打|拧[断住过]?[^，。]{0,4}(?:胳膊|手臂|手腕)|把[^，。]{1,8}推[下进]")
+_ONLY_TALK = re.compile("不然|否则|小心|会不会|能不能|有没有|想不想|被|谁|吗|？|\\?|自己|准备好|以防|别|不|没")
+
+
+def lays_hands_on(text: str) -> bool:
+    """Somebody goes for somebody else. What is only said, feared or threatened is none."""
+    said = re.sub("(?:如果|要是|只要|敢|再不)[^。！？\n]*", "", re.sub("“[^”]*”?|「[^」]*」?", "", text))
+    return any(_HANDS_ON.search(part) and not _ONLY_TALK.search(part) for part in re.split("[，。！？；\n]", said))
 
 
 def suggested_checks(text: str, available: Iterable[str]) -> list[str]:
@@ -55,4 +67,6 @@ def suggested_checks(text: str, available: Iterable[str]) -> list[str]:
         key, hits = own.get((kind, effective_skill_key(label))), [match.start() for match in re.finditer(words, text)]
         if key and hits:
             fits.append((-len(hits), hits[0], key))
+    if lays_hands_on(text) and not re.search(_WORDS["skill:手枪"], text) and (fists := own.get(("skill", "斗殴"))):
+        fits.append((-MOST, 0, fists))
     return [key for _, _, key in sorted(fits)[:MOST]]

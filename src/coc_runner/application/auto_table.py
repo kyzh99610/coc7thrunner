@@ -272,6 +272,7 @@ def _time_to_end(session: SessionState) -> auto_table.Finale | None:
 
 
 _SAID_BEFORE = "上一遍写给{}的，都是 recently 里讲过的话。这次写这一手带来的新变化：对方换了什么态度、松了什么口，或者为什么还是不肯。"
+_IT_WORKED = "{}掷成功了，上一遍却写成没做成。这次照做成了写：他动手的那件事办到了；要是还差一步，就写清楚差在哪里。"
 LAST_CALL = "故事快走到头了。收尾之前还有一轮：还想做什么、问什么、跟谁说句话，现在来。"
 
 
@@ -569,6 +570,7 @@ class AutoTableService:
             roll = one.roll if one.roll in offered.rolls[name] else words.NO_ROLL
             if ruling.goes_to and words.just_walks(session, source, offered, name, roll):
                 roll = words.NO_ROLL
+            roll = words.what_fits(session, source, offered.rolls[name], roll)
             if finds:
                 taken.add(finds)
                 if _tried_before(session, offered.clues[finds]):
@@ -580,8 +582,9 @@ class AutoTableService:
             # Somebody searches the right place with nothing in particular in mind: a good roll has to be worth something.
             searching = next((source for source in honest if words.is_search(offered, called[source.actor_id], rulings[called[source.actor_id]].roll)), None)
             if searching:
-                finds = words.nearest(offered, spare, searching.text)
-                rulings[called[searching.actor_id]].finds = finds
+                finds, its = words.nearest(offered, spare, searching.text), rulings[called[searching.actor_id]]
+                its.finds = finds
+                its.roll = words.NO_ROLL if _tried_before(session, offered.clues[finds]) else its.roll
                 taken.add(finds)
         if lost and not taken and spare and not decision:
             first = called[honest[0].actor_id]
@@ -589,12 +592,16 @@ class AutoTableService:
         goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways else "", ""
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
-        wanted = [words.where_to([source.text], offered.ways) for source in people]
+        said = ["" if called[source.actor_id] in offered.claims else source.text for source in people]  # Being told that it is not so, nobody has agreed to go.
+        wanted = [words.where_to([text], offered.ways) for text in said]
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
-        if goes_to and people and not words.agreed_to_go([source.text for source in people], goes_to):
+        near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
+        if goes_to and people and not words.agreed_to_go(said, goes_to):
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
+        elif off := next(filter(None, (words.off_the_map(text, near) for text in said)), ""):
+            goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、末班车，或者这里的人和事。谁也没有离开。"
         everyone = words.all_ai(session)
         # People may wander as long as they like. A table of nothing but AI players is led on, and not back and forth.
         if everyone and goes_to and auto_table.worn_out(session, offered.ways[goes_to]):
@@ -651,10 +658,14 @@ class AutoTableService:
             context, schema = words.telling_context(session, told, then=then)
             telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
             texts, after = news(telling), telling.after if telling else ""
-            if telling and (stale := [one.name for one in told if telling.results.get(one.name) and not texts.get(one.name)]) and still_on():
-                # Nothing but what was said a round ago: once more, and told so.
-                again = self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": [_SAID_BEFORE.format("、".join(stale))]}, schema, Telling, _LIVELY)
-                texts |= {name: text for name, text in news(again).items() if text and name in stale}
+            stale = [one.name for one in told if telling and telling.results.get(one.name) and not texts.get(one.name)]
+            wrong = [one.name for one in told if words.takes_it_back(one, texts.get(one.name, ""))]
+            if (stale or wrong) and still_on():
+                # Nothing but what was said a round ago, or a good roll told as a failure: once more, and told so.
+                reminders = [line.format("、".join(names)) for line, names in ((_SAID_BEFORE, stale), (_IT_WORKED, wrong)) if names]
+                again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, Telling, _LIVELY))
+                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong}}
+                texts |= {one.name: "" for one in told if one.name in wrong and words.takes_it_back(one, texts[one.name])}
         if not still_on():
             return
         audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to

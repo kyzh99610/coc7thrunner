@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.keeper_turn_draft import KeeperTurnDraftRequest
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.player_turn_resolution import inspect_player_turn
-from coc_runner.domain.check_suggestions import suggested_checks
+from coc_runner.domain.check_suggestions import lays_hands_on, suggested_checks
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.loose_ends import leads, quiet_declarations, seems_stuck
 from coc_runner.domain.models import (
@@ -147,6 +147,15 @@ def test_suggested_checks_follow_the_words(text: str, first: str) -> None:
     assert suggested_checks(text, own)[0] == first
     assert suggested_checks(text, ["skill:游泳"]) == []
     assert suggested_checks("我去旅店。", own) == []
+
+
+def test_laying_hands_on_somebody_is_told_from_talking_about_it() -> None:
+    own = ["skill:格斗（斗殴）", "skill:射击（手枪）", "skill:侦查", "attribute:strength", "attribute:dexterity"]
+    for text in ("我一拳打在老板脸上，逼他说实话。", "我抄起椅子砸他脑袋。", "我不信张嫂，把她绑在椅子上审。", "我从后面掐住他的脖子。", "我把江宁推进地窖。", "我扑倒那个人。"):
+        assert lays_hands_on(text) and suggested_checks(text, own)[0] == "skill:格斗（斗殴）", text
+    for text in ("我给他打电话。", "我打断他的话。", "我对他说：“再不说就揍你。”", "他要是敢动手，我就揍他。", "我把绳子绑在腰上，慢慢下去。", "我砸开地窖的门。", "我打量他的脸。", "我怕被人打晕，贴着墙走。", "我打开抽屉。"):
+        assert not lays_hands_on(text), text
+    assert suggested_checks("我直接砸开封死的地窖门。", own)[0] == "attribute:strength" and suggested_checks("我朝他开枪。", own)[0] == "skill:射击（手枪）"
 
 
 def test_a_person_answers_from_his_own_notes_and_the_keeper_reads_it_first(client: TestClient) -> None:

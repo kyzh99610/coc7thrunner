@@ -15,7 +15,7 @@ from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, 
 from coc_runner.dnd.rules import SKILLS
 from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED
 from coc_runner.dnd.view import PlayerView, health, view_for
-from coc_runner.domain.table_claims import only_tried, unfounded
+from coc_runner.domain.table_claims import only_tried, unfounded, without_claims
 from coc_runner.domain.table_talk import wants_an_answer
 from coc_runner.toolbox.finding import find
 
@@ -116,9 +116,9 @@ def _one_of(values: Iterable[str]) -> dict[str, Any]:
 # --- the players -----------------------------------------------------------------------------------------------------
 
 def _spoken(view: PlayerView, most: int) -> list[str]:
-    told = [f"{one.name}：{one.text}" if one.kind == "deed" else f"{one.name}：（{one.text}）" if one.kind == "talk" else one.text
+    told = [(one.name, one.text) if one.kind == "deed" else ("", f"{one.name}：（{one.text}）" if one.kind == "talk" else one.text)
             for one in view.log if one.kind in {"say", "deed", "scene", "loot", "talk"} and one.text]
-    return [cut(text, 260) for text in told[-most:]]
+    return [cut(f"{who}：{text}" if who else text, 260) for who, text in without_claims(told[-3 * most:])[-most:]]
 
 
 def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -245,9 +245,9 @@ def _place(table: Table) -> dict[str, Any]:
 
 def _recently(table: Table, heard_by: Sequence[str], most: int) -> list[str]:
     called = {hero.hero_id: hero.name for hero in table.heroes}
-    told = [(f"{called[one.who]}：" if one.who in called and one.kind in {"deed", "talk"} else "") + (f"（{one.text}）" if one.kind == "talk" else one.text)
+    told = [(called[one.who], one.text) if one.who in called and one.kind == "deed" else ("", (f"{called[one.who]}：" if one.who in called else "") + f"（{one.text}）" if one.kind == "talk" else one.text)
             for one in table.log if one.kind in {"say", "deed", "scene", "talk"} and one.text and (one.only is None or set(heard_by) <= set(one.only))]
-    return [for_model(cut(text, 260)) for text in told[-most:]]
+    return [for_model(cut(f"{who}：{text}" if who else text, 260)) for who, text in without_claims(told[-3 * most:])[-most:]]
 
 
 def asked(table: Table) -> list[Entry]:

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_handed_over, nothing_settled, same_again, together, told_by_keeper, where_to, whole
+from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_handed_over, nothing_settled, off_the_map, same_again, together, told_by_keeper, where_to, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -477,12 +477,15 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         roll = one.roll if one.roll in _SKILL_KEYS and not empty and not finds else words.NO_ROLL
         rulings[name] = HeroRuling() if fighting else HeroRuling(finds=finds, roll=roll, hard=one.hard if one.hard in words.HARD else "中等")
     goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else "", ""
-    people = [deed.text for deed in batch if table.auto and deed.hero_id not in table.auto.seats]
+    # Whoever has just been told that it is not so has not agreed to go anywhere.
+    people = ["" if called[deed.hero_id] in claims else deed.text for deed in everybody if table.auto and deed.hero_id not in table.auto.seats]
     wanted = [where_to([text], offered.ways) for text in people]
     if not fighting and (wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted):
         goes_to = next(filter(None, wanted))
     if goes_to and people and not agreed_to_go(people, goes_to):
         goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
+    elif not fighting and (off := next(filter(None, (off_the_map(text, [f"{one.title}{one.read_aloud}" for one in [table.scene, *offered.ways.values()]]) for text in people)), "")):
+        goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、关上的城门，或者这里的人和事。谁也没有离开。"
     ending = ruling.ending if ruling.ending in offered.endings else ""
     if people and offered.endings and not ending and not fighting and not goes_to and _last_called(table):
         ending = _likeliest(table, offered)

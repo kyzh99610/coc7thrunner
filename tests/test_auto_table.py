@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import AutoTableService, Kind, WAITING, next_step
+from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService, LocalTurnDraftUnavailable
 from coc_runner.application.player_turn_resolution import inspect_player_turn
@@ -23,6 +24,7 @@ from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import TEMPERS, AutoTable
 from coc_runner.domain.dice import roll_d100
 from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, SessionStatus, ViewerRole
+from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.main import create_app
 from tests.table import Seat
 
@@ -613,6 +615,68 @@ def test_what_was_just_said_is_told_another_way(app) -> None:
     _wait_for_people(table, session_id, llm)
     first, second = (_say(app, table, session_id, llm, text).timeline[-1].text for text in ("我问老板架子的事。", "我拍桌子，要他说清楚。"))
     assert "架子是自己塌下来的" in first and "答应明早带人下去" in second
+
+
+def _alone(app, **answers: Any) -> tuple[AutoTableService, str, StandIn, LocalLLMService]:
+    """One person, a Keeper who picks what the test wants, and nobody else."""
+    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    says = answers.pop("says", None)
+    model = StandIn(2, says=says, picks=lambda key, choices: answers.get(key, "不用掷" if key == "roll" else ""))
+    table, llm = _seat(app, session_id, names=()), LocalLLMService(model, enabled=True)
+    _wait_for_people(table, session_id, llm)
+    return table, session_id, model, llm
+
+
+def _dice_say(app, total: Callable[[int], int]) -> None:
+    app.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=lambda target, **given: next(roll for seed in range(9999) if (roll := roll_d100(target, **{**given, "seed": seed})).total == total(target)))
+
+
+def _rolls(app, table: AutoTableService, session_id: str, llm: LocalLLMService) -> SessionState:
+    player = Seat(app, "林舟")
+    player.open(f"/app/sessions/{session_id}/investigator/{_saved(app, session_id).participants[0].actor_id}")
+    player.press("/requested-check")
+    if player.page.has("/leave-it"):
+        player.press("/leave-it")
+    _wait_for_people(table, session_id, llm)
+    return _saved(app, session_id)
+
+
+def test_nobody_is_tied_to_a_chair_without_a_struggle(app) -> None:
+    table, session_id, _, llm = _alone(app)
+    asked = pending_check_prompts(_say(app, table, session_id, llm, "我不信张嫂，把她绑在椅子上审。"))
+    assert [one.structured_action["check_name"] for one in asked] == ["格斗（斗殴）"]
+
+
+@pytest.mark.parametrize("learns", [True, False])
+def test_a_good_roll_is_not_told_as_a_failure(app, learns) -> None:
+    """Told so, the model mostly does better. If not, a plain sentence says that it worked."""
+    def says(key: str, context: dict[str, Any]) -> str:
+        return "" if key == "after" else "椅子正中他的肩膀，他跌坐在地上。" if learns and context.get("reminders") and "roll" in context["actions"][0] else "他侧身一让，椅子砸空了。"
+    _dice_say(app, lambda target: 2)
+    table, session_id, _, llm = _alone(app, says=says)
+    _say(app, table, session_id, llm, "我抄起椅子砸他脑袋。")
+    told = _rolls(app, table, session_id, llm).timeline[-1].text
+    assert ("跌坐在地上" if learns else "林舟得手了") in told and "砸空" not in told
+
+
+def test_somebody_who_goes_home_is_not_led_into_the_yard(app) -> None:
+    table, session_id, model, llm = _alone(app, goes_to="旅店后院的传声管")
+    before = _saved(app, session_id).current_scene.scene_id
+    now = _say(app, table, session_id, llm, "我不管了，离开旅店回家。")
+    assert now.current_scene.scene_id == before and "那里不在这个故事里" in json.dumps(model.asked[-1][1], ensure_ascii=False)
+
+
+def test_the_second_look_finds_it_though_the_model_names_no_clue(app) -> None:
+    _dice_say(app, lambda target: target + 3)
+    table, session_id, _, llm = _alone(app, roll="侦查")
+
+    def known(now: SessionState) -> int:
+        return sum(is_clue_known_to_investigator(clue, actor_id=now.participants[0].actor_id) for clue in now.scenario.clues)
+    _say(app, table, session_id, llm, "我搜搜柜台和登记簿。")
+    first = _rolls(app, table, session_id, llm)
+    now = _say(app, table, session_id, llm, "我把柜台和登记簿再搜一遍。")
+    assert not pending_check_prompts(now) and known(now) > known(first)
 
 
 def test_people_are_told_before_the_curtain_falls(app) -> None:

@@ -158,7 +158,8 @@ def test_an_ai_friend_proposes_and_nobody_is_dragged_along(app) -> None:
 
 @pytest.mark.parametrize(("said", "goes"), [
     (["我跟上。"], True), (["走，去阁楼。"], True), (["好，一起。", "我也去"], True), (["我换个地方找找。"], True), (["我去问老板昨晚的事。"], False),
-    (["我留下，你们去吧。"], False), (["我跟着他走。", "先别走，我还没看完。"], False), (["我把抽屉拉开。"], False)])
+    (["我留下，你们去吧。"], False), (["我跟着他走。", "先别走，我还没看完。"], False), (["我把抽屉拉开。"], False),
+    (["我昨天晚上亲眼看见老板把东西藏在阁楼了。"], False), (["刚才听见阁楼有响动，我过去看看。"], True), (["阁楼！"], True)])
 def test_who_has_agreed_to_go(said, goes) -> None:
     assert words.agreed_to_go(said, "阁楼") is goes
 
@@ -166,8 +167,16 @@ def test_who_has_agreed_to_go(said, goes) -> None:
 def test_where_people_say_they_are_going() -> None:
     ways = ("旅店账房", "旅店后院的传声管", "封死的地窖门")
     said = {"我去封死的地窖门。": ways[2], "走，去后院看看。": ways[1], "我回账房再翻翻账本。": ways[0], "我下到地窖去。": ways[2],
-            "我去旅店转转。": "", "我先不去账房。": "", "我翻翻柜台。": "", "我去问问老板。": "", "账房的账本上写了什么？": ""}
+            "我去旅店转转。": "", "我先不去账房。": "", "我翻翻柜台。": "", "我去问问老板。": "", "账房的账本上写了什么？": "",
+            "我昨晚看见老板把东西埋到后院了。": "", "我去刚才看到的账房。": ways[0]}
     assert {text: words.where_to([text], ways) for text in said} == said
+
+
+def test_where_the_story_has_no_place_for_them() -> None:
+    near = ("旅店大堂。煤气灯忽明忽暗。", "河边的教堂。门虚掩着。")
+    for text, off in (("我不管了，离开旅店回家。", "回家"), ("我去警察局报案。", "去警察局"), ("我去教堂看看。", ""), ("我给警察局打电话。", ""), ("警察局怎么走？", ""), ("我问老板：“你怎么不回家？”", ""), ("我不去医院。", ""), ("他昨晚去过医院。", "")):
+        assert words.off_the_map(text, near) == off, text
+    assert not words.agreed_to_go(["我把窗帘点着，看谁跑出来。"], "旅店账房") and words.agreed_to_go(["我跟着他们进去。"], "旅店账房")
 
 
 # --- what a small model gets wrong -----------------------------------------------------------------------------------

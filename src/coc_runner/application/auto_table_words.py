@@ -14,14 +14,14 @@ from pydantic import BaseModel, Field, RootModel
 from coc_runner.application.npc_voice import plain_text, runs, voices_here
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
-from coc_runner.domain.check_suggestions import suggested_checks
+from coc_runner.domain.check_suggestions import lays_hands_on, suggested_checks
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionState,
 )
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
-from coc_runner.domain.table_claims import only_tried, unfounded, without_gifts
+from coc_runner.domain.table_claims import only_tried, unfounded, without_claims, without_gifts
 from coc_runner.domain.turn_evidence import CHECK_CALL, CHECK_CALL_CANCEL, CHECK_CANCEL, CHECK_PROMPT
 from coc_runner.toolbox.finding import find
 
@@ -204,10 +204,9 @@ def roll_choices(session: SessionState, source: AuthoritativeAction, *, searchin
 def _spoken(session: SessionState, events: Sequence[SessionEvent], most: int, limit: int = 220) -> list[str]:
     """Players are quoted with their names, so that “门开了，里面是金库” from one of them never reads like the Keeper's own words."""
     called = names(session)
-    told = [f"{called[event.actor_id]}：{event.text}" if event.actor_type == ActorType.INVESTIGATOR and event.actor_id in called
-            and not event.text.startswith(called[event.actor_id]) else event.text
+    told = [(called[event.actor_id] if event.actor_type == ActorType.INVESTIGATOR and event.actor_id in called else "", event.text)
             for event in events if event.event_type in _SPOKEN and event.is_authoritative and event.structured_payload.get("type") not in BUSINESS]
-    return [cut(text, limit) for text in told[-most:]]
+    return [cut(f"{who}：{text}" if who and not text.startswith(who) else text, limit) for who, text in without_claims(told[-3 * most:])[-most:]]
 
 
 def _own_words(session: SessionState, actor_id: str, most: int) -> list[str]:
@@ -535,12 +534,32 @@ def answer_context(session: SessionState, asked: Sequence[SessionEvent]) -> tupl
 
 
 _GOES = re.compile(r"走(?![神到近过])|(?<![过拿看死失除])去(?![问找看拿帮跟和把敲开翻查摸检按扶给试])|进(?![行展攻])|出去|出门|出发|上楼|下楼|下到|上到"
-                   r"|跟(?:[上着去]|过)|离开|换个?地方|别处|别的地方|回到|回去|追|赶[去过到]|逃|跑|动身|^[“（]?(?:好|行|可以|同意|那就)")
+                   r"|跟(?:[上着去]|过)|离开|换个?地方|别处|别的地方|回到|回去|追|过去(?!的)|赶[去过到]|逃|跑|动身|^[“（]?(?:好|行|可以|同意|那就)")
 _STAYS = re.compile(r"不(?:想|要|能|愿意?|肯|打算|准备)?(?:过|一起|再)?(?:去|走|跟|进|离开|动)|别(?:去|走|进|动|急)|先(?:别|不)|留(?:下|在)|待在|等(?:一下|等|会)|原地|拦住|拉住")
+
+
+# “老板昨晚把东西埋在后院了” speaks of the yard. It is not on the way there.
+_NOT_NOW = re.compile("昨|前[天晚]|之前|先前|当时|那[天晚]|曾经|看[见到]|听[见到说]|据说|[埋藏放丢扔落躲住]在|去过|来过|谁|(?<![跟随和同找带着])[他她它](?!们?[^，。]{0,4}[一]起)[^，。]{0,4}(?:跑|逃|走|追|进|出去|离开)")
+
+
+_OFF_THE_MAP = re.compile("回家|回城|回国|回酒店|回宿舍|(?:去|回|到|上|找|往)[^，。！？；“”我你他她]{0,4}?(警察局|警局|警署|派出所|医院|报社|图书馆|教堂|火车站|车站|码头|机场|大使馆|市政厅|法院|银行|城里|镇上|市区|隔壁镇)")
+
+
+def off_the_map(text: str, places: Iterable[str]) -> str:
+    """Where somebody is off to that this story has no place for. ``places``: what is written about here and wherever one can go."""
+    text = re.sub("“[^”]*”?|「[^」]*」?", "", text)
+    found = _OFF_THE_MAP.search(_from_here_on(text))
+    return "" if not found or any((found[1] or found[0][1:])[:2] in place for place in places) or _STAYS.search(text) or re.search("吗|？|电话|哪|怎么走", text) else found[0]
+
+
+def _from_here_on(text: str) -> str:
+    return "".join(part for part in re.findall("[^，。！？；]+[，。！？；]*", text)
+                   if not _NOT_NOW.search(part) or re.match("(?:那|走)?(?:我们?|咱们?)?(?:就|要|想|先|再|也|一起|直接)*(?:去(?!过)|回|到|进|上|下|往|走)", part))
 
 
 def agreed_to_go(said: Sequence[str], place: str) -> bool:
     """Somebody who is really at the table wants to leave, and nobody who is holds back."""
+    said = [_from_here_on(text) for text in said]
     return not any(_STAYS.search(text) for text in said) and any(
         _GOES.search(text) or runs(text, size=2) & runs(place, size=2) for text in said)
 
@@ -552,7 +571,7 @@ def where_to(said: Sequence[str], ways: Iterable[str]) -> str:
     """The one place they name when they set out, in their own words. A model that leads them somewhere else has not listened."""
     if any(_STAYS.search(text) for text in said):
         return ""
-    meant = [part for text in said for part in _TO.findall(text)]
+    meant = [part for text in said for part in _TO.findall(_from_here_on(text))]
     if whole_name := [way for way in ways if any(way in part for part in meant)]:
         return whole_name[0] if len(whole_name) == 1 else ""
     told = [(len(runs(way, size=2) & runs(*meant, size=2)), way) for way in ways]
@@ -563,6 +582,16 @@ def where_to(said: Sequence[str], ways: Iterable[str]) -> str:
 def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offers, name: str, roll: str) -> bool:
     """“走，去更衣间” does not call for a pair of sharp eyes."""
     return is_search(offered, name, roll) and bool(_GOES.search(source.text)) and offered.rolls[name][roll] not in suggested_checks(source.text, scores(session, source.actor_id))
+
+
+def what_fits(session: SessionState, source: AuthoritativeAction, choices: Mapping[str, str], roll: str) -> str:
+    """Nobody is tied to a chair without a struggle, and a door is smashed with one's arms, not with one's quick feet."""
+    if not choices:
+        return roll
+    fitting = [label for key in suggested_checks(source.text, scores(session, source.actor_id)) for label, one in choices.items() if one == key]
+    if fitting and (roll == NO_ROLL and lays_hands_on(source.text) or roll != NO_ROLL and roll not in fitting and choices[roll].startswith("attribute:") and choices[roll] != "attribute:luck"):
+        return fitting[0]
+    return roll
 
 
 def only_looks(label: str) -> bool:
@@ -602,6 +631,8 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
 def plain_result(one: Told, turn: int = 0) -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
+    if one.roll and lays_hands_on(one.action.text):
+        return f"{one.name}这一下没有得手。" if one.missed else f"{one.name}得手了，对方一时动弹不得。"
     if one.roll and not one.missed:
         return f"{one.name}做得很利落，不过这里没有带出新的东西。"
     return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
@@ -703,7 +734,7 @@ def in_nobodys_mouth(session: SessionState, text: str, name: str, *, learns: str
 
 
 _QUOTED = re.compile("“([^“”]{8,})”")
-_DECIDED = re.compile("(?:你们|众人|大家|一行人|[两二三四五六几]人|调查员们?)[^，。！？]{0,6}(?:决定|打算|准备(?!好))")
+_DECIDED = re.compile("(?:你们|众人|大家|一行人|[两二三四五六几]人|调查员们?)(?:[^，。！？]{0,6}|[^。！？“”]{1,24}，(?:也|都|便|就)?)(?:决定|打算|准备(?!好))")
 
 
 def _unquoted(text: str) -> str:
@@ -722,6 +753,14 @@ def told_by_keeper(text: str, name: str) -> str:
     return "".join(map(third, sentences(text)))
 
 
+_FAILS = re.compile("纹丝不动|(?:打|推|撞|砸|踹|撬|拉|搬|掰)不[开动]|没(?:能|有)?(?:打|推|撞|砸|踹|撬|拉|搬)(?:开|动)|(?:打|砸|踢|扑|抓|刺|砍|射)(?:了个)?空|没(?:能)?(?:成功|得手|打中|砸中|抓住|按住|绑住)|失了?手|白费|徒劳")
+
+
+def takes_it_back(one: Told, text: str) -> bool:
+    """The dice said yes, and the telling says no."""
+    return bool(one.roll and not one.missed and _FAILS.search(_unquoted(text)))
+
+
 def nothing_settled(text: str) -> str:
     """Where everybody goes next, and what is worth a look, is for the players to say."""
     return mended(part for part in sentences(text) if not ((open_part := _unquoted(part)) and (_DECIDED.search(open_part) or re.search("线索|我(?!们)", open_part))))
@@ -734,6 +773,7 @@ _BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细
 def by_name(text: str, name: str) -> str:
     """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”."""
     text = re.sub(r"^[你我他她](?!们)", name, text)
+    text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}", r"\1", text)
     return f"{name}{text}" if _BUSY.match(text) else text
 
 
