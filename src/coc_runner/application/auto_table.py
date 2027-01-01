@@ -426,9 +426,18 @@ class AutoTableService:
         state = now.character_states.get(actor)
         near = [chance for chance in luck_spend_opportunities(now.authoritative_actions, actor_id=actor)
                 if chance.luck_cost <= _LUCK_PRICE and state and state.current_luck - chance.luck_cost >= _LUCK_KEPT]
-        if near:
+        if near and self._worth_it(session_id, near[-1].receipt):
             self._quietly(lambda: self.sessions.spend_investigator_luck(session_id, InvestigatorLuckSpendRequest(
                 actor_id=actor, rule_check_receipt_action_id=near[-1].receipt.action_id, expected_state_version=now.state_version)))
+
+    def _worth_it(self, session_id: str, receipt: AuthoritativeAction) -> bool:
+        """Luck does not grow back in one evening, so none goes into looking where nothing is."""
+        asked = receipt.structured_action.get("source_player_action_id")
+        for ids, ruling in self._rulings.get(session_id, {}).items():
+            if asked in ids:
+                one = ruling.rulings.get(words.names(self._load(session_id)).get(receipt.actor_id or "", ""))
+                return one is None or bool(one.finds) or not words.only_looks(one.roll)
+        return True
 
     # --- the Keeper --------------------------------------------------------------------------------------------------
 

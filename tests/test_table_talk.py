@@ -179,6 +179,7 @@ def test_with_people_at_the_table_an_ai_player_only_proposes_to_leave() -> None:
     wish = words.PlayerTurn(does="我合上账本。", says="", goes_to="阁楼")
     assert words.as_declaration(wish, asks=True) == "我合上账本。这里弄完，要不要一起去阁楼？"
     assert words.as_declaration(wish) == "我合上账本，然后去阁楼。"
+    assert _turn("我合上账本", "这是谁补的？", "阁楼") == "我合上账本：“这是谁补的？”说完就去阁楼。"
 
 
 def test_nobody_drops_dead_for_the_drama(app) -> None:

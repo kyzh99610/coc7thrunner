@@ -309,7 +309,10 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
         return (f"要不我们去{place}？" if asks else f"我去{place}。") if place else ""
     if not place or place in text:
         return text
-    return f"{text.rstrip('。.')}。这里弄完，要不要一起去{place}？" if asks else f"{text.rstrip('。.')}，然后去{place}。"
+    text = text.rstrip("。.")
+    if asks:
+        return f"{text}{'' if text.endswith('”') else '。'}这里弄完，要不要一起去{place}？"
+    return f"{text}说完就去{place}。" if text.endswith("”") else f"{text}，然后去{place}。"
 
 
 def same_again(text: str, before: Iterable[str]) -> bool:
@@ -332,7 +335,7 @@ def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> 
 
     def last_used(idea: str) -> int:
         return max((place for place, old in enumerate(before) if idea == old or same_again(idea, [old])), default=-1)
-    return min(ideas, key=last_used)
+    return re.sub("(?<=[一-鿿])(?=[A-Za-z])", " ", min(ideas, key=last_used))  # “我把 Ray 的公寓”
 
 
 # --- the Keeper ------------------------------------------------------------------------------------------------------
@@ -491,6 +494,10 @@ def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offe
     return is_search(offered, name, roll) and bool(_GOES.search(source.text)) and offered.rolls[name][roll] not in suggested_checks(source.text, scores(session, source.actor_id))
 
 
+def only_looks(label: str) -> bool:
+    return any(label == _ATTRIBUTES.get(name, name) for name in (key.partition(":")[2] for key in _SEARCHING))
+
+
 def is_search(offered: Offers, name: str, roll: str) -> bool:
     return offered.rolls[name].get(roll) in _SEARCHING
 
@@ -627,9 +634,14 @@ def nothing_settled(text: str) -> str:
     return mended(part for part in sentences(text) if not ((open_part := _unquoted(part)) and (_DECIDED.search(open_part) or re.search("线索|我(?!们)", open_part))))
 
 
+_BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细|检查|翻[开看到出了]|掀[开起]|走[到进近]|凑[近到上]|拿[起出着]|举[起着]|把(?!手[上是已])|将(?![军来近要])|侧[耳身]"
+                   "|摸[了到出]|推开|拉开|打开|撬开|低头|抬头|转身|查看|盯着|环顾|对照|比对|顺着|绕[到过])(?![^，。]{0,6}[的声])")
+
+
 def by_name(text: str, name: str) -> str:
-    """With several people at the table, “你” or “她” is nobody in particular."""
-    return re.sub(r"^[你我他她](?!们)", name, text)
+    """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”."""
+    text = re.sub(r"^[你我他她](?!们)", name, text)
+    return f"{name}{text}" if _BUSY.match(text) else text
 
 
 def together(lines: Sequence[str], who: Iterable[str]) -> list[str]:

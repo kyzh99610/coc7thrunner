@@ -207,6 +207,25 @@ def test_people_and_ai_share_a_table(app) -> None:
     assert _saved(app, session_id).state_version > before
 
 
+@pytest.mark.parametrize("something_there", [True, False])
+def test_luck_goes_into_what_can_be_found_and_not_into_an_empty_drawer(app, something_there) -> None:
+    _, session_id = _open_table(app, "midnight_archive", 1)
+    table = _seat(app, session_id)
+    model = StandIn(1, picks=lambda key, choices: "侦查" if key == "roll" and "侦查" in choices else None)
+    app.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=lambda target, **given: next(roll for seed in range(9999) if (roll := roll_d100(target, **{**given, "seed": seed})).total == target + 3))
+    llm = LocalLLMService(model, enabled=True)
+    while next_step(_saved(app, session_id)).kind != Kind.ROLL:
+        table.advance(session_id, llm)
+    if not something_there:
+        table._rulings = {session: {ids: ruling.model_copy(update={"rulings": {name: one.model_copy(update={"finds": ""}) for name, one in ruling.rulings.items()}})
+                                    for ids, ruling in rulings.items()} for session, rulings in table._rulings.items()}
+    (me,) = _saved(app, session_id).character_states
+    before = _saved(app, session_id).character_states[me].current_luck
+    table.advance(session_id, llm)
+    assert _saved(app, session_id).character_states[me].current_luck == before - (3 if something_there else 0)
+
+
 def test_private_words_are_answered_in_private(app) -> None:
     _, session_id = _open_table(app, "whispering_guesthouse", 2)
     table = _seat(app, session_id, names=("江宁",))
@@ -463,6 +482,8 @@ def test_the_keeper_does_not_read_the_players_their_own_words() -> None:
     assert words.fresh("票根背面写着三点一刻。", does="我看票根背面是不是写着三点一刻。", learns="票根背面写着三点一刻，墨水是新的。") == "票根背面写着三点一刻。"
     assert words.sentences("老板说：“别去。别回头。”灯灭了！\n没人应") == ["老板说：“别去。别回头。”", "灯灭了！", "\n", "没人应"]
     assert words.by_name("她沿着扶手摸过去。", "小满") == words.by_name("你沿着扶手摸过去。", "小满") == "小满沿着扶手摸过去。" and words.by_name("你们听见钟声。", "小满") == "你们听见钟声。"
+    assert words.by_name("蹲在车厢里检查管子，指尖碰到一道划痕。", "小满") == "小满蹲在车厢里检查管子，指尖碰到一道划痕。"
+    assert all(words.by_name(text, "小满") == text for text in ("翻开的账本上全是水渍。", "把手上有一道划痕。", "走廊尽头没有人。", "手电光扫过地窖口。", "小满蹲下来。"))
     both = ("林舟", "江宁")
     assert words.together([f"林舟{words.NO_CHANGE[1]}", "门开了。", f"江宁{words.NO_CHANGE[1]}"], both) == ["门开了。", f"林舟、江宁{words.NO_CHANGE[1]}"]
     assert words.together(["你们往回走。", "林舟听见钟声。", "你们往回走。", "", "江宁听见钟声。"], both) == ["你们往回走。", "林舟、江宁听见钟声。"]
