@@ -257,9 +257,9 @@ class DndAutoService:
             taken: list[str] = []
             for hero in heroes:
                 turn = turns.root.get(hero.name) if turns else None
-                before = [one.text for one in now.log if one.kind == "deed" and one.who == hero.hero_id][-3:]
+                before = [one.text for one in now.log if one.kind == "deed" and one.who == hero.hero_id][-8:]
                 text = as_declaration(turn, before, asks=not all_ai(now)) if turn else ""
-                if not text or same_again(text, [*before, *taken]):
+                if not text or same_again(text, [*before[-3:], *taken]):
                     text = words.spare_deed(now, hero, taken)
                 taken.append(text)
                 if not still_on():

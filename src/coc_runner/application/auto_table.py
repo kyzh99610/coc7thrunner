@@ -398,7 +398,7 @@ class AutoTableService:
             for actor in group:
                 turn = turns.root.get(called[actor]) if turns else None
                 before = words._own_words(session, actor, 3)
-                text = words.as_declaration(turn, before, asks=len(seats_taken) < len(session.participants)) if turn else ""
+                text = words.as_declaration(turn, words._own_words(session, actor, 8), asks=len(seats_taken) < len(session.participants)) if turn else ""
                 if not text or words.same_again(text, [*before, *taken]):
                     text = words.spare_action(session, actor, taken)
                 taken.append(text)
