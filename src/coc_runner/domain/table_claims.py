@@ -120,13 +120,13 @@ def only_tried(text: str, *, record: Iterable[str]) -> str:
     """A declaration without what it says about how things went: “我翻开登记簿，上面写着凶手的名字” is somebody opening a register.
 
     Nothing is left of “门自己开了”. What the record knows already may be spoken of, and what is told to somebody in the story is play."""
-    known, kept = [_pairs(part) for part in re.split(r"[。！？\n]", "\n".join(record))], []
+    record, kept = list(record), []
     for sentence in re.findall(r"(?:“[^”]*”?|「[^」]*」?|[^。！？；\n])+[。！？；\n]*", text):
         wished, left, telling = False, [], False
         for part in re.findall(r"(?:“[^”]*”?|「[^」]*」?|[^，])+，?", re.sub("(?<=我)(?:已经|就|直接|马上|立刻)*成功地?(?![率，。！])", "", sentence)):
             plain = _told(part).strip("，。！？；\n ")
             telling = telling or bool(_FOR_SOMEBODY.search(plain) or "“”" in plain)
-            wished = not telling and (_made_up(plain, known) or wished and bool(re.match("把|将|并|还|然后把|里面|上面|[他她它]", plain)))
+            wished = not telling and (_made_up(plain, record) or wished and bool(re.match("把|将|并|还|然后把|里面|上面|[他她它]", plain)))
             left += [] if wished else [part]
         if said := "".join(left):
             kept.append(said if said[-1] in "。！？；\n" else re.sub("，$", "", said) + (sentence[-1] if sentence[-1] in "。！？；\n" else ""))
@@ -149,7 +149,7 @@ def without_gifts(sentence: str, *, has: str) -> str:
     return left if len(re.sub(r"\W", "", left)) > 4 else ""
 
 
-def _made_up(clause: str, known: Iterable[set[str]]) -> bool:
+def _made_up(clause: str, record: Iterable[str]) -> bool:
     if _TRIES_TO.search(clause):
         return False
     by_me = re.search("我(?!的)|[把将用撬踢推拉砸撞]", clause.split("我的")[0])
@@ -157,7 +157,7 @@ def _made_up(clause: str, known: Iterable[set[str]]) -> bool:
             or not by_me and (_BY_ITSELF.search(clause) or _ARRIVES.search(clause)) or _THEY_DO.search(clause, 1) and not re.match("(?:然后|于是|接着|就)*(?:我|把|将|用)", clause)):
         return False
     about = _pairs(clause)
-    return not any(len(about & told) >= .5 * len(about) for told in known)
+    return not any(len(about & _pairs(told)) >= .5 * len(about) for told in re.split(r"[。！？\n]", "\n".join(record)))
 
 
 def _told_to(text: str, found: re.Match[str]) -> bool:
