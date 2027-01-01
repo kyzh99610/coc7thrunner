@@ -77,6 +77,10 @@ def dodges(text: str, can_say: Sequence[str] = ()) -> bool:
     return bool(_SHUTS.search(text)) or not _LETS_OUT.search(text)
 
 
+def keeps_quiet(text: str) -> bool:
+    return bool(_SHUTS.search(text))
+
+
 def no_shrugs(text: str) -> str:
     """The closing words of a round are no place to say once more that somebody kept quiet."""
     return "".join(one for one in sentences(text) if "“" in one or not _SHUTS.search(one))

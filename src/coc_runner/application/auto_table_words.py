@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
-from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, offer, plain_facts, said_before, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
@@ -1194,8 +1194,8 @@ _BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细
 
 def by_name(text: str, name: str, *, hears: str = "") -> str:
     """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”. ``hears``: whom they spoke to."""
-    if re.match("[他她](?!们)", text) and (name in (first := (sentences(text) or [text])[0]) or re.match("[^。！？“”]*[：:，]“", text)):
-        text = f"{hears or '对方'}{text[1:]}"  # “她避开江宁的目光”, “她支吾道：“……””: that is not the one who asked.
+    if re.match("[他她](?!们)", text) and (name in (first := (sentences(text) or [text])[0]) or re.match("[^。！？“”]*[：:，]“", text) or hears and keeps_quiet(first)):
+        text = f"{hears or '对方'}{text[1:]}"  # “她避开江宁的目光”, “她支吾道：“……””, “她不肯多说”: that is not the one who asked.
     text = re.sub(r"^[你我他她](?!们)", name, text)
     text = re.sub("“[^”]*”?|你(?!们)", lambda found: name if found[0] == "你" else found[0], text)
     text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}", r"\1", text)

@@ -113,6 +113,7 @@ def test_eyes_that_wander_say_nothing_and_neither_does_the_sentence_told_before(
 
 def test_nobody_looks_at_himself() -> None:
     assert words.by_name("他不敢看林舟，手指在戒指上乱动。", "林舟", hears="商人") == "商人不敢看林舟，手指在戒指上乱动。" == words.by_name("林舟不敢看林舟，手指在戒指上乱动。", "林舟", hears="商人")
+    assert words.by_name("他看向别处，不肯多言。", "林舟", hears="护卫") == "护卫看向别处，不肯多言。"
 
 
 def test_a_model_is_not_shown_its_own_candles() -> None:
