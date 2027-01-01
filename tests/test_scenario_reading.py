@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import worth_noting
-from coc_runner.application.scenario_reading import ScenarioReader, _nobody_finds, _public, as_found, in_plain_sight
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _nobody_finds, _public, as_found, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -213,6 +213,7 @@ def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("被囚禁并改造的十四岁修女")[0] == "十四岁修女"
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
     assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
+    assert all(_LONG_GONE.search(role) for role in ("已遇害的冰淇淋贩子", "十四世纪贵族出身的主保圣人", "三年前去世的看守人")) and not _LONG_GONE.search("丈夫去世的老板娘，儿子遇害后不再说话")
     assert _public("矿镇治安官，曾是拦路劫匪，被大亨招安") == ("矿镇治安官", "曾是拦路劫匪，被大亨招安")
     assert not any(map(worth_noting, ("暂无具体信息。", "无明确信息", "文中未提及", "无"))) and worth_noting("想要回那枚戒指")
 
