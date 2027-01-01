@@ -131,3 +131,25 @@ GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），
 AI 玩家的脾气写在 `prompts/local_llm/auto_player_tempers.json`，存在 `auto_table.tempers` 里；没选的由程序分，同桌不撞。“本地 AI”页可以给 AI 玩家另选一个模型（`player_model`），没选就和主持人用同一个。
 
 `tests/test_auto_table.py` 用一个乱选的假模型把八个自带剧本都打到结局。改了剧本或这一块，先跑它。
+
+### 龙与地下城的那一半
+
+开关是桌子上的 `auto`（`dnd/models.py` 的 `Sitting`）。分工和上面一样，线程也是同一套：
+
+- `dnd/tactics.py`：打起来以后，怪物和 AI 的人物怎么动。全部走规则引擎，不问模型，所以一场架一定打得完。
+- `application/dnd_auto.py`：`next_step` 看桌子说下一步，`advance` 做这一步。
+- `application/dnd_auto_words.py`：模型看到什么、能挑什么、写的话怎么收拾。
+- `application/dnd_auto_runner.py` 和 `api/dnd/desk_auto.py`：线程和页面上的开关。
+
+几处想过的地方：剧本写明“检定过了会知道什么”，模型漏讲一大半时，程序把原文补上；好几轮没有进展，就把一条没走过的路推到大家面前；全队倒下不算结局，敌人走开，大家带着 1 点生命醒来；结局只在故事最后的地方才给选。
+
+`tests/test_dnd_auto.py` 让假模型把自带剧本打到结局，也单独打很多场架。
+
+## QQ 群
+
+- `application/chat_table.py`：群里的一句话变成玩家页面会发的那个请求，桌上的事变成要发回去的话。它不知道 QQ 是什么。
+- `infrastructure/chat_connectors.py`：官方机器人和 OneBot v11 两种接法，只管收和发。
+- `application/chat_runner.py`：连线、断线重连、把两边接起来。
+- `api/routes/chat_settings.py`：主持人的“QQ 群”页面。
+
+测试都对着本机的假服务器，不碰腾讯的接口。给玩家看的步骤在[在 QQ 群里玩](qq.md)。

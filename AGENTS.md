@@ -20,7 +20,8 @@ Build a local-first tabletop assistant, semi-automated by default, for Call of C
 - original scenarios, bundled or written in the editor
 - continuity across turns, scenes, restarts and follow-up cases
 - an optional local model that drafts for the Keeper to review: narration, an NPC's reply, ideas for a stuck table
-- an automatic table the host can switch on in Call of Cthulhu: the local model as Keeper, in empty seats, or both
+- an automatic table the host can switch on: the local model as Keeper or DM, in empty seats, or both
+- an optional line into one QQ group per campaign (off by default): the official bot, or a OneBot program on the same computer
 
 ## Non-negotiable rules
 1. Never let LLM outputs override deterministic rules.
@@ -31,7 +32,7 @@ Build a local-first tabletop assistant, semi-automated by default, for Call of C
 6. Every rule-engine change must include tests.
 7. Every secret-scoping change must include tests.
 8. Core clues must not be permanently missable from a single failed roll.
-9. High-risk AI outputs must always require explicit human approval. The automatic table never decides combat, chases, serious wounds or madness: it stops and waits.
+9. High-risk AI outputs must always require explicit human approval. In Call of Cthulhu the automatic table never decides combat, chases, serious wounds or madness: it stops and waits. In D&D the program itself, not the model, plays the foes and the AI's heroes in a fight.
 10. Low-risk actions may use simplified review flow, but cannot directly mutate authoritative history before finalization.
 11. Human-edited approved outputs should be the default source for future behavior conditioning.
 
@@ -99,6 +100,14 @@ When implementing:
 4. A seat played by the model is shown only what that investigator's own page shows.
 5. Sentences that repeat what the audience does not know yet are removed before publishing.
 6. No answer from the model stops the table. It never loops on a failing model.
+7. D&D fights are run by `dnd/tactics.py` through the same rules engine people use. The model only puts a finished round into words.
+
+### Group chats
+1. Off by default, and only the host's own page can connect one. Nothing leaves the computer before that.
+2. A message in the group becomes the same request the player's page would send. It gets no rights the page does not have.
+3. What one investigator alone may know goes to that player alone, and only after the player has confirmed who they are.
+4. The bot's key is never shown again, never logged, and never part of a backup.
+5. A OneBot program is only reached on this computer.
 
 ### Chinese-first execution
 1. Default user-facing language is Simplified Chinese.
