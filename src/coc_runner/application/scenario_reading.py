@@ -481,7 +481,7 @@ def in_plain_sight(text: str, never: Sequence[str] = ()) -> str:
 def as_found(text: str) -> str:
     """What is found, the way it can be told at the table: no “a successful Spot Hidden reveals”, nothing about what the Keeper should do if."""
     parts = [_IN_NUMBERS.sub("", part).lstrip("，,；;") for part in sentences(tidy(text)) if not _FOR_KEEPERS.search(part)]
-    made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts)
+    made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts if len(part) > 1)
     made = "".join(part for part in sentences(re.sub("[，、；：]+(?=[。！？])", "", made)) if len(bare(part)) > 3)  # What is left of “医学检定。”
     return re.sub("(?:所有|全体)?调查员们?", "你们", made).strip(" ，；：")
 
