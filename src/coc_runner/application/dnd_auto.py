@@ -396,13 +396,18 @@ def _wake_everybody(play: Play) -> None:
         play.narrate_kept(f"战斗一停，同伴赶紧把{'、'.join(hero.name for hero in down)}扶起来，包好了伤口。")
 
 
+def _patience(table: Table) -> int:
+    """Nobody at a table of AI is enjoying the view."""
+    return PATIENCE - 1 if all_ai(table) else PATIENCE
+
+
 def _pace(table: Table, offered: Offers) -> str:
     """A nudge for the Dungeon Master when nothing has come of the last few rounds."""
     quiet = table.auto.quiet if table.auto else 0
     if offered.fight and not any(foe.fights for foe in table.foes) and _rounds_here(table) >= 2:
         # A small model likes to describe a raised claw round after round.
         return "foes 已经在旁边看了两轮。keeper_notes 或 fight_note 里写着他们会动手，而且没有人把他们稳住，现在就动手：fight 写“是”。"
-    if quiet < PATIENCE:
+    if quiet < _patience(table):
         return ""
     new = words.way_to_something_new(table)
     hints = [*([f"让他们碰上“{next(iter(offered.checks))}”这条路子"] if offered.checks else []), *([f"把他们引向{new}"] if new in offered.ways else []), *(["让敌人现身"] if offered.fight else [])]
@@ -443,8 +448,8 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
     goes_to = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else ""
     ending = ruling.ending if ruling.ending in offered.endings else ""
     quiet = table.auto.quiet if table.auto else 0
-    late = quiet >= 2 * PATIENCE + _TRIES  # A lock that has held this long is no reason to stay.
-    if quiet >= 2 * PATIENCE and not (fighting or goes_to or ending or not late and any(one.finds for one in rulings.values())) and not batch[0].private:
+    late = quiet >= 2 * _patience(table) + _TRIES  # A lock that has held this long is no reason to stay.
+    if quiet >= 2 * _patience(table) and not (fighting or goes_to or ending or not late and any(one.finds for one in rulings.values())) and not batch[0].private:
         new = words.way_to_something_new(table)
         if offered.checks and (not late or not (new in offered.ways or offered.fight or offered.endings)):
             tried = words.nearest(offered, "".join(deed.text for deed in batch))
