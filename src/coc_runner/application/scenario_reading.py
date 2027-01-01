@@ -5,7 +5,7 @@ draft has to have and how long it may be is decided here. Nothing is played from
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 import re
 from typing import Any
@@ -313,7 +313,7 @@ class ScenarioReader(Reader):
                 one.looks, one.what = sorted_one.looks, _DEAD if sorted_one.what not in (_DEAD, _PLAYED) and _LONG_GONE.search(one.role) else sorted_one.what
                 if one.what == _THING and _WORKS_FOR_A_LIVING.search(one.role) and not _MONSTROUS.search(one.name + one.role):
                     one.what = _ALIVE
-                if one.what in (_ALIVE, _DEAD) and (gone := dead_in_the_book(one.name, self._book)) is not None:
+                if one.what in (_ALIVE, _DEAD) and (gone := dead_in_the_book(one.name, self._book, self._people)) is not None:
                     one.what = _DEAD if gone else _ALIVE
                     if not gone:
                         one.looks = "，".join(part for part in re.split("[，,]", one.looks.replace("生前", "")) if not re.search("死|尸|已故|遗体|墓", part))
@@ -426,7 +426,7 @@ class ScenarioReader(Reader):
                            "entry_policy": "open" if key == 1 or place.opens == _FIRST else "keeper", "known_at_start": False})
         people = []
         for person in sorted(self._people.values(), key=lambda one: -one.mentions)[:MOST_PEOPLE]:
-            if person.role.startswith(("调查员", "玩家")):
+            if person.role.startswith(("调查员", "玩家")) or _KIN.fullmatch(person.name):
                 continue
             seen, hidden = _public(person.looks or person.role)
             hidden = person.role if person.looks else hidden
@@ -477,6 +477,7 @@ _MISSING = re.compile("(?:^|[，,、。；])(?:(?:已经?|离奇|神秘)*失踪(
 _WORKS_FOR_A_LIVING = re.compile("保镖|学生|刑警|警[员察探官]|记者|医生|护士|老板|店主|店员|工人|员工|人员|秘书|司机|教授|职员|经理|导师|讲师|[老教]师|作家|主编|编辑|程序员|工程师|律师|侦探|[探店院校馆船队]长|牧师|神父|演员|歌手|画家|侍者|服务[员生]|[管厨]家?[家师]|商人|村民|房东|军官|士兵")
 _NAMELESS = re.compile(r"^(?:那|这|一)?(?:个|名|位)?(?:神秘|陌生|无名|可疑|受伤|年轻|年老|黑衣|蒙面)?的?(?:男子|女子|男人|女人|男孩|女孩|小孩|老人|老头|老妇人?|青年|少年|少女|陌生人|人影|怪人|来客|委托人|凶手)$")
 _TITLE = re.compile("(?<=..)(?:总管|医生|大夫|博士|教授|警探|警官|探长|局长|巡官|神父|牧师|修女|院长|馆长|船长|先生|太太|夫人|小姐|女士|老板|经理|会长|编辑|律师|上尉|少校|中士|刑警|警部|[店社校队]长|老师|师傅|主任|护士|阿姨|奶奶|爷爷)$")
+_KIN = re.compile("(?:[我你他她]的?)?(?:父亲|母亲|爸爸|妈妈|丈夫|妻子|恋人|爱人|男友|女友|儿子|女儿|哥哥|弟弟|姐姐|妹妹|爷爷|奶奶|朋友|同伴|家人)")  # Whose?
 _BY_TRADE = re.compile("老板娘?|店[主长]|房东(?:太太)?|医生|护士|校长|馆长|社长|村长|神父|牧师|管家|司机")
 
 
@@ -484,11 +485,14 @@ def _untitled(name: str) -> str:
     return _TITLE.sub("", bare(name))
 
 
-def dead_in_the_book(name: str, book: str) -> bool | None:
+def dead_in_the_book(name: str, book: str, others: Iterable[str] = ()) -> bool | None:
     """Whether the book buries somebody or has them talk, when it says so often enough. A model that sees one page at a time mixes up the late lady and the villain."""
     called = re.escape(_untitled(re.split("[·•・]", name)[0]))
     if len(called) < 2:
         return None
+    family = max(name[:2], name[-2:], key=book.count)
+    if len(name) >= 4 and re.fullmatch("[\u4e00-\u9fff]+", name) and book.count(family) > 5 * book.count(called) and not any(other != name and family in other for other in others):
+        called = f"{family}(?!的|家|夫人|太太)"  # 桐原忠一郎 on the list of persons, and 桐原 ever after.
     gone = len(re.findall(f"(?:已故|过世|去世|死去|亡故|病逝)的?[^，。；\n]{{0,6}}{called}|{called}[^，。；！？\n]{{0,8}}(?:去世|过世|已故|病逝|死后|亡故|遗嘱|葬礼|遗体|尸体|生前|下葬|遗产|遗物|早已死|已经死|已死|的墓|墓穴|坟)", book))
     busy = len(re.findall(f"{called}[^，。；！？\n]{{0,5}}(?:：|说|问|回答|表示|告诉|点头|摇头|微笑|走|会|将|正在|看着|邀请|希望|要求|打算|愿意)", book))
     if gone >= 5 and gone > 1.5 * busy:

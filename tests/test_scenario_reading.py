@@ -147,6 +147,8 @@ def test_the_opening_does_not_run_ahead() -> None:
 def test_the_book_itself_says_who_is_dead() -> None:
     book = "已故的沈老太太留下一座宅子。沈老太太的遗嘱写得很长，沈老太太的葬礼上没有外人。沈老太太生前不许人碰她的镜子，沈老太太的墓在后山。" + "阿荷点头说好，走到门边。阿荷问：你们是谁？" * 5 + "老周说他要走。"
     assert dead_in_the_book("沈老太太", book) is True and dead_in_the_book("阿荷", book) is False and dead_in_the_book("老周", book) is None
+    book = "会长桐原忠一郎。桐原的父亲去世很早。" + "桐原说今晚别出门。桐原摇头。桐原走到码头。" * 4
+    assert dead_in_the_book("桐原忠一郎", book) is False and dead_in_the_book("桐原忠一郎", book, ["桐原忠一郎", "桐原美代"]) is None
 
 
 def test_word_text_and_old_encodings_say_the_same() -> None:
