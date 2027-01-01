@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
+from coc_runner.application.reading_notes import opening
 from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
@@ -133,6 +134,10 @@ def _read(model: Librarian, text: str = BOOK, **more: Any):
 
 
 # --- the words in a file ---------------------------------------------------------------------------------------------
+
+def test_the_opening_does_not_run_ahead() -> None:
+    assert opening("1932 年，沈宅。老太太上个月走了。你们在书房下面发现一个隐蔽的入口。女儿请你们来清点藏书。如果你们拒绝，她会哭。") == "1932 年，沈宅。老太太上个月走了。女儿请你们来清点藏书。"
+
 
 def test_the_book_itself_says_who_is_dead() -> None:
     book = "已故的沈老太太留下一座宅子。沈老太太的遗嘱写得很长，沈老太太的葬礼上没有外人。沈老太太生前不许人碰她的镜子，沈老太太的墓在后山。" + "阿荷点头说好，走到门边。阿荷问：你们是谁？" * 5 + "老周说他要走。"

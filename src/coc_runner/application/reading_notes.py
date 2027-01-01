@@ -90,6 +90,14 @@ def first_look(seen: Sequence[str]) -> str:
     return next((text for text in seen if len(text) >= 25), max(seen, key=len, default=""))
 
 
+_LATER_ON = re.compile("如果|若(?!干)|否则|最终|随后[会将]|[会将]在?随后|密室|隐[蔽藏]|[暗密]门|暗道|暗格|解密|破译|阅读[^，。]{0,20}后")
+
+
+def opening(text: str) -> str:
+    """What is read out at the start, without what happens if they say no, and without the cellar they have yet to find."""
+    return "".join(part for part in re.findall("[^。！？]+[。！？”」]*", text) if not _LATER_ON.search(part)).strip()
+
+
 def worth_noting(text: str) -> list[str]:
     return [] if re.fullmatch(r"\W*(?:(?:暂?无(?:具体|明确|特别|相关)?(?:的)?(?:信息|欲望|说明|描述|要求)|无|没有|不详|未知|未提及|不明|暂无|已死亡|(?:文本|文中|原文|剧本)?(?:中)?(?:未|没有)(?:明确)?(?:说明|提及|提到))\W*)*", text) else [text]
 

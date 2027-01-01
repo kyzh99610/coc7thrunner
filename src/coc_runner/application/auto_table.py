@@ -597,7 +597,9 @@ class AutoTableService:
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
         near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
-        if goes_to and people and not words.agreed_to_go(said, goes_to):
+        if nobody_knows := words.names_one_of(said, [scene.title for scene in auto_table.shut(session) if scene.title not in offered.ways]):
+            goes_to, stays = "", f"有人想去{nobody_knows}，可是现在还没有人知道那里在哪、怎么进去。讲眼下缺什么，不说那里是什么样。谁也没有离开。"
+        elif goes_to and people and not words.agreed_to_go(said, goes_to):
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
         elif off := next(filter(None, (words.off_the_map(text, near) for text in said)), ""):
@@ -786,7 +788,7 @@ class AutoTableService:
             self._narrate(session_id, "\n".join(words.together([text for _, text in others], words.names(session).values())), [source.action_id for source, _ in others], **scope)
 
     def _go(self, session: SessionState, title: str) -> None:
-        scene = next(scene for scene in auto_table.exits(session) if scene.title == title)
+        scene = next(scene for scene in [*auto_table.exits(session), *auto_table.shut(session)] if scene.title == title)
         runtime = session.canonical_state.scene_runtime.get(scene.scene_id) if session.canonical_state else None
         been = runtime is not None and runtime.entry_count > 0
         self.sessions.transition_keeper_scene(session.session_id, KeeperSceneTransitionRequest(

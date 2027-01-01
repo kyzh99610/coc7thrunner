@@ -138,6 +138,23 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
     return None
 
 
+_THIS_ONE = re.compile("[这那][本把颗张封个瓶件枚只块幅顶条串份具座台盒箱面尊卷]([^，。！？；“”《》]{3,16})|《([^》]{2,20})》")
+
+
+def out_of_the_book(text: str, hidden: Iterable[str], *, record: Iterable[str]) -> Claim | None:
+    """“I pocket the ruby”, when nobody has seen a ruby yet: somebody has read the module, or is guessing well.
+
+    ``hidden``: what the things are called that they have not found."""
+    said, known, titles = _told(text), "\n".join(record), list(hidden)
+    for found in _THIS_ONE.finditer(said):
+        if re.search("找|搜|有没有|听说|哪|是不是|吗|？", _clause(said, found)) or _told_to(said, found):
+            continue
+        named = [found[2]] if found[2] else [found[1][:length] for length in range(min(len(found[1]), 8), 2, -1)]
+        if thing := next((one for one in named if any(one in title for title in titles)), ""):
+            return None if thing in known else Claim(found[0], f"“{thing}”到现在为止还没有人见过。说说你在哪儿找、怎么找。")
+    return None
+
+
 _EASILY = re.compile("(?<=我)(?:已经|就|直接|马上|立刻)*(?:成功地?(?![率，。！人者学案机])|(?:轻松|轻易|顺利|毫不费力|轻而易举)地?(?=[^，。！？]{0,4}[开走过进上下出到]))")
 
 
@@ -190,7 +207,7 @@ def _speaks_of(clause: str, record: Iterable[str]) -> bool:
     return any(len(about & _pairs(told)) >= .5 * len(about) for told in re.split(r"[。！？\n]", "\n".join(record)))
 
 
-_TURNED_DOWN = re.compile(r"^(?P<who>[^，。！？：“”\n]{1,24})，(?:这一句不算数：|卡上|那是你知道的|骰子由程序来掷|桌上的记录里没有|“[^\n]*”——" + _NEVER + "|你手上没有|你的调查员没有这种本事|你的法术表上没有|你的角色现在没有这种本事|想歇就先歇着|后来怎么样，由主持人来讲)[^\n]*\n?", re.M)
+_TURNED_DOWN = re.compile(r"^(?P<who>[^，。！？：“”\n]{1,24})，(?:这一句不算数：|卡上|那是你知道的|骰子由程序来掷|桌上的记录里没有|“[^\n]*”——" + _NEVER + "|你手上没有|你的调查员没有这种本事|你的法术表上没有|你的角色现在没有这种本事|“[^\n]*”到现在为止还没有人见过|想歇就先歇着|后来怎么样，由主持人来讲)[^\n]*\n?", re.M)
 
 
 def without_claims(said: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:

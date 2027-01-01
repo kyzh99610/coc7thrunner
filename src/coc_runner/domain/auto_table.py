@@ -45,7 +45,7 @@ def _awaits_a_decision(session: SessionState, scene: ScenarioScene) -> bool:
     return any(beat.keeper_outcome and beat.keeper_outcome.scene_id == scene.scene_id and _worth_hoping_for(session, beat) for beat in _undecided(session))
 
 
-def _shut(session: SessionState) -> list[ScenarioScene]:
+def shut(session: SessionState) -> list[ScenarioScene]:
     """Places this Keeper may open and has not yet, in the order of the module. A place behind clues stays shut until they are found."""
     return [scene for scene in session.scenario.scenes if scene.visibility_scope == VisibilityScope.PUBLIC and scene.entry_policy == "keeper"
             and scene.scene_id != session.current_scene.scene_id and not _open(session, scene)]
@@ -59,10 +59,10 @@ def exits(session: SessionState) -> list[ScenarioScene]:
     known = [scene for scene in session.scenario.scenes if scene.scene_id == here or scene in free]
     if any(_hides_something(session, scene) for scene in known):
         return free
-    shut = _shut(session)
-    more = [scene for scene in shut if _hides_something(session, scene)]
+    closed = shut(session)
+    more = [scene for scene in closed if _hides_something(session, scene)]
     if not more and not any(_awaits_a_decision(session, scene) for scene in known):
-        more = [scene for scene in shut if _awaits_a_decision(session, scene)]
+        more = [scene for scene in closed if _awaits_a_decision(session, scene)]
     return [*free, *more[:1]]
 
 
@@ -135,7 +135,7 @@ def decisions_here(session: SessionState, said: str = "") -> list[ScenarioBeat]:
     here = session.current_scene.scene_id
     witnesses = present_investigators_at_scene(session, here)
     clear = not any(lead.clue.core_clue_flag and (lead.here or lead.places) for lead in unseen(session)) and not any(
-        _hides_something(session, scene) for scene in _shut(session))  # Half the module unseen is no clear case.
+        _hides_something(session, scene) for scene in shut(session))  # Half the module unseen is no clear case.
     return [beat for beat in _undecided(session)
             if (clear and _worth_hoping_for(session, beat) or _speaks_of(session, said, beat))
             and (not (outcome := beat.keeper_outcome) or (outcome.scene_id == here and witnesses and not (

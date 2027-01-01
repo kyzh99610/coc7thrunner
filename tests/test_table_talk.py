@@ -188,6 +188,13 @@ def _turn(does: str, says: str = "", goes_to: str = "") -> str:
     return words.as_declaration(words.PlayerTurn(does=does, says=says, goes_to=goes_to))
 
 
+def test_the_cemetery_is_found_by_asking_and_the_hidden_village_is_not() -> None:
+    assert words.easily_found(["我们去墓地挖坟看看。"], "天主墓地") and words.easily_found(["走，去图书馆。"], "市立图书馆")
+    for said, place in (("我们去墓地。", "废弃墓地"), ("我昨天去过墓地。", "天主墓地"), ("我问他墓地在哪。", "天主墓地"), ("我们去地窖。", "天主墓地")):
+        assert not words.easily_found([said], place), said
+    assert words.names_one_of(["我们直接去魔女之村。"], ["天主墓地", "魔女之村"]) == "魔女之村" and not words.names_one_of(["我问他魔女之村的事。"], ["魔女之村"])
+
+
 def test_what_was_kept_quiet_stays_quiet() -> None:
     for text, left in (
         ("侏儒们含糊地咳嗽，并未告知国王科伯兹此刻正被关在寝室内受困。", "侏儒们含糊地咳嗽，没有多说。"),

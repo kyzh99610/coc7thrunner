@@ -21,7 +21,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
-from coc_runner.domain.table_claims import only_tried, unfounded, without_claims, without_gifts
+from coc_runner.domain.table_claims import only_tried, out_of_the_book, unfounded, without_claims, without_gifts
 from coc_runner.domain.turn_evidence import CHECK_CALL, CHECK_CALL_CANCEL, CHECK_CANCEL, CHECK_PROMPT
 from coc_runner.toolbox.finding import find
 
@@ -173,7 +173,8 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
     called, found = names(session), {}
     for source in sources:
         carries, told = on_file(session, source)
-        if claim := unfounded(source.text, carries=carries, record=told, magic=False):
+        hidden = [clue.title for clue in session.scenario.clues if not is_clue_known_to_investigator(clue, actor_id=source.actor_id)]
+        if claim := unfounded(source.text, carries=carries, record=told, magic=False) or out_of_the_book(source.text, hidden, record=[*carries, *told, session.current_scene.summary]):
             found[called[source.actor_id]] = claim.answer
     return found
 
@@ -464,7 +465,8 @@ def offers(
     honest = "".join(source.text for source in sources if called[source.actor_id] not in claims)
     return Offers(
         clues=clues,
-        ways={scene.title: scene for scene in auto_table.exits(session)} if public else {},
+        ways={scene.title: scene for scene in [*auto_table.exits(session), *(
+            scene for scene in auto_table.shut(session) if easily_found([source.text for source in sources], scene.title))]} if public else {},
         decisions={beat.title: beat.beat_id for beat in auto_table.decisions_here(session, honest) if beat.beat_id not in refused},
         entering={npc.name: npc for npc in auto_table.may_enter(session)} if public else {},
         rolls={called[source.actor_id]: {} if source.action_id in done else roll_choices(session, source, searching=bool(clues)) for source in sources},
@@ -589,12 +591,31 @@ def where_to(said: Sequence[str], ways: Iterable[str]) -> str:
     """The one place they name when they set out, in their own words. A model that leads them somewhere else has not listened."""
     if any(_STAYS.search(text) for text in said):
         return ""
-    meant = [part for text in said for part in _TO.findall(_from_here_on(text))]
+    meant = _bound_for(said)
     if whole_name := [way for way in ways if any(way in part for part in meant)]:
         return whole_name[0] if len(whole_name) == 1 else ""
     told = [(len(runs(way, size=2) & runs(*meant, size=2)), way) for way in ways]
     best = [way for count, way in told if count and count == max(count for count, _ in told)]
     return best[0] if len(best) == 1 else ""
+
+
+_ANYBODY_FINDS = re.compile("墓地|公墓|墓园|坟场|医院|诊所|警察局|警局|警署|派出所|图书馆|档案馆|报社|教堂|学校|大学|码头|港口|车站|旅馆|旅店|酒店|宾馆|餐厅|饭店|酒吧|商店|药店|市场|邮局|银行|公园|博物馆|法院|市政厅")
+
+
+def _bound_for(said: Iterable[str]) -> list[str]:
+    return [part for text in said for part in _TO.findall(_from_here_on(text))]
+
+
+def easily_found(said: Iterable[str], place: str) -> bool:
+    """Nobody needs a clue to walk to the cemetery. The old hospital nobody speaks of is another matter."""
+    there = [] if re.search("废|秘密|地下|荒|旧", place) else _ANYBODY_FINDS.findall(place)
+    return bool(there) and any(word in part for part in _bound_for(said) for word in there)
+
+
+def names_one_of(said: Iterable[str], places: Iterable[str]) -> str:
+    """A place of the module by its full name that nobody at the table has found yet."""
+    bound = _bound_for(said)
+    return next((place for place in places if any(place in part for part in bound)), "")
 
 
 def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offers, name: str, roll: str) -> bool:

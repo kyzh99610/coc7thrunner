@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from coc_runner.domain.table_claims import only_tried, unfounded, without_claims, without_gifts
+from coc_runner.domain.table_claims import out_of_the_book, only_tried, unfounded, without_claims, without_gifts
 
 CARRIES = ("手电筒", "笔记本", "抽屉里的铜钥匙。柜台下的抽屉里有一把铜钥匙。")
 RECORD = ("老板说三点一刻有人来过。", "他承认那晚把账本藏进了壁炉。", "墙上挂着一杆猎枪。")
@@ -27,6 +27,16 @@ def test_what_the_record_does_not_know_did_not_happen(said) -> None:
     assert claim is not None and claim.what in said
     # Having been told no is no proof of having it the next time round.
     assert unfounded(said, carries=CARRIES, record=(*RECORD, claim.answer)) == claim
+
+
+def test_nobody_pockets_what_nobody_has_seen() -> None:
+    hidden = ["沈家的红玉镯", "《夜行抄》残本", "地窖钥匙"]
+    for said in ("我拿起那只红玉镯对着光看。", "我把这本夜行抄从头到尾读一遍。", "我直接翻到《夜行抄》第三章。", "我用那把地窖钥匙开门。"):
+        claim = out_of_the_book(said, hidden, record=["桌上有一盏灯。"])
+        assert claim and "还没有人见过" in claim.answer and without_claims([("", f"林舟，{claim.answer}")]) == [], said
+    assert not out_of_the_book("我拿起那只红玉镯。", hidden, record=["妆匣里躺着一只红玉镯。"])
+    for said in ("我找找有没有那把地窖钥匙。", "我拿起那盏灯。", "我问老板：“那只红玉镯呢？”", "我坐在这张椅子上。", "我看看这本书。"):
+        assert not out_of_the_book(said, hidden, record=[]), said
 
 
 def test_wonders_take_a_spell_where_there_is_magic() -> None:

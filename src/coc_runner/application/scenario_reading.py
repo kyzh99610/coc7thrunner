@@ -15,7 +15,7 @@ from pydantic import Field, ValidationError
 from coc_runner.application.auto_table_words import sentences, tidy
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, words, worth_noting,
 )
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -263,7 +263,7 @@ class ScenarioReader(Reader):
         }, form(title=words(40), era=pick(CAMPAIGN_ERA_LABELS.values()), hook=words(500), truth=words(1000)), Story) or Story()
         story.title = story.title.strip(" 《》") or re.sub(r"\.\w+$", "", name) or "读进来的剧本"
         # What happens if they say no is for the Keeper.
-        story.hook = "".join(part for part in sentences(story.hook) if not re.search(r"如果|若(?!干)|否则|最终|随后[会将]|[会将]在?随后", part)).replace("调查员们", "你们").strip()
+        story.hook = opening(story.hook).replace("调查员们", "你们")
         story.hook = story.hook or cut_to(next(filter(None, self._openings), ""), 500) or "（开场白没读出来，自己写几句。）"
         story.truth = story.truth.strip() or joined((truth for truth, _ in self._truths), 1500) or "（真相没读出来，自己写几句。）"
         return story

@@ -16,7 +16,7 @@ from pydantic import Field
 from coc_runner.application.auto_table_words import sentences
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, words, worth_noting,
 )
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.models import Adventure, Ending, Exit, FoeGroup, FoeKind, Person, Reward, Scene, SceneCheck
@@ -299,7 +299,7 @@ class AdventureReader(Reader):
             "truths": joined((truth for truth, _ in self._truths), 900), "from_the_book": from_the_book,
         }, form(title=words(40), hook=words(500), truth=words(1000), from_level=level, to_level=level), Story) or Story()
         story.title = story.title.strip(" 《》") or re.sub(r"\.\w+$", "", name) or "读进来的冒险"
-        story.hook = "".join(part for part in sentences(story.hook) if not re.search("如果|否则|最终", part)).strip()
+        story.hook = opening(story.hook)
         story.hook = story.hook or cut_to(next(filter(None, self._openings), ""), 500) or "（开场白没读出来，自己写几句。）"
         story.truth = story.truth.strip() or joined((truth for truth, _ in self._truths), 1500)
         story.to_level = max(story.from_level, story.to_level)
