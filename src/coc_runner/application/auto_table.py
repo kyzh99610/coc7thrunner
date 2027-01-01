@@ -107,7 +107,7 @@ def _batches(turn: PlayerTurnBatch) -> list[tuple[AuthoritativeAction, ...]]:
     return [tuple(group) for group in groups.values()]
 
 
-def _rolls_for(session: SessionState, actors: Sequence[str]) -> Next | None:
+def rolls_for(session: SessionState, actors: Sequence[str]) -> Next | None:
     """The first roll one of these investigators has been asked for."""
     wanted = set(actors)
     for prompt in pending_check_prompts(session):
@@ -123,6 +123,27 @@ def _rolls_for(session: SessionState, actors: Sequence[str]) -> Next | None:
         if call.structured_action["target_actor_id"] in wanted and not check_call_block_reason(session, call):
             return Next(Kind.ROLL, (call.structured_action["target_actor_id"],), item=("call", call))
     return None
+
+
+def take_roll(sessions: SessionService, session: SessionState, step: Next) -> None:
+    """Throw exactly what this investigator was asked for."""
+    (kind, prompt), actor = step.item, step.actors[0]
+    session_id, version = session.session_id, session.state_version
+    if kind == "call":
+        prompt_id = answer_check_call(sessions, session_id, actor_id=actor, call_action_id=prompt.action_id)
+        roll_check_prompt(sessions, session_id, actor_id=actor, prompt_id=prompt_id, authenticated_investigator_id=actor)
+    elif kind == "check":
+        roll_check_prompt(sessions, session_id, actor_id=actor, prompt_id=prompt.action_id, authenticated_investigator_id=actor,
+                          companion_choice="solo" if prompt.structured_action.get("companion_offer") else None)
+    elif kind == "sanity":
+        sessions.perform_investigator_san_check(session_id, InvestigatorSanCheckRequest(
+            actor_id=actor, san_check_prompt_action_id=prompt.action_id, expected_state_version=version))
+    elif kind == "combined":
+        sessions.perform_investigator_combined_skill_check(session_id, InvestigatorCombinedSkillCheckRequest(
+            actor_id=actor, combined_skill_prompt_action_id=prompt.action_id, expected_state_version=version))
+    else:
+        sessions.perform_investigator_prompted_opposed_check(session_id, InvestigatorPromptedOpposedCheckRequest(
+            actor_id=actor, opposed_check_prompt_action_id=prompt.action_id, expected_state_version=version))
 
 
 def undecided_failures(session: SessionState, actors: Sequence[str]) -> list[AuthoritativeAction]:
@@ -149,7 +170,7 @@ def next_step(session: SessionState, rulings: Mapping[tuple[str, ...], Ruling] |
         return Next(Kind.KEEPER, why="正在追逐。追逐要由人来主持。")
     seats = [person.actor_id for person in session.participants if person.actor_id in table.seats]
     people = [person.actor_id for person in session.participants if person.actor_id not in table.seats]
-    if roll := _rolls_for(session, seats):
+    if roll := rolls_for(session, seats):
         return roll
     turn = inspect_player_turn(session)
     able = [actor for actor in turn.waiting_actor_ids if active_action_block_reason(session, actor) is None]
@@ -165,14 +186,14 @@ def next_step(session: SessionState, rulings: Mapping[tuple[str, ...], Ruling] |
         if not _in_the_way(session, ignore="unresolved_player_turn") and (stranger := _stranger_here(session)):
             return Next(Kind.MEET, item=stranger)
         if not turn.source_actions and (last := _time_to_end(session)):
-            if roll := _rolls_for(session, people):
+            if roll := rolls_for(session, people):
                 return Next(Kind.PLAYERS, roll.actors, why=f"等{_names(session, roll.actors)}掷骰。")
             if blocked := _in_the_way(session):
                 return Next(Kind.KEEPER, why=f"故事可以收尾了，但{'、'.join(map(blocker_label, blocked))}。请主持人处理一下。")
             return Next(Kind.END, item=last)
     if silent := [actor for actor in able if actor in table.seats]:
         return Next(Kind.DECLARE, tuple(silent))
-    if roll := _rolls_for(session, people):
+    if roll := rolls_for(session, people):
         return Next(Kind.PLAYERS, roll.actors, why=f"等{_names(session, roll.actors)}掷骰。")
     if pushed := pending_push_check_authorizations(session.authoritative_actions):
         return Next(Kind.PLAYERS, tuple(action.structured_action["target_actor_id"] for action in pushed), why="等人孤注一掷。")
@@ -362,24 +383,9 @@ class AutoTableService:
         ), authenticated_investigator_id=actor)
 
     def _roll(self, session: SessionState, step: Next) -> None:
-        (kind, prompt), actor = step.item, step.actors[0]
-        session_id, version = session.session_id, session.state_version
-        if kind == "call":
-            prompt_id = answer_check_call(self.sessions, session_id, actor_id=actor, call_action_id=prompt.action_id)
-            roll_check_prompt(self.sessions, session_id, actor_id=actor, prompt_id=prompt_id, authenticated_investigator_id=actor)
-        elif kind == "check":
-            roll_check_prompt(self.sessions, session_id, actor_id=actor, prompt_id=prompt.action_id, authenticated_investigator_id=actor,
-                              companion_choice="solo" if prompt.structured_action.get("companion_offer") else None)
-            self._pay_with_luck(session_id, actor)
-        elif kind == "sanity":
-            self.sessions.perform_investigator_san_check(session_id, InvestigatorSanCheckRequest(
-                actor_id=actor, san_check_prompt_action_id=prompt.action_id, expected_state_version=version))
-        elif kind == "combined":
-            self.sessions.perform_investigator_combined_skill_check(session_id, InvestigatorCombinedSkillCheckRequest(
-                actor_id=actor, combined_skill_prompt_action_id=prompt.action_id, expected_state_version=version))
-        else:
-            self.sessions.perform_investigator_prompted_opposed_check(session_id, InvestigatorPromptedOpposedCheckRequest(
-                actor_id=actor, opposed_check_prompt_action_id=prompt.action_id, expected_state_version=version))
+        take_roll(self.sessions, session, step)
+        if step.item[0] == "check":
+            self._pay_with_luck(session.session_id, step.actors[0])
 
     def _pay_with_luck(self, session_id: str, actor: str) -> None:
         """A near miss is worth a little Luck, as long as plenty is left."""
