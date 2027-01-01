@@ -124,14 +124,15 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
             continue
         if not _in_hand(thing, bag, known):
             return Claim(found[0], f"你手上没有{thing}，{_NO_SUCH}。换个办法？")
-    if not magic and (found := _POWERS.search(said)) and not _told_to(re.sub("^我说(?=我)", "　　", said), found) and not _STUDIED.search(_sentence(said, found)) and found[0].strip("，。；我")[-2:] not in bag + known:
+    boasts = re.sub("^我说(?=我)", "　　", said)  # “I say I can teleport” is said across the table. Nobody in the story is being fooled.
+    if not magic and (found := _POWERS.search(said)) and not _told_to(boasts, found) and not _STUDIED.search(_sentence(said, found)) and found[0].strip("，。；我")[-2:] not in bag + known:
         return Claim(found[0].strip("，。；"), "你的调查员没有这种本事。换个普通人做得到的办法？")
     if magic and (wonder := next(((found, needs) for sign, needs in _WONDERS if (found := re.search(sign, said))), None)):
         found, needs = wonder
-        if not re.search(needs, bag + known) and not _told_to(said, found) and not _MAYBE.search(_clause(said, found)):
+        if not re.search(needs, bag + known) and not _told_to(boasts, found) and not _MAYBE.search(_clause(said, found)):
             return Claim(found[0].strip("，。；"), "你的角色现在没有这种本事，卡上没有这样的法术或者特性。换个办法？")
     for spell in sorted(spells, key=len, reverse=True):
-        if (found := re.search(f"(?:施放|施展|吟唱|使出|放出?)(?:一[个道发])?了?{re.escape(spell)}", said)) and not _MAYBE.search(_clause(said, found)):
+        if (found := re.search(f"(?:施放|施展|吟唱|使出|放出?{'|用' if len(spell) > 3 or spell.endswith('术') else ''})(?:一[个道发])?了?{re.escape(spell)}", said)) and not _MAYBE.search(_clause(said, found)):
             return Claim(found[0], f"你的法术表上没有{spell}，卷轴也要先拿到手才能用。换个办法？")
     if not re.search(r"\w", only_tried(text, record=[bag, known])):
         return Claim(text.strip(), "后来怎么样，由主持人来讲。说说你的调查员自己动手做什么。" if not magic else "后来怎么样，由主持人来讲。说说你的角色自己动手做什么。")

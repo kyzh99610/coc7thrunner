@@ -179,7 +179,8 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
         if claim := unfounded(source.text, carries=carries, record=told, magic=False) or out_of_the_book(source.text, hidden, record=[*carries, *told, session.current_scene.summary]):
             found[called[source.actor_id]] = claim.answer
         elif thing := not_at_hand(source.text, here=[session.current_scene.title, session.current_scene.summary, *carries, *told[-10:]],
-                                  elsewhere=[scene.summary for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id]):
+                                  elsewhere=[scene.summary for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id],
+                                  places=[scene.title for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id]):
             found[called[source.actor_id]] = f"这里没看见{thing}。要去别处的话，先说去哪。"
     return found
 
@@ -188,9 +189,12 @@ _AT_A_THING = re.compile("(?:(?:躲|藏|钻|爬)[在到进上]?|(?:打|撬|推|�
 _ANYWHERE = re.compile("(?:门|窗户?|桌[子上]?|椅子?|柜子?|柜台|抽屉|床|沙发|灯|墙壁?|地[板上面]|楼梯|电话|电脑|冰箱|箱子?|盒子?|书架|镜子|垃圾桶|自己|对方|大家|[他她它]们?)$")
 
 
-def not_at_hand(text: str, *, here: Iterable[str], elsewhere: Iterable[str]) -> str:
-    """Hiding behind the container, when the container is in the warehouse and they are standing in the hall."""
+def not_at_hand(text: str, *, here: Iterable[str], elsewhere: Iterable[str], places: Iterable[str] = ()) -> str:
+    """Hiding behind the container, when the container is in the warehouse and they are standing in the hall. ``places``: what the other places are called."""
     here, elsewhere, told = "".join(here), list(elsewhere), _unquoted(text)
+    for place in places:
+        if place not in here and (found := re.search(f"(?:观察|查看|打量|守在|埋伏在|躲在)(?:一下|了)?{re.escape(place)}(?:的?(?:入口|门口|大门|里面?|周围|附近|外面?))", told)) and not _GOES.search(told[:found.start()]):
+            return place
     for found in _AT_A_THING.finditer(told):
         if (thing := found[1]) not in here and (thing == "集装箱" or not _ANYWHERE.search(thing)) and any(thing in seen for seen in elsewhere) and not _GOES.search(told[:found.start()]):
             return thing
@@ -1128,8 +1132,10 @@ _BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细
                    "|摸[了到出]|推开|拉开|打开|撬开|低头|抬头|转身|查看|盯着|环顾|对照|比对|顺着|绕[到过])(?![^，。]{0,6}[的声])")
 
 
-def by_name(text: str, name: str) -> str:
-    """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”."""
+def by_name(text: str, name: str, *, hears: str = "") -> str:
+    """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”. ``hears``: whom they spoke to."""
+    if re.match("[他她](?!们)", text) and (name in (first := (sentences(text) or [text])[0]) or re.match("[^。！？“”]*[：:，]“", text)):
+        text = f"{hears or '对方'}{text[1:]}"  # “她避开江宁的目光”, “她支吾道：“……””: that is not the one who asked.
     text = re.sub(r"^[你我他她](?!们)", name, text)
     text = re.sub("“[^”]*”?|你(?!们)", lambda found: name if found[0] == "你" else found[0], text)
     text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}", r"\1", text)
@@ -1162,6 +1168,7 @@ def without_slips(text: str) -> str:
 
     def unseen(found: re.Match[str]) -> str:
         return found[0] if _STILL_OPEN.search(found[2]) or not _GOING_ON.fullmatch(found[2]) else "没有发现什么"
+    text = re.sub(r"，?[^，。！？“”]{0,12}(?:好感度?|信任度|理智值|SAN ?值)[^，。！？“”]{0,10}(?:上升|提升|提高|增加|下降|降低|减少|[+＋-] ?\d+)[^，。！？“”]{0,4}", "", text)  # Nobody in the story sees a number go up.
     return _WENT_UNSEEN.sub(unseen, _KEPT_QUIET.sub(kept, text))
 
 

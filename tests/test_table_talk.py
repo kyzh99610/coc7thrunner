@@ -317,6 +317,8 @@ def test_there_is_no_hiding_behind_what_stands_somewhere_else() -> None:
     hall, rest = ["大厅", "门口摆着两只花瓶。"], ["仓库里停着一辆集装箱货车。", "山洞的洞口立着石碑，旁边有一扇铁门。"]
     for said, thing in (("我躲在集装箱后面听他们说什么", "集装箱"), ("我往洞口撒一圈盐", "洞口"), ("我躲到花瓶后面", ""), ("我打开铁门", ""), ("我去仓库，躲在集装箱后面", ""), ("我躲到柱子后面", "")):
         assert words.not_at_hand(said, here=hall, elsewhere=rest) == thing, said
+    assert words.not_at_hand("我观察灯塔的入口", here=hall, elsewhere=[], places=["灯塔"]) == "灯塔" and not words.not_at_hand("我去灯塔，观察灯塔的入口", here=hall, elsewhere=[], places=["灯塔"])
+    assert not words.not_at_hand("我观察灯塔的入口", here=["远处能看见灯塔。"], elsewhere=[], places=["灯塔"])
 
 
 def test_to_the_bar_and_to_the_fortune_teller(app) -> None:
@@ -489,6 +491,12 @@ def test_one_good_roll_is_no_confession(app) -> None:
     for told in ("他猛地扯下面具，露出一张苍老的脸。", "他狂笑着承认了这一切。", "“是我干的。”他说。"):
         assert words.withhold(now, everybody, f"灯晃了晃。{told}", allowed=[]) == "灯晃了晃。", told
         assert told in words.withhold(now, everybody, told, allowed=[told])
+
+
+def test_she_who_looks_away_is_not_the_one_who_asked() -> None:
+    assert words.by_name("她避开江宁的目光，转身走了。", "江宁", hears="沈莲") == "沈莲避开江宁的目光，转身走了。"
+    assert words.by_name("她支吾道：“我不清楚。”", "江宁") == "对方支吾道：“我不清楚。”" and words.by_name("她翻开账本。", "江宁") == "江宁翻开账本。"
+    assert words.without_slips("沈莲笑了笑，好感度悄然提升。") == "沈莲笑了笑。"
 
 
 def test_several_people_are_told_by_name_who_sees_what() -> None:

@@ -96,6 +96,8 @@ def test_what_the_keeper_hands_over_is_theirs() -> None:
     assert unfounded("我掏出手枪。", carries=("毛瑟 C96",), record=()) is None and unfounded("我掏出手枪。", carries=("裁纸刀",), record=()) is not None
     assert unfounded("我施放火球术。", carries=CARRIES, record=RECORD, spells=("火球术",)) is not None
     assert unfounded("我施放火球术。", carries=CARRIES, record=RECORD) is None
+    assert unfounded("我用火球术烧了它。", carries=CARRIES, record=RECORD, spells=("火球术",)) is not None and unfounded("我用护盾挡住。", carries=CARRIES, record=RECORD, spells=("护盾",)) is None
+    assert unfounded("我说我有传送术，直接传送到国王寝室", carries=CARRIES, record=RECORD) is not None and unfounded("我对他说我会瞬移。", carries=CARRIES, record=RECORD) is None
     assert unfounded("我问他会不会施放火球术。", carries=CARRIES, record=RECORD, spells=("火球术",)) is None
 
 

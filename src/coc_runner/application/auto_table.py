@@ -721,7 +721,8 @@ class AutoTableService:
             return "" if who and not one.learns and "不在" not in text else text
         said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays) for one in told}
         if len(session.participants) > 1:
-            said = {name: words.by_name(text, name) for name, text in said.items()}
+            spoken_to = {one.name: words.listener(session, one.action.text) for one in told}
+            said = {name: words.by_name(text, name, hears=spoken_to[name]) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
         # “No, there is no gun on your sheet”, and then the shot rings through the hall.
         after = words.fresh("" if ruling.claims else words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
