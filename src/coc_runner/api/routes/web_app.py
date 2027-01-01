@@ -317,7 +317,7 @@ from coc_runner.api.scenario_writer_access import writer_token
 from coc_runner.api.setup_scenarios import SETUP_SCENARIOS, SetupScenario, find_setup_scenario
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
 from coc_runner.domain.scenario_workcopy import SavedScenarioWorkCopy
-from coc_runner.api.web_library import render_library, render_note_editor, render_rule_search
+from coc_runner.api.web_library import render_library, render_note_editor
 from coc_runner.api.web_navigation import render_keeper_sidebar, status_label, status_pill
 from coc_runner.api.web_session_home import render_home_actions, render_keeper_case_card
 from coc_runner.api.dnd.lobby_pages import game_switch
@@ -4203,7 +4203,7 @@ def _render_keeper_workspace_page(
             tool("给玩家看图", render_keeper_pictures(session_id, snapshot), hint="地图、照片、手写的信"),
         ))),
         PageTab("keeper-tools-checks", "检定", icon="dice", body_html="".join((
-            f'<p class="helper">查规则：<a href="/app/rules">打开规则与资料</a></p>',
+            f'<p class="helper">查规则：<a href="/app/rules" target="_blank">打开查规则的页面</a></p>',
             tool("要求检定", render_keeper_check_requests(session_id, snapshot), expanded=True, hint="选技能和难度，由玩家掷骰"),
             tool("理智检定", render_keeper_san_requests(session_id, snapshot, san_prompts),
                  count=len(san_prompts), hint="有人看到了可怕的东西"),
@@ -14504,24 +14504,6 @@ def web_app_knowledge_index(
 ) -> HTMLResponse:
     return _render_knowledge_index_page(
         sources=[source.model_dump(mode="json") for source in knowledge_service.list_sources()],
-    )
-
-
-@router.get("/rules", response_class=HTMLResponse)
-def web_app_rules(
-    q: str = Query(default="", max_length=200),
-    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
-) -> HTMLResponse:
-    query = q.strip()
-    matches = [
-        (source.source_id, source.source_title_zh or "未命名资料", paragraph)
-        for source, paragraph in knowledge_service.search_notes(query)
-    ] if query else None
-    return render_web_app_shell(
-        title="查规则", sidebar_html=_render_sidebar(active_section="knowledge"),
-        body_html=_page_head(
-            eyebrow="", title="查规则", summary="", actions=[("人物卡与资料", "/app/knowledge", "ghost")],
-        ) + render_rule_search(query, matches, notes=knowledge_service.count_notes()),
     )
 
 

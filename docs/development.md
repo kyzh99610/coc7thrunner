@@ -165,6 +165,20 @@ AI 玩家的脾气写在 `prompts/local_llm/auto_player_tempers.json`，存在 `
 
 `tests/test_dnd_auto.py` 让假模型把自带剧本打到结局，也单独打很多场架。
 
+## 规则工具箱
+
+`toolbox/` 把规则和骰子做成模型能叫的工具。规则还是 `domain/` 和 `dnd/` 里那一份，这里只管问和答。
+
+- `tool.py`：一件工具的样子。参数写错时回一句话，说清要改哪里，模型照着改了再叫。
+- `coc7.py`、`dnd5.py`：各自的工具。标了 `keeper_only` 的，玩家那边看不到也叫不动。
+- `skills/`：四页规则，Agent Skills 格式，用自己的话写。一页要放得进小模型的提示词，别写长。
+- `asking.py`：程序自己问模型。最多查三次就必须回答。问的是数字而它没查就答，退回去让它查一遍。模型不会用工具就只给它看那一页。
+- `finding.py`：不用模型的查找，“查规则”页用它。
+- `mcp.py`：MCP 协议，没有用别的库。新版（2026-07-28）每次请求自带版本，旧版先握手，两种都接。
+- `api/routes/mcp.py`：`/mcp` 和 `/mcp/<名字>`。只有这台电脑上的程序能叫，给玩家设备用的入口没有它。
+
+`.claude-plugin/` 和 `toolbox/.claude-plugin/` 让这个仓库能直接当 Claude Code 的插件装，改完用 `claude plugin validate .` 查一遍。用法在[让别的 AI 软件用跑团桌的规则](ai-tools.md)。
+
 ## QQ 群
 
 - `application/chat_table.py`：群里的一句话变成玩家页面会发的那个请求，桌上的事变成要发回去的话。它不知道 QQ 是什么。

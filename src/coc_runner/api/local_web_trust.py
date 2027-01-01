@@ -21,6 +21,7 @@ from coc_runner.api.lan_investigator_access import LanInvestigatorAccess, valid_
 from coc_runner.api.web_app_assets import ASSET_PREFIX
 from coc_runner.api.web_app_layout import game_on_table, render_message_page
 from coc_runner.table_address import game_at, table_path
+from coc_runner.toolbox.mcp import MCP_PATH
 
 
 LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
@@ -290,6 +291,11 @@ class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
             )
 
         if request.url.path.startswith(ASSET_PREFIX) and request.method == "GET":
+            return await call_next(request)
+        if guest is None and (request.url.path == MCP_PATH or request.url.path.startswith(f"{MCP_PATH}/")):
+            # Programs on this computer call it, without a page or cookies. It only knows rules and dice, nothing of any table.
+            if (origin := request.headers.get("origin")) is not None and urlsplit(origin).hostname not in _LOOPBACK_HOSTS:
+                return _rejection_response(request, code="local_web_untrusted_origin", message="只有这台电脑上的程序能用。")
             return await call_next(request)
 
         request.state.local_cookie_namespace = self._cookie_namespace

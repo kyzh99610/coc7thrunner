@@ -24,7 +24,7 @@ SOURCE = ROOT / "src" / "coc_runner"
 NAME = "跑团桌"
 TARGET = ROOT / "build-artifacts" / NAME
 WORK = ROOT / "build-artifacts" / "build"
-RESOURCES = ("prompts", "scenarios", "api/static")
+RESOURCES = ("prompts", "scenarios", "api/static", "toolbox/skills")
 
 
 def pyinstaller_command(output: Path) -> list[str]:

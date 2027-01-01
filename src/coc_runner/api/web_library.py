@@ -8,7 +8,10 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from coc_runner.api.web_character_card import render_delete_source
+from coc_runner.toolbox.asking import Answer
 
+GAMES = {"coc7": "克苏鲁的呼唤", "dnd5": "龙与地下城"}
+EXAMPLES = {"coc7": "例如：孤注一掷", "dnd5": "例如：火球术"}
 TEXT_KINDS = {"rulebook": "规则摘录", "house_rule": "房规", "module": "剧本资料", "campaign_note": "团内笔记"}
 
 
@@ -108,27 +111,38 @@ def render_note_editor(source: Mapping[str, Any]) -> str:
       </section>"""
 
 
-def render_rule_search(query: str, matches: Sequence[tuple[str, str, str]] | None, *, notes: int) -> str:
-    """matches are (source id, title, paragraph); None means nothing was asked yet. ``notes``: how many texts there are to search."""
-    if not notes:
-        return ('<section class="surface"><h2>还没有可以查的资料</h2><p>把常用规则、房规或剧本笔记贴进来，主持时就能在这里搜到。</p>'
-                '<div class="toolbar"><a class="button-link" href="/app/knowledge#knowledge-add-note">添加一段资料</a></div></section>')
+def render_rule_search(
+    query: str, matches: Sequence[tuple[str, str, str]] | None, *, game: str = "coc7", found: Sequence[tuple[str, str]] = (),
+    model: str = "", answer: Answer | None = None, problem: str = "",
+) -> str:
+    """matches are the host's own notes: (source id, title, paragraph); None means nothing was asked yet.
+    ``found`` comes from the built-in page, ``answer`` from the model on this computer."""
+    games = "".join(f'<option value="{key}"{" selected" if key == game else ""}>{label}</option>' for key, label in GAMES.items())
+    ask = ('<button class="button-button" type="submit" formmethod="post" formaction="/app/rules/ask">问本地 AI</button>' if model else "")
+    hint = (f"问 AI 的话，{escape(model)} 会先查规则、让程序算好再回答，要等几秒。" if model
+            else '打开<a href="/app/local-ai">本地 AI</a> 以后，还能用平常话直接问，比如“侦查 60 掷了 35，算困难成功吗”。')
     form = f"""
       <section class="surface">
         <form method="get" action="/app/rules" class="toolbar" role="search">
+          <label>哪一套规则<select name="game">{games}</select></label>
           <label style="flex:1 1 260px">想查什么？
-            <input type="search" name="q" maxlength="200" value="{escape(query, quote=True)}" placeholder="例如：侦查能发现隐藏线索吗" autofocus /></label>
-          <button class="button-button" type="submit">查一下</button>
+            <input type="search" name="q" maxlength="200" required value="{escape(query, quote=True)}" placeholder="{EXAMPLES.get(game, '')}" autofocus /></label>
+          {ask}<button class="button-button{" secondary" if model else ""}" type="submit">查一下</button>
         </form>
-        <p class="helper">搜你自己加的规则、房规和笔记。</p>
+        <p class="helper">{hint}</p>
       </section>"""
+    if problem:
+        form += f'<section class="surface"><p class="empty">{escape(problem)}</p></section>'
+    if answer is not None:
+        worked = "".join(f"<li>{escape(one.said)}</li>" for one in answer.used)
+        form += (f'<section class="surface" id="rules-answer"><h2>本地 AI 说</h2><p>{escape(answer.text).replace(chr(10), "<br />")}</p>'
+                 + (f'<p class="helper">程序查到、算出的：</p><ul>{worked}</ul>' if worked else '<p class="helper">这次没有用到计算，照规则说的，拿不准就以你为准。</p>') + "</section>")
     if matches is None:
         return form
-    if not matches:
-        return form + '<section class="surface"><p class="empty">没有找到，换个词试试。</p></section>'
-    cards = "".join(
+    cards = "".join(f'<article class="list-card"><p>{escape(said)}</p><p class="meta-line">{escape(where)}</p></article>' for where, said in found) + "".join(
         f"""<article class="list-card"><p>{escape(paragraph)}</p>
           <p class="meta-line">出自 <a href="/app/knowledge/{quote(source_id)}">{escape(title)}</a></p></article>"""
-        for source_id, title, paragraph in matches
-    )
-    return form + f'<section class="surface"><h2>找到 {len(matches)} 段</h2><div class="card-list">{cards}</div></section>'
+        for source_id, title, paragraph in matches)
+    if not cards:
+        return form + ("" if answer else '<section class="surface"><p class="empty">没有找到，换个词试试。</p></section>')
+    return form + f'<section class="surface"><h2>规则里写着</h2><div class="card-list">{cards}</div><p class="helper">房规和笔记可以加在<a href="/app/knowledge#knowledge-add-note">资料</a>里，这里也搜得到。</p></section>'

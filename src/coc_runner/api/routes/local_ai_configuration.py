@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from html import escape
+import json
 import re
 
 from fastapi import APIRouter, Request
@@ -17,6 +18,7 @@ from coc_runner.application.local_ai_configuration import (
     DEFAULT_ENDPOINT, InstalledModel, LocalAIConfiguration, SavedLocalAIConfiguration, read_installed_models,
 )
 from coc_runner.domain.errors import ConflictError
+from coc_runner.toolbox.mcp import MCP_PATH
 
 
 HERE = "/app/local-ai"
@@ -27,6 +29,8 @@ TRIED = {
     "qwen3.5:9b": "试过整局：又快又稳，推荐先用它。占 7 GB 左右显存",
     "qwen3:14b": "试过整局：情节通顺，慢一些",
 }
+SEATS = {"coc7-keeper": "《克苏鲁的呼唤》主持人", "coc7-investigator": "《克苏鲁的呼唤》玩家",
+         "dnd5-dungeon-master": "《龙与地下城》主持人", "dnd5-player": "《龙与地下城》玩家"}
 PROVIDERS = {"ollama": "Ollama", "openai_compatible": "LM Studio 等兼容 OpenAI 的软件", "llamacpp": "llama.cpp"}
 
 
@@ -55,9 +59,24 @@ def _players(models: Sequence[InstalledModel], revision: Mapping[str, str], acti
             '<button name="operation" value="players" type="submit" class="button-button secondary">就这样</button></form></section>')
 
 
+def _address(request: Request) -> str:
+    return f"{request.url.scheme}://{request.url.netloc}"
+
+
+def _for_others(where: str) -> str:
+    """The same rules and dice, for a model that runs in some other program."""
+    seats = "".join(f"<li><code>{escape(where)}{MCP_PATH}/{name}</code>　{label}</li>" for name, label in SEATS.items())
+    example = json.dumps({"mcpServers": {"paotuan": {"url": f"{where}{MCP_PATH}/coc7-keeper"}}}, ensure_ascii=False, indent=2)
+    return (f'''<section class="surface" id="tools-for-others"><details><summary>给别的 AI 软件用（MCP）</summary>
+        <p>LM Studio 这类能接 MCP 的软件，可以借用这里的规则、资料和骰子，让里面的模型跑团时不用自己算。只有规则，看不到你的团和存档。</p>
+        <p>按它要坐的位置挑一个地址：</p><ul>{seats}</ul>
+        <p>LM Studio 里打开 <code>mcp.json</code>，写成这样：</p><pre><code>{escape(example)}</code></pre>
+        <p class="helper">跑团桌要开着才能用。</p></details></section>''')
+
+
 def _page(
     saved: SavedLocalAIConfiguration, *, problem: str = "", models: Sequence[InstalledModel] | None = None,
-    form: Mapping[str, str] | None = None, status_code: int = 200,
+    form: Mapping[str, str] | None = None, status_code: int = 200, where: str,
 ) -> HTMLResponse:
     from coc_runner.api.routes.web_app import _render_sidebar
     active = saved.configuration
@@ -97,6 +116,7 @@ def _page(
           <div class="toolbar"><button name="operation" value="inspect" type="submit" class="button-button secondary">到这个地址找模型</button>
           <button name="operation" value="enable" type="submit" class="button-button secondary">就用上面写的</button></div>
         </form></details></section>"""
+    body += _for_others(where)
     return render_web_app_shell(title="本地 AI", sidebar_html=_render_sidebar(active_section="local_ai"),
                                 body_html=body, status_code=status_code)
 
@@ -104,7 +124,7 @@ def _page(
 @router.get("", response_class=HTMLResponse)
 def settings_page(request: Request) -> HTMLResponse:
     request.app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(request.app, llm))
-    return _page(request.app.state.local_ai_configuration.current())
+    return _page(request.app.state.local_ai_configuration.current(), where=_address(request))
 
 
 @router.post("", response_class=HTMLResponse)
@@ -136,10 +156,10 @@ async def settings_submit(request: Request) -> Response:
             raise ValueError("没有这个操作，什么都没有改。")
         if operation == "inspect":
             models = await run_in_threadpool(read_installed_models, configuration)
-            return _page(service.current(), models=models, form=form)
+            return _page(service.current(), models=models, form=form, where=_address(request))
         await run_in_threadpool(service.save, int(revision), configuration,
                                 lambda llm: set_local_llm_service(request.app, llm))
         return RedirectResponse(HERE, status_code=303)
     except (ValueError, ConflictError) as exc:
         problem = "地址或模型名字不对。地址只能是这台电脑，例如 http://127.0.0.1:11434。" if isinstance(exc, ValidationError) else str(exc)
-        return _page(service.current(), problem=problem, form=form, status_code=409 if isinstance(exc, ConflictError) else 400)
+        return _page(service.current(), problem=problem, form=form, where=_address(request), status_code=409 if isinstance(exc, ConflictError) else 400)

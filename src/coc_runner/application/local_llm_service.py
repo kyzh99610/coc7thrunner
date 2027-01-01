@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from copy import copy
 import json
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from pydantic import BaseModel, Field, SerializeAsAny, ValidationError
 
 from coc_runner.config import Settings
 from coc_runner.domain.models import LanguagePreference
+from coc_runner.toolbox.asking import Answer, CannotUseTools, ask
+from coc_runner.toolbox.tool import Chair, Rules
 
 
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "prompts" / "local_llm"
@@ -189,9 +192,6 @@ class OpenAICompatibleLocalLLMProvider:
         max_output_tokens: int,
         answer_schema: dict[str, Any] | None = None,
     ) -> str:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
         payload = self._build_request_payload(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -201,19 +201,7 @@ class OpenAICompatibleLocalLLMProvider:
         if answer_schema is not None:
             payload["response_format"] = {
                 "type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": answer_schema}}
-        response = httpx.post(
-            f"{self.base_url}/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=self.timeout_seconds,
-            trust_env=False,
-            follow_redirects=False,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        choices = payload.get("choices") or []
-        message = (choices[0].get("message") or {}) if choices else {}
-        content = message.get("content")
+        content = self._send(payload).get("content")
         if isinstance(content, list):
             content = "".join(
                 str(item.get("text") or "")
@@ -223,6 +211,35 @@ class OpenAICompatibleLocalLLMProvider:
         if not isinstance(content, str) or not content.strip():
             raise ValueError("local llm returned empty content")
         return content
+
+    def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
+        response = httpx.post(
+            f"{self.base_url}/chat/completions",
+            headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})},
+            json=payload,
+            timeout=self.timeout_seconds,
+            trust_env=False,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        choices = response.json().get("choices") or []
+        return (choices[0].get("message") or {}) if choices else {}
+
+    def converse(
+        self, messages: Sequence[Mapping[str, Any]], *, tools: Sequence[Mapping[str, Any]], temperature: float, max_output_tokens: int,
+    ) -> dict[str, Any]:
+        """One turn of a talk in which the model may ask for tools instead of answering."""
+        payload = self._build_request_payload(system_prompt="", user_prompt="", temperature=temperature, max_output_tokens=max_output_tokens)
+        payload.pop("response_format", None)
+        payload["messages"] = list(messages)
+        if tools:
+            payload["tools"] = list(tools)
+        try:
+            return self._send(payload)
+        except httpx.HTTPStatusError as exc:
+            if tools and exc.response.status_code in {400, 422, 500, 501} and "tool" in exc.response.text.lower():
+                raise CannotUseTools from exc
+            raise
 
 
 def _normalize_ollama_chat_base_url(base_url: str) -> str:
@@ -445,6 +462,16 @@ class LocalLLMService:
                 model=getattr(self.provider, "model", None),
                 **result_base,
             )
+
+    def answer_rules(self, question: str, *, rules: Rules, chair: Chair = "keeper", notes: Sequence[str] = ()) -> Answer:
+        """A rules question in plain words. The sums in the answer are the program's own."""
+        if not self.enabled or self.provider is None:
+            raise LocalTurnDraftUnavailable(self.configuration_error or "先在「本地 AI」里选一个模型。")
+        require_this_computer(self)
+        try:
+            return ask(self.provider, question, rules=rules, chair=chair, notes=notes)  # type: ignore[arg-type]
+        except (httpx.HTTPError, ValueError) as exc:
+            raise LocalTurnDraftUnavailable(self._error_message(exc)) from exc
 
     def for_players(self) -> LocalLLMService:
         """The same service with the players' own model behind it."""

@@ -41,4 +41,4 @@ testpaths = ["tests"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-coc_runner = ["scenarios/*.json", "prompts/**/*", "api/static/*"]
+coc_runner = ["scenarios/*.json", "prompts/**/*", "api/static/*", "toolbox/skills/**/*"]

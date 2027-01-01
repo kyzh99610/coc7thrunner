@@ -1,0 +1,12 @@
+{
+  "name": "ttrpg-master",
+  "owner": { "name": "ttrpg-master" },
+  "metadata": { "description": "跑团桌的规则技能和工具：《克苏鲁的呼唤》第七版、《龙与地下城》第五版" },
+  "plugins": [
+    {
+      "name": "paotuan",
+      "source": "./src/coc_runner/toolbox",
+      "description": "主持或扮演时用的四页规则，和跑团桌里的检定、法术、怪物、骰子工具"
+    }
+  ]
+}

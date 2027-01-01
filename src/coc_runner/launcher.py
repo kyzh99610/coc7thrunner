@@ -23,6 +23,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--root", type=Path, default=None, help="where the saves live; next to the program by default")
     work = parser.add_mutually_exclusive_group()
     work.add_argument("--check", type=Path, metavar="FILE", help="start and stop everything once, and write what happened")
+    work.add_argument("--tools", nargs="?", const="", metavar="SKILL", help="lend the rules and dice to another AI program over standard input and output (MCP)")
     work.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     work.add_argument("--serve-players", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--record", type=Path, help=argparse.SUPPRESS)
@@ -98,6 +99,17 @@ def _check(root: Path, target: Path) -> int:
     return 0 if result["ok"] else 1
 
 
+def _lend_tools(seat: str) -> int:
+    """No window, no saves, no port: only rules and dice, until the other program hangs up."""
+    from coc_runner.toolbox.mcp import serve_lines, standard_streams
+    from coc_runner.toolbox.skills import skill
+
+    if seat:
+        skill(seat)
+    serve_lines(*standard_streams(), seat=seat)
+    return 0
+
+
 def already_open(root: Path) -> bool:
     """One window per folder. A second start brings the first one to the front."""
     if os.name != "nt":
@@ -130,6 +142,8 @@ def _tell(message: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
+    if args.tools is not None:
+        return _lend_tools(args.tools)
     root = (args.root or program_root()).resolve()
     if args.serve or args.serve_players:
         return _serve(args, root)

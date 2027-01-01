@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import re
 import zipfile
 from uuid import uuid4
 from xml.etree import ElementTree as ET
@@ -44,6 +43,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import LanguagePreference, VisibilityScope
 from coc_runner.error_details import build_structured_error_detail
 from coc_runner.infrastructure.knowledge_repositories import KnowledgeRepository
+from coc_runner.toolbox.finding import terms
 
 
 @dataclass(frozen=True)
@@ -542,18 +542,8 @@ class KnowledgeService:
         return [source for source in self.list_sources()
                 if source.source_kind != KnowledgeSourceKind.CHARACTER_SHEET and source.raw_text]
 
-    def count_notes(self) -> int:
-        return len(self._notes())
-
     def search_notes(self, query: str, *, limit: int = 8) -> list[tuple[KnowledgeSourceState, str]]:
         """Find the paragraphs that share the most wording with a question."""
-        def terms(value: str) -> set[str]:
-            found: set[str] = set()
-            for word in re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", value.lower()):
-                found.update({word} if word.isascii() or len(word) == 1
-                             else {word[i:i + 2] for i in range(len(word) - 1)})
-            return found
-
         wanted = terms(query)
         matches: list[tuple[int, KnowledgeSourceState, str]] = []
         for source in self._notes():

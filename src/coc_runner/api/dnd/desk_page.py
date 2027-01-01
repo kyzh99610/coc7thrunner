@@ -289,6 +289,9 @@ def _tools(table: Table, forms: Forms) -> str:
             + drawer("我的笔记", forms("notes", prose("notes", "只有你看得到", table.dm_notes, rows=6), "存下"), hint=table.dm_notes[:40])
             + (drawer("买卖和行囊", shop + ours, hint="店开着" if table.shop else "开店") if going else "")
             + drawer("临时要个名字、要件事", f'<div class="toolbar">{ideas}</div><p class="helper">随手抽一个，只有你看得到。</p>', hint="随手抽一个")
+            + drawer("查规则", '<form method="get" action="/app/rules" target="_blank" class="form-line"><input type="hidden" name="game" value="dnd5">'
+                     '<label>法术、怪物、状态，或者一条规则<input type="search" name="q" maxlength="200" placeholder="例如：火球术" required></label>'
+                     '<button class="button-button secondary" type="submit">查一下</button></form>', hint="法术、怪物、状态")
             + drawer("掷骰子", dice, hint="只有你看得到，或者掷给大家看") + (drawer("结束这场冒险", endings, hint="念结局") if going else "")
             + drawer("回到以前", f'<p>走错了一步，点页面最上面的“撤销”。想回得更远：</p><div class="toolbar"><a class="button-link secondary" href="{e(table_path(table.table_id, "steps"))}">看每一步</a></div>', fuller=True)
             + drawer("人和桌子", '<div class="toolbar">' f'<a class="button-link secondary" href="{e(table_path(table.table_id, "access"))}">加入码和邀请</a>'
