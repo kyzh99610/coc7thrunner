@@ -171,7 +171,8 @@ def missed(text: str) -> str:
 # --- what people say when asked ------------------------------------------------------------------------------------
 
 _TALKS_AT_ONCE = 4
-_SAYS_NOTHING = re.compile("不知道|不清楚|不晓得|别问|无可奉告|不能说|不好说|说不得|保密|秘密|小心|当心|一切都?好|(?:很|挺|都|最|非常)安全|很安静|希望(?:大家|你们|能)|欢迎|[？?]|调查员|玩家|主持人|守秘人|剧本|^(?:你|您)?(?:千万|可)?别")
+_DEAD = re.compile("已经?死|死亡|死者|尸[体首]|遗体|已故|被[^，。]{1,8}(?:吞|杀|害死)")
+_SAYS_NOTHING = re.compile("[A-Z] ?\\d|不知道|不清楚|不晓得|别问|无可奉告|不能说|不好说|说不得|保密|秘密|小心|当心|一切都?好|(?:很|挺|都|最|非常)安全|很安静|希望(?:大家|你们|能)|欢迎|[？?]|调查员|玩家|主持人|守秘人|剧本|^(?:你|您)?(?:千万|可)?别")
 _OUT_OF_THIS_WORLD = re.compile("尸[体首]|怪物|祭品|献祭|容器|仪式|附了?[体身]|圈套|凶手|永生|变成了?(?!私立|学校|这样)|没有?脸|诅咒|召唤|那东西|不像活人|魔[法女]|邪[神教]")
 _WITNESS = re.compile("看见|看到|撞见|见过|听见|刚才|昨晚|昨天|今早|前天|藏|放[在进]|在[^，。]{1,12}(?:里|上|下面|后座|路口)")
 _HEARSAY = re.compile("听[说人]|都(?:在)?[说传]|在传|传[说言闻]|据说|老人(?:们)?说|有人说")
@@ -220,7 +221,7 @@ def what_they_say(reader: Reader, people: Mapping[str, dict[str, str]], *, truth
     def made_up_sight(line: str) -> bool:
         """“The plans lie in the carriage”, and the book knows of no carriage: the players would look for it all evening."""
         return bool(_WITNESS.search(line)) and len((mine := runs(line, size=3)) & written) < .2 * len(mine)
-    names = list(people)
+    names = [name for name, one in people.items() if not _DEAD.search(one.get("who", ""))]
     for start in range(0, len(names), _TALKS_AT_ONCE):
         batch = {str(number): name for number, name in enumerate(names[start:start + _TALKS_AT_ONCE], 1)}
         answer = reader.ask("people_talk", {
@@ -235,4 +236,4 @@ def what_they_say(reader: Reader, people: Mapping[str, dict[str, str]], *, truth
                     said[name].append(line)
                     heard.append(mine)  # Two people with the same words in their mouths are one too many.
             said[name] = said[name][:4]
-    return said
+    return {name: said.get(name, []) for name in people}

@@ -63,7 +63,7 @@ def straight(who: str, lines: Sequence[str], turn: int, *, asked: str = "", refu
 
 
 _A_FIGURE = re.compile("[零一两二三四五六七八九十百千半\\d]+(?:个|年|天|点|次|岁|位|人|枚|块|里|条|只|间|层|号|月|日)")
-_LETS_OUT = re.compile("[说答讲提问]|告诉|点[点了]?[点头]|摇[摇了]?头|承认|报出|表示|抱怨|嘟囔|嘀咕|念叨|[指递推拿掏翻让松放开给带领写画交]|[叫称]")
+_LETS_OUT = re.compile("说(?!服)|[答讲]|提[到起醒]|补充|告诉|点[点了]?[点头]|摇[摇了]?头|承认|报出|表示|抱怨|嘟囔|嘀咕|念叨|[指递推拿掏翻让松放开给带领写画交]|[叫称]")
 
 
 def dodges(text: str, can_say: Sequence[str] = ()) -> bool:

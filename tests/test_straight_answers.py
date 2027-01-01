@@ -33,7 +33,8 @@ def test_the_line_that_fits_the_question_comes_first_and_only_once() -> None:
 
 @pytest.mark.parametrize("text", [
     "老板娘眼神躲闪，不肯接话。", "老板娘沉默了一会儿，没有回答林舟的问题。", "老板娘叹了口气：“有些事还是不知道为好。”", "老板娘压低声音：“别问了……小心点。”", "老板娘避开他的目光，似乎不愿多谈。", "老板娘结结巴巴，答不出钥匙在哪儿。",
-    "客人裹紧大衣，没有回应他的问题。", "老板娘左耳空空，神情冷淡。"])
+    "客人裹紧大衣，没有回应他的问题。", "老板娘左耳空空，神情冷淡。",
+    "林舟盯着老板娘，问起钥匙的去处。"])
 def test_averted_eyes_are_no_answer(text: str) -> None:
     assert dodges(text, _COOK)
 
