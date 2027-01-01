@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, bearing_on, somebody, statements
+from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
@@ -331,6 +331,7 @@ def for_model(text: str) -> str:
 def tidy(text: str) -> str:
     """Speech in the quotation marks the rest of the table uses, and no sentence that breaks off."""
     text = re.sub(r"[‘'『]([^‘’'『』\n]+)[’'』]", r"“\1”", text.replace("「", "“").replace("」", "”"))
+    text = re.sub("“([^“”\n]*[。！？!?…])([^“”。！？!?…\n]{0,40}[说道答问喊着：，])“", r"“\1”\2“", text)  # Somebody goes on speaking after a gesture, and the first half was never closed.
     return _finished(re.sub(r'"([^"\n]+)"', r"“\1”", text).strip())
 
 
@@ -460,7 +461,8 @@ def asks_somebody(session: SessionState, text: str) -> str:
 
 _BEGS = re.compile("说服|劝[他她说动一]|恳?求(?!证|助|救)|讨好|打动|商量|贿")
 _TALKS_ROUND = re.compile(f"{_BEGS.pattern}|劝|[换交]出|交给|给我|威胁|吓|骗|套|诈|哄|逼|保证|答应|塞[给钱]|撒谎|说谎|实话|真话|神[色情]|表情|反应|观察|盯着|悄悄|偷偷")
-_SOME_PEOPLE = re.compile("(?:问|打听|请教)(?:了|问|一下|一圈)?([^，。：:“”？?、我你他她]{0,10}?(?:人们?|客们?|客人们?|伙计|街坊|邻居|村民|工人|工友|居民|老人|水手|渔民|店员|护士|学生|警员|巡警|仆人)们?)[，：:“]")
+_KINDS_OF_PEOPLE = "(?:人们?|客们?|客人们?|伙计|街坊|邻居|村民|工人|工友|居民|老人|水手|渔民|店员|护士|学生|警员|巡警|仆人)们?"
+_SOME_PEOPLE = re.compile(f"(?:问|打听|请教)(?:了|问|一下|一圈)?([^，。：:“”？?、我你他她]{{0,10}}?{_KINDS_OF_PEOPLE})[，：:“]")
 
 
 def speaks_up(text: str) -> bool:
@@ -471,6 +473,11 @@ def speaks_up(text: str) -> bool:
 def talks_round(text: str) -> bool:
     """More than a civil question: a lie, a threat, a favour, or a close look at somebody's face."""
     return bool(_TALKS_ROUND.search(text))
+
+
+def is_crowd(name: str) -> bool:
+    """“The guests”: any of them may answer."""
+    return bool(re.search(f"{_KINDS_OF_PEOPLE}$", name))
 
 
 def some_people(text: str) -> str:
@@ -502,6 +509,11 @@ def _scene(session: SessionState, actor_id: str) -> dict[str, Any]:
 
 def cast(session: SessionState) -> list[Somebody]:
     return [somebody(npc.name, npc.role or "", _short_name(npc.name), *_also_called(npc.name)) for npc in session.scenario.npcs]
+
+
+def talks_to(session: SessionState, text: str) -> str:
+    """Whom these words are for, even somebody the module has no entry for. Nobody else answers them."""
+    return asks_somebody(session, text) or ("" if not speaks_up(text) or not_here(session, text) else addressed(text))
 
 
 def stands(session: SessionState, sources: Sequence[AuthoritativeAction], text: str, who: str = "") -> list[str]:
@@ -597,7 +609,7 @@ def ruling_context(
         "recently": plain_facts(told_lately(session, sources, 6)),
         "actions": [{"who": called[source.actor_id], "does": for_model(cut(source.text, 300)),
                      "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()},
-                     **({"speaks_to": name} if (name := asks_somebody(session, source.text)) else {})}
+                     **({"speaks_to": name} if (name := talks_to(session, source.text)) else {})}
                     for source in sources],
         **_on_record(session, sources), **_settled(session), **({"reminders": [cut(text, 160) for text in reminders]} if reminders else {}),
         **({"pace": pace} if pace else {}),
@@ -833,8 +845,11 @@ def listener(session: SessionState, text: str) -> str:
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
     here = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.known_to_investigators
             and one.active_scene_id == session.current_scene.scene_id]
-    if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, text))]:
+    to = addressed(text)
+    if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, to or text))]:
         return min(named)[1]
+    if to and (to in "".join(event.text for event in session.timeline if event.actor_type != ActorType.INVESTIGATOR) or any(word in to for word in all_names(session))):
+        return ""  # Somebody the story knows, who is not one of these.
     return here[0].name if len(here) == 1 and re.search("[他她]|对方|“|问|说", text) else ""
 
 
@@ -862,6 +877,8 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
     """“I ask the constable”, and the constable is down at the harbour. Nobody else plays him meanwhile."""
     here = {npc.npc_id for npc in voices_here(session, session.participants[0].actor_id)}
     told = _unquoted(text)
+    if (to := addressed(text)) and any(npc.npc_id in here and called_by(npc, to) for npc in session.scenario.npcs):
+        return None
 
     def sought(npc: ScenarioNPC) -> str:
         word = re.escape(called_by(npc, told))

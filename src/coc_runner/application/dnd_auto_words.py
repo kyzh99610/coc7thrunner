@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, offer, plain_facts, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, bearing_on, somebody, statements
+from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -281,7 +281,11 @@ def asks_somebody(table: Table, text: str) -> str:
     """Whom a question is for, or whoever is being talked round: somebody by name, or “the people in the inn”."""
     if lays_hands_on(text) or not speaks_up(text):
         return ""
-    here = [one for one in table.adventure.people if _is_here(table, one)]
+    here, to = [one for one in table.adventure.people if _is_here(table, one)], addressed(text)
+    if to and (mine := next((one.name for one in here if one.name.split("·")[0] in to), "")):
+        return mine
+    if to and any(part in to for one in table.adventure.people for part in (one.name, one.name.split("·")[0])):
+        return ""  # Somebody the story knows, who is not one of these.
     named = [(text.index(part), one.name) for one in here for part in (one.name, one.name.split("·")[0]) if part in text and not _ABOUT.search(text[:text.index(part)]) and not text[text.index(part) + len(part):].startswith(("的", "在哪", "去哪"))]
     if named:
         return min(named)[1]
@@ -329,6 +333,11 @@ def _people(table: Table, said: str, says: Mapping[str, Mapping[str, Any]] = Map
 
 def cast(table: Table) -> list[Somebody]:
     return [somebody(one.name, one.about) for one in table.adventure.people]
+
+
+def talks_to(table: Table, text: str) -> str:
+    """Whom these words are for, even somebody the adventure has no entry for. Nobody else answers them."""
+    return asks_somebody(table, text) or (addressed(text) if speaks_up(text) else "")
 
 
 def here(table: Table) -> list[str]:
@@ -419,7 +428,7 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
         "foes": _foes(table, offered), **({"fight_note": cut(table.scene.fight_note, 300)} if offered.fight and table.scene.fight_note else {}),
         "rewards": list(offered.rewards), "party": [f"{hero.name}，{health(hero)}" for hero in table.heroes],
         "recently": plain_facts(_recently(table, [deed.hero_id for deed in deeds], 7)),
-        "actions": [{"who": called[deed.hero_id], "does": for_model(cut(deed.text, 300)), **({"speaks_to": name} if (name := asks_somebody(table, deed.text)) else {})} for deed in deeds],
+        "actions": [{"who": called[deed.hero_id], "does": for_model(cut(deed.text, 300)), **({"speaks_to": name} if (name := talks_to(table, deed.text)) else {})} for deed in deeds],
         **_on_record(table, [deed.hero_id for deed in deeds], [deed.text for deed in deeds]),
         **({"endings": [{"title": one.title, "about": cut(one.text, 160)} for one in table.adventure.endings]} if offered.endings else {}),
         **({"pace": pace} if pace else {}),

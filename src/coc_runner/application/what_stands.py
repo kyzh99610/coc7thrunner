@@ -107,13 +107,30 @@ def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Seq
     if left == text.strip():
         return text
     called = next(each.called for each in cast if each.name == who)
-    return left if answered or any(word in left for word in called) else ""
+    return by_his_name(left, called[0]) if answered or any(word in left for word in called) else ""
 
 
 def without_bystanders(text: str, cast: Sequence[Somebody], players: Sequence[str] = (), *, but: Iterable[str] = ()) -> str:
     """Somebody has been asked and has answered. That nobody else has to add anything ends the round."""
     fine = {"", *players, *but}
     return "".join(one.sentence for one in speeches(text, cast, players) if not one.words or one.who in fine).strip()
+
+
+_ADDRESSED = re.compile("(?:问|请教|告诉|打听|喊住?|劝|骗|求|对|向|跟|和)(?:了|着|一下|一?声)?(?:那个|这个|那位|这位)?([^，。：:“”「」？?！!、；\\s]{1,14}?)(?:说道?|道|问道?|喊道?)?[，：:“「]")
+_NO_NAME = re.compile("^(?:[他她它你您我咱]们?|对方|自己|大家|大伙儿?|所有人|别人|人|谁|一下|一句|清楚|明白|话|起|题|候|路)$")
+
+
+def addressed(text: str) -> str:
+    """“I ask the bodyguard Hill: since when has the cook been here?” is for the bodyguard, whoever else is in the question."""
+    return "" if not (found := _ADDRESSED.search(text)) or _NO_NAME.match(found[1]) else found[1]
+
+
+_HE = re.compile("^(?:他|她)(?!们|俩|的)")
+
+
+def by_his_name(text: str, name: str) -> str:
+    """What is left of an answer may start with “he”, and the sentence with his name is gone."""
+    return _HE.sub(name, text) if name else text
 
 
 # --- what has been told ----------------------------------------------------------------------------------------------
@@ -162,6 +179,18 @@ class Steady(BaseModel):
 def worth_checking(text: str) -> bool:
     """Something somebody says, or a figure, a day, an absence. “He pushes the door open” is no claim."""
     return bool(re.search("“[^”]{5,}", text) or _SAYS_SOMETHING.search(text))
+
+
+def could_clash(new: str, stands: Iterable[str]) -> list[str]:
+    """Without the lines that are in it word for word: a checker that is asked about those finds fault with them."""
+    said = runs(new, size=2)
+    return [line for line in dict.fromkeys(stands) if len((words := runs(re.sub("^[^「]{1,12}说：", "", line), size=2)) & said) < .7 * max(1, len(words))]
+
+
+def insists(line: str, who: str) -> str:
+    """Twice the model had him say something else. Then he says again what he has said before, if it was he who said it."""
+    found = re.match("([^「]{1,12})说：「(.+)」$", line)
+    return f"{who}说：“还是那句话：{found[2]}”" if found and who and who == found[1] else ""
 
 
 def steady_context(new: str, does: str, stands: Sequence[str], here: Sequence[str] = ()) -> tuple[dict[str, Any], dict[str, Any]]:

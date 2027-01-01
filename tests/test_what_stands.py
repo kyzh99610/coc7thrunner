@@ -7,7 +7,7 @@ import pytest
 
 from coc_runner.application import auto_table_words as words
 from coc_runner.application.what_stands import (
-    NOTHING, bearing_on, in_his_own_words, somebody, speeches, statements, steady_context, without_bystanders, worth_checking,
+    NOTHING, addressed, bearing_on, could_clash, in_his_own_words, insists, somebody, speeches, statements, steady_context, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, tables  # noqa: F401
@@ -36,6 +36,24 @@ def test_the_one_who_is_asked_answers_and_nobody_is_quicker() -> None:
     clue = "秦老板插嘴道：“地窖的锁是上星期三换的。”"
     assert in_his_own_words(f"张嫂摇摇头。{clue}", "张嫂", _PEOPLE, keep="地窖的锁上星期三换过。") == f"张嫂摇摇头。{clue}", "what they have found is told, whoever says it"
     assert without_bystanders("雨小了一点。秦老板又说：“我可没锁门。”", _PEOPLE) == "雨小了一点。"
+
+
+@pytest.mark.parametrize(("text", "who"), [
+    ("我问看门的老葛：张嫂是哪天来的？", "看门的老葛"), ("我问她：你是谁？", ""), ("我悄悄问张嫂，老板去哪儿了？", "张嫂"), ("我跟秦老板说：“别怕。”", "秦老板"), ("我再问一下值班医生：几点交班？", "值班医生"), ("我看看墙上的钟。", "")])
+def test_it_is_clear_who_is_asked(text: str, who: str) -> None:
+    assert addressed(text) == who
+
+
+def test_he_has_a_name_again_when_the_sentence_with_it_is_gone() -> None:
+    assert in_his_own_words("张嫂抢着说：“我来讲。”他搁下账本，说：“秦某人不赖账。”", "秦老板", [*_PEOPLE[:1]]) .startswith("张嫂")
+    left = in_his_own_words("张嫂抢着说：“我来讲！”秦老板皱眉。", "秦老板", _PEOPLE)
+    assert left == "秦老板皱眉。"
+
+
+def test_the_same_words_twice_are_no_contradiction() -> None:
+    line = "秦老板说：「昨晚我数过，住店的一共七个人。」"
+    assert could_clash("秦老板说：“昨晚我数过，住店的一共七个人。”", [line, line, "张嫂说：「后门没锁。」"]) == ["张嫂说：「后门没锁。」"]
+    assert insists(line, "秦老板") == "秦老板说：“还是那句话：昨晚我数过，住店的一共七个人。”" and not insists(line, "张嫂") and not insists("雨停了。", "张嫂")
 
 
 _TOLD = ["林舟推开门。", "秦老板说：“昨晚我数过，住店的一共七个人。”雨还在下。", "张嫂擦着锅：“腌鱼放在后院的缸里。”", "墙角坐着一个穿灰雨衣的房客，面前的汤一口没动。", "从“码头”来到“雾港旅店”。大堂的钟停在两点十分。"]
@@ -111,6 +129,35 @@ def test_whoever_is_talked_round_may_change_his_story(app) -> None:  # noqa: F81
     assert "在阁楼的铁盒里" in "".join(event.text for event in roll().timeline[-3:])
 
 
+def test_whoever_keeps_changing_his_story_is_held_to_it(app) -> None:  # noqa: F811
+    first, wrong = "秦老板说：“伙计上礼拜辞工了，回了乡下。”", "秦老板说：“伙计刚才还在楼上擦窗。”"
+    say, _, _, _ = _keeper(app, [first, wrong], lambda context: next((at for at, line in context["stands"].items() if "辞工" in line), NOTHING) if "擦窗" in context["new"] else NOTHING)
+    say("我问秦老板：你店里的伙计呢？")
+    assert say("我问秦老板：伙计在楼上吗？").timeline[-1].text == "秦老板说：“还是那句话：伙计上礼拜辞工了，回了乡下。”"
+
+
+def test_a_question_for_somebody_without_an_entry_is_not_answered_by_the_landlord(app) -> None:  # noqa: F811
+    say, model, _, _ = _keeper(app, ["秦老板说：“更夫老葛前天就病了，你们别去吵他。”", "秦老板抢着说：“他耳背。”"])
+    session = say("我问秦老板：夜里谁巡更？")
+    assert words.listener(session, "我问更夫老葛：秦老板几点睡的？") == words.asks_somebody(session, "我问更夫老葛：秦老板几点睡的？") == ""
+    assert words.talks_to(session, "我问更夫老葛：秦老板几点睡的？") == "更夫老葛" and words.listener(session, "我问秦老板：张嫂几点睡的？") == "秦老板"
+    told = say("我问更夫老葛：秦老板几点睡的？").timeline[-1].text
+    assert "耳背" not in told and "问的是更夫老葛" in _reminders(model)
+
+
+def test_two_landlords_and_the_one_who_is_here_is_meant(app) -> None:  # noqa: F811
+    _, session_id, _, _ = _alone(app)
+    session = _saved(app, session_id)
+    here = next(npc for npc in session.scenario.npcs if npc.name == "秦老板")
+    elsewhere = here.model_copy(update={"npc_id": "npc.other", "name": "贺掌柜", "role": f"隔壁客栈的老板，{here.role}"})
+    session.scenario.npcs.append(elsewhere)
+    assert words.not_here(session, "我问旅店老板秦老板：账房在哪儿？") is None and words.not_here(session, "我问贺掌柜：账房在哪儿？") is not None
+
+
+def test_half_a_speech_is_closed_before_the_other_half() -> None:
+    assert words.whole("秦老板说：「来了十二个人。他压低声音：「都还没走。」") == "秦老板说：“来了十二个人。”他压低声音：“都还没走。”"
+
+
 def test_bluffing_alone_leaves_nothing_to_tell(app) -> None:  # noqa: F811
     say, _, _, _ = _keeper(app, [""])
     assert say("我掏出保险柜的钥匙，把它打开。").timeline[-1].text.startswith("林舟，")
@@ -142,5 +189,5 @@ def test_at_the_inn_the_merchant_lets_her_finish(tables) -> None:  # noqa: F811
 def test_the_record_is_only_what_these_players_have_heard(app) -> None:  # noqa: F811
     _, session_id, _, _ = _alone(app)
     session = _saved(app, session_id)
-    assert all(line in "".join(event.text for event in session.timeline).replace("“", "「").replace("”", "」") or "说：" in line
+    assert words.stands(session, [], "地下储物间和旅店老板") and all(line in "".join(event.text for event in session.timeline).replace("“", "「").replace("”", "」") or "说：" in line
                for line in words.stands(session, [], "地下储物间和旅店老板"))
