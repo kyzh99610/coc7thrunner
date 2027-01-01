@@ -17,7 +17,7 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
 from coc_runner.application.reading_notes import opening
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight, lost_in_the_book
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight, lost_in_the_book, without_name
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -393,6 +393,13 @@ def test_a_title_and_a_first_name_are_enough_to_know_somebody_again() -> None:
         ("久我文子", "老旅馆老板娘", "旅馆"), ("老板娘", "老板娘，爱笑", "旅馆"), ("老板", "酒馆老板", "酒馆"), ("久我真琴", "护士，老板娘的外甥女", "旅馆"))}
     assert reader._by_trade(reader._people["老板娘"]).name == "久我文子" and not reader._by_trade(reader._people["老板"])
     assert not any(map(reader._by_title, ("特纳太太", "艾伦医生", "警探", "莎拉·特纳")))  # Which of them, the book has to say.
+
+
+@pytest.mark.parametrize(("seen", "name", "told"), [
+    ("灯守，满脸疲惫", "灯守", "满脸疲惫"), ("24 岁，饭店翻译顾小满", "顾小满", "24 岁，饭店翻译"), ("72岁周守义，穿着制服", "周守义", "72岁，穿着制服"),
+    ("顾小满，戴眼镜", "小满", "顾小满，戴眼镜"), ("望江楼房东阿婆", "房东阿婆", "望江楼房东阿婆"), ("本地人，名叫周守义", "周守义", "本地人，名叫周守义")])
+def test_a_name_is_said_once(seen, name, told) -> None:
+    assert without_name(seen, name) == told
 
 
 def test_what_is_read_out_on_entering_gives_nothing_away() -> None:

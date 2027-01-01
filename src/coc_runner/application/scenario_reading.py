@@ -429,8 +429,7 @@ class ScenarioReader(Reader):
             if person.role.startswith(("调查员", "玩家")) or _KIN.fullmatch(person.name):
                 continue
             seen, hidden = _public(person.looks or person.role)
-            seen = re.sub(rf"(^|[，,]){re.escape(person.name)}(?=[，,]|$)", "", seen).strip("，,") or seen  # “这里有个人：灯守，灯守，满脸疲惫”
-            seen = re.sub(rf"(?<=.[岁的师员长士家]){re.escape(person.name)}(?=[，,]|$)", "", seen)
+            seen = without_name(seen, person.name)
             hidden = person.role if person.looks else hidden
             about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
@@ -549,6 +548,15 @@ def _public(role: str) -> tuple[str, str]:
         seen = [rest for piece in secret if len(rest := piece.rpartition("的")[2]) >= 2 and rest != piece and not _SECRET.search(rest)]
     kept = [piece for number, piece in enumerate(seen) if not number or len("，".join(seen[:number + 1])) <= 40]
     return "，".join(kept), "，".join([*secret, *seen[len(kept):]])
+
+
+def without_name(seen: str, name: str) -> str:
+    """The name has just been said: “这里有个人：灯守，灯守，满脸疲惫”, “柚木千鹤，饭店翻译柚木千鹤”. “犬饲千寻” stays whole."""
+    called = re.escape(name)
+    seen = re.sub(rf"(^|[，,]){called}(?=[，,]|$)", "", seen).strip("，,") or seen
+    if len(name) < 3 or re.search("房东|[店老]板|先生|太太|[阿婆爷叔姨嫂]$", name):
+        return re.sub(rf"(?<=.[岁的师员长士家]){called}(?=[，,]|$)", "", seen)
+    return re.sub(rf"(?<=[一-龥 \d][一-龥])(?<![叫是名为姓号称和与跟找像若]){called}(?=[，,]|$)", "", seen)
 
 
 _CARRIED = re.compile("书(?!房)|账本|本子|抄本|[一这那]本(?!质)|信(?:件|纸|中|里|上|封)|[封来写的]信(?!徒)|[剪日海]报|报[纸告道]|日记|日志|笔记|手稿|纸|卡片|档案|记录|文件|照片|录音|画|碑|刻|写|印|地图|图[纸案]|告诉|说|讲|承认|提到|口供|证词|传闻|传说")
