@@ -164,9 +164,10 @@ class ScenarioReader(Reader):
     _truths: list[tuple[str, str]] = field(default_factory=list)  # With the piece of the book each was read in.
     _openings: list[str] = field(default_factory=list)
     _remarks: list[str] = field(default_factory=list)
+    _book: str = ""
 
     def read(self, pieces: Sequence[str], name: str = "") -> Reading:
-        steps = len(pieces) + 6
+        steps, self._book = len(pieces) + 6, "\n".join(pieces)
         lost = 0
         for number, piece in enumerate(pieces):
             self.tell(number, steps, f"在读第 {number + 1} 段，一共 {len(pieces)} 段")
@@ -312,6 +313,10 @@ class ScenarioReader(Reader):
                     self._people = {name: known for name, known in self._people.items() if known is not one}
                     continue
                 one.looks, one.what = sorted_one.looks, _DEAD if sorted_one.what not in (_DEAD, _PLAYED) and _LONG_GONE.search(one.role) else sorted_one.what
+                if one.what in (_ALIVE, _DEAD) and (gone := dead_in_the_book(one.name, self._book)) is not None:
+                    one.what = _DEAD if gone else _ALIVE
+                    if not gone:
+                        one.looks = "，".join(part for part in re.split("[，,]", one.looks.replace("生前", "")) if not re.search("死|尸|已故|遗体|墓", part))
                 one.place = homes.get(find_name(one.place, homes), "") or (sorted_one.place if sorted_one.place in homes else "")
         self._people = {name: one for name, one in self._people.items() if one.what != _PLAYED}
 
@@ -452,6 +457,18 @@ _TITLE = re.compile("(?<=..)(?:总管|医生|大夫|博士|教授|警探|警官|
 
 def _untitled(name: str) -> str:
     return _TITLE.sub("", bare(name))
+
+
+def dead_in_the_book(name: str, book: str) -> bool | None:
+    """Whether the book buries somebody or has them talk, when it says so often enough. A model that sees one page at a time mixes up the late lady and the villain."""
+    called = re.escape(_untitled(re.split("[·•・]", name)[0]))
+    if len(called) < 2:
+        return None
+    gone = len(re.findall(f"(?:已故|过世|去世|死去|亡故|病逝)的?[^，。；\n]{{0,6}}{called}|{called}[^，。；！？\n]{{0,8}}(?:去世|过世|已故|病逝|死后|亡故|遗嘱|葬礼|遗体|尸体|生前|下葬|遗产|遗物|早已死|已经死|已死|的墓|墓穴|坟)", book))
+    busy = len(re.findall(f"{called}[^，。；！？\n]{{0,5}}(?:：|说|问|回答|表示|告诉|点头|摇头|微笑|走|会|将|正在|看着|邀请|希望|要求|打算|愿意)", book))
+    if gone >= 5 and gone > 1.5 * busy:
+        return True
+    return False if busy >= 8 and busy >= 4 * gone else None
 
 
 _BY_DICE = re.compile(r"(?:如果|若|假如)?(?:调查员们?)?(?:可以?|能够?)?(?:通过|进行|成功)?(?:一次|一个)?(?:成功的)?[\u4e00-\u9fff/／或、]{0,14}?检定(?:成功)?(?:后|的话|时)?[，,]?(?:则|就)?(?:可以?|能够?|会)?(?:得知|发现|听出|看出|知道|注意到|意识到)?[：:，,]?")

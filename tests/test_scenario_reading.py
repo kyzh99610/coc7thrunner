@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _Person, _nobody_finds, _public, as_found, in_plain_sight
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -133,6 +133,11 @@ def _read(model: Librarian, text: str = BOOK, **more: Any):
 
 
 # --- the words in a file ---------------------------------------------------------------------------------------------
+
+def test_the_book_itself_says_who_is_dead() -> None:
+    book = "已故的沈老太太留下一座宅子。沈老太太的遗嘱写得很长，沈老太太的葬礼上没有外人。沈老太太生前不许人碰她的镜子，沈老太太的墓在后山。" + "阿荷点头说好，走到门边。阿荷问：你们是谁？" * 5 + "老周说他要走。"
+    assert dead_in_the_book("沈老太太", book) is True and dead_in_the_book("阿荷", book) is False and dead_in_the_book("老周", book) is None
+
 
 def test_word_text_and_old_encodings_say_the_same() -> None:
     lines = [line for line in BOOK.splitlines() if line.strip()]
