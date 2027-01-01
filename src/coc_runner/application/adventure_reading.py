@@ -368,6 +368,11 @@ class AdventureReader(Reader):
             where = {name: next(place for place, group in fights.items() if name in group) for name in batch.values()}
             answer = self.ask("adventure_foes", {"foes": {key: {"name": name, "place": where[name], "count": fights[where[name]][name]} for key, name in batch.items()}, "kinds": "、".join(BESTIARY)},
                               form(foes=form(**{key: form(kind=pick((_NO_FOE, *BESTIARY)), boss={"type": "boolean"}) for key in batch})), SortedFoes) or SortedFoes()
+            beasts = {key: name for key, name in batch.items() if (answer.foes.get(key) or SortedFoe()).kind == _NO_FOE and not _MORTALS.search(name) and not find_name(name, self._people)}
+            if beasts:  # The book has them fight. Nothing that looks like them in the list is no reason to let them vanish.
+                again = self.ask("adventure_foes", {"foes": {key: {"name": name, "place": where[name], "count": fights[where[name]][name]} for key, name in beasts.items()}, "kinds": "、".join(BESTIARY)},
+                                 form(foes=form(**{key: form(kind=pick(BESTIARY), boss={"type": "boolean"}) for key in beasts})), SortedFoes)
+                answer.foes.update(again.foes if again else {})
             for key, name in batch.items():
                 if like := BESTIARY.get((answer.foes.get(key) or SortedFoe()).kind):
                     kinds[name] = like.model_copy(update={"name": name[:40], "note": f"借“{like.name}”的数据。{like.note}"})
@@ -432,8 +437,9 @@ def fitting(foes: Sequence[tuple[FoeKind, int]], level: int) -> tuple[list[FoeGr
             danger() == "几乎打不过")
 
 
+_MORTALS = re.compile("[人民士工师童孩妇]$|村民|居民|天气|陷阱|机关|风暴|雪崩")
 _HIDDEN = re.compile("[密暗秘]门|密道|暗道|暗格|陷阱|机关|埋伏|潜伏|伏击|伪装|假扮|冒充|变为人|化作人|躲藏|隐藏|藏着|藏有|隐形")
-_FOR_THE_MASTER = re.compile("角色|队伍|玩家|冒险者|帮手|检定|豁免|难度|困难地形|回合|战斗|DC|如果|特征与|其实|实际上|真正")
+_FOR_THE_MASTER = re.compile("角色|队伍|玩家|冒险者|帮手|检定|豁免|难度|困难地形|回合|战斗|DC|如果|你们[^，。]{0,12}(?:发现|找到|摸到|搜到|搜出|翻出)(?!自己)|特征与|其实|实际上|真正")
 
 
 def at_first_sight(text: str) -> str:

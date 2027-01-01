@@ -100,11 +100,28 @@ def test_there_are_never_more_foes_than_four_heroes_can_stand_against() -> None:
     assert fitting([(BESTIARY["老鼠"], 2)], 3) == ([groups[0].model_copy(update={"kind": "老鼠", "base": 0, "per_hero": .5})], False)
 
 
+class Doubter(Scribe):
+    """Says “no foe” wherever it may."""
+
+    @staticmethod
+    def _answer(context: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
+        return {"foes": {key: {"kind": next(iter(one["properties"]["kind"]["enum"])), "boss": False} for key, one in form["foes"]["properties"].items()}}
+
+
+def test_a_beast_the_book_fights_with_does_not_vanish() -> None:
+    reader = AdventureReader(LocalLLMService(Doubter(), enabled=True))
+    reader._place("磨坊")
+    reader._foes = [FoeNote(name="会咬人的磨盘", count=1, place="磨坊"), FoeNote(name="老磨工", count=1, place="磨坊"), FoeNote(name="巨鼠", count=2, place="磨坊")]
+    fights, kinds = reader._sort_foes({"磨坊": "磨坊"})
+    assert fights == {"磨坊": {"会咬人的磨盘": 1, "巨鼠": 2}} and "借" in kinds["会咬人的磨盘"].note
+
+
 def test_a_hidden_door_is_not_read_out() -> None:
     for book, told in (
         ("房间内有五道密门，一头是沾血的祭坛，天花板很高。", "一头是沾血的祭坛，天花板很高。"),
         ("地上散着被啃过的骨头。队伍中每有一名角色，便有一只食尸鬼埋伏。", "地上散着被啃过的骨头。"),
         ("洞里散着采矿工具，西南角有变为人类样貌的鼠人。", "洞里散着采矿工具。"),
+        ("桌上堆着纸。你们在纸堆下发现一个小麻袋。", "桌上堆着纸。"),
         ("特征与西侧壁垒一致，有弩炮和绞车。", ""),
     ):
         assert at_first_sight(book) == told
