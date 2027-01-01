@@ -40,7 +40,8 @@ _ENDS = "。！？!?…"
 # “…，低声对周叙说” with nothing after it.
 _WORDLESS = re.compile(r"(?:^|(?<=[，。！？]))[^，。！？“”]{0,12}?(?:(?:对|跟|向|朝)[^，。！？“”]{1,10}|低声|轻声|小声|大声)(?:说|说道|道|喊|喊道|问道|低声道|吼道)[：:。]?\s*$")
 # What no Keeper may make up in passing.
-_DIES = re.compile("倒在血泊|(?<![没不未装假])死(?:了|去|在|于|状|亡)|尸体|遗体|断了?气|咽气|没了(?:呼吸|气息)|停止了?呼吸|身亡|毙命|丧命|被(?:杀|害)|遇害")
+_DIES = re.compile("倒在血泊|(?<![没不未装假])死(?:了|去|在|于|状|亡)|尸体|遗体|断了?气|咽气|没了(?:呼吸|气息)|停止了?呼吸|身亡|毙命|丧命|被(?:杀|害)|遇害|解体|四分五裂|化[为成](?:灰|一滩|白骨)")
+_SOMEBODY_ELSE = "的?(?:儿子|女儿|孩子|丈夫|妻子|父亲|母亲|爸|妈|哥|弟|姐|妹|朋友|同事|同伴|搭档)"
 _HARMS = re.compile("开枪|射|捅|刺|砍|劈|砸|掐|勒|杀|毒|扑倒|推下|撞")
 _HANGS = re.compile("(?:写着|刻着|印着|听见|听到|看见|看到|像是|那句|[说念喊问叫是])$")
 # Large models slip into Vietnamese, Thai, Arabic or plain English for a single word now and then.
@@ -233,7 +234,7 @@ def player_context(
     shared = set.intersection(*(_visible_ids(views[actor]) for actor in actors))
     exits = [scene for scene in known_exits(session, actors[0])
              if all(is_scene_known_to_investigator(scene, actor) for actor in actors)]
-    people = [npc for npc in voices_here(session, actors[0]) if _met(session, npc, actors)]
+    people, gone = [npc for npc in voices_here(session, actors[0]) if _met(session, npc, actors)], lost(session)
     clues = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in actors)]
     playing = []
     for actor in actors:
@@ -256,7 +257,7 @@ def player_context(
     context = {
         "you_play": playing,
         "place": {"name": here.title, "looks_like": cut(here.summary, 300)},
-        "people_here": [{"name": npc.name, "role": npc.role or ""} for npc in people],
+        "people_here": [{"name": npc.name, "role": npc.role or "", **({"state": "已经不在了"} if npc.name in gone else {})} for npc in people],
         "can_go_to": [{"name": scene.title, "been_there": scene.scene_id in been} for scene in exits],
         "clues": [{"title": clue.title, "text": cut(texts.get(clue.clue_id, ""), 160)} for clue in clues][-8:],
         "recently": _spoken(session, [event for event in first.visible_events if event.event_id in shared], 7),
@@ -323,7 +324,10 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
 
     ``asks``: there are people at the table, so wanting to go somewhere is a proposal and not yet a fact."""
     text = cut(tidy(re.sub(r"\s+", " ", turn.does)), 200)
+    text = re.sub("(?:，|。)?(?:然后|说完)就?去[^，。]{1,16}[。.]?$", "", text) if turn.goes_to.strip() and turn.goes_to.strip() not in text else text  # One place at a time.
     speech = cut(re.sub(r"\s+", " ", re.sub(r"[“”\"「」『』]", "", turn.says)).strip(), 120)
+    often = {plain_text(part) for old in before for part in sentences("".join(re.findall("“([^”]+)”?", old)))}
+    speech = "".join(part for part in sentences(speech) if len(plain_text(part)) < 5 or plain_text(part) not in often).strip()  # “我非弄明白不可！” for the sixth time.
     deed, _, aside = text.rpartition("：")
     if deed and speech and same_again(aside, [speech]):
         text = deed  # The model wrote the words into the deed as well.
@@ -354,7 +358,8 @@ def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> 
     """Something sensible to do when the model has nothing usable to offer."""
     before = [*_own_words(session, actor_id, 12), *taken]
     here = investigator_scene(session, actor_id).title
-    people = [npc.name for npc in voices_here(session, actor_id) if _met(session, npc, [actor_id])]
+    gone = lost(session)
+    people = [npc.name for npc in voices_here(session, actor_id) if _met(session, npc, [actor_id]) and npc.name not in gone]
     clues = [clue.title for clue in session.scenario.clues if is_clue_known_to_investigator(clue, actor_id=actor_id)]
     ideas = [f"我把{here}从头到尾仔细看一遍，留意不对劲的地方。", *(f"我去问{name}，最近这里有没有什么反常的事。" for name in people),
              f"我蹲下来看{here}的地面和墙角，有没有新的脚印和刮痕。", *(f"我跟{name}聊聊家常，顺便打听这里平时都有谁来。" for name in people),
@@ -371,6 +376,8 @@ def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> 
 
 def _person(session: SessionState, npc: ScenarioNPC) -> dict[str, Any]:
     runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
+    if how := lost(session).get(npc.name):
+        return {"name": npc.name, "role": npc.role or "", "state": f"已经不在了，不会再说话和走动：{how}"}
     return {"name": npc.name, "role": npc.role or "", "attitude": runtime.stance if runtime else npc.initial_attitude,
             "notes": [cut(note, 160) for note in npc.keeper_notes[:3]]}
 
@@ -613,6 +620,18 @@ def alive(session: SessionState, text: str, *, allowed: Iterable[str]) -> str:
             for npc in session.scenario.npcs for called in (npc.name, _short_name(npc.name)))
 
     return mended([part for part in sentences(text) if not dies(part)]) if _DIES.search(text) else text
+
+
+def lost(session: SessionState) -> dict[str, str]:
+    """Who has died in front of the players, and how it was told. Without this, they sit in their corner again two rounds later."""
+    told = [_unquoted(part) for event in session.timeline if event.actor_type == ActorType.KEEPER for part in sentences(event.text)]
+    found: dict[str, str] = {}
+    for npc in session.scenario.npcs:
+        dies = re.compile(rf"(?:{re.escape(npc.name)}|{re.escape(_short_name(npc.name))})(?!{_SOMEBODY_ELSE})[^，。！？说问讲指看告像似没未]{{0,24}}"
+                          rf"(?:，(?:[^，。！？]{{0,16}}，)?(?:整个人|整个?身体|身子|随即|接着|当场|他|她)[^，。！？说问讲像似没未]{{0,12}})?(?:{_DIES.pattern})")
+        if how := next((part for part in told if dies.search(part)), ""):
+            found[npc.name] = cut(how.strip(), 80)
+    return found
 
 
 def known_facts(session: SessionState) -> list[str]:

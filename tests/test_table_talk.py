@@ -18,6 +18,7 @@ from coc_runner.dnd.models import Sitting
 from coc_runner.dnd.play import Refusal
 from coc_runner.domain import auto_table
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.models import ActorType
 from coc_runner.domain.table_talk import only_talk, talk, wants_an_answer
 from coc_runner.main import create_app
 from tests.dnd_party import Evening
@@ -182,12 +183,29 @@ def test_with_people_at_the_table_an_ai_player_only_proposes_to_leave() -> None:
     assert _turn("我合上账本", "这是谁补的？", "阁楼") == "我合上账本：“这是谁补的？”说完就去阁楼。"
 
 
+def test_the_dead_do_not_sit_in_their_corner_again(app) -> None:
+    now = Two(app).now
+    npc, actor = now.scenario.npcs[0], now.participants[0].actor_id
+    last = next(event for event in reversed(now.timeline) if event.actor_type == ActorType.KEEPER)
+
+    def after(text: str) -> dict[str, str]:
+        return words.lost(now.model_copy(update={"timeline": [*now.timeline, last.model_copy(update={"text": text})]}))
+    assert not words.lost(now)
+    for so in (f"灯灭了。{npc.name}倒在血泊里。", f"{npc.name}身上的厚外衣突然发出一阵刺耳的齿轮咬合声，整个人开始解体。", f"{npc.name}当场断了气。"):
+        assert npc.name in after(so), so
+    for not_so in (f"{npc.name}说，他儿子被害了。", f"{npc.name}的丈夫遇害以后，她不再说话。", f"{npc.name}没有死去。", f"{npc.name}喊：“{npc.name}死了！”", f"{npc.name}指着尸体。"):
+        assert npc.name not in after(not_so), not_so
+    now.timeline.append(last.model_copy(update={"text": f"{npc.name}当场断了气。"}))
+    assert "不会再说话" in words._person(now, npc)["state"] and npc.name not in words.spare_action(now, actor, [])
+
+
 def test_nobody_drops_dead_for_the_drama(app) -> None:
     now = Two(app).now
     name = now.scenario.npcs[0].name
     told = f"灯闪了一下。{name}倒在血泊中。你们面面相觑。"
     assert words.alive(now, told, allowed=["我把抽屉拉开。"]) == "灯闪了一下。你们面面相觑。"
     assert words.alive(now, told, allowed=[f"我朝{name}开枪。"]) == told, "what the players themselves did is the Keeper's to tell"
+    assert words.alive(now, f"{name}身上的外衣裂开，整个人开始解体。灯闪了一下。", allowed=[]) == "灯闪了一下。"
     assert words.alive(now, f"{name}说，这里死过人。", allowed=[]) == f"{name}说，这里死过人。"
 
 

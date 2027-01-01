@@ -513,6 +513,8 @@ def test_a_saying_is_not_written_twice_and_does_not_become_a_refrain() -> None:
     assert once == "我退到门后，低声劝同伴：“先看清退路，再动手。那东西还在动。”"
     again = words.PlayerTurn(does="我举起提灯照向墙角", says="先看清退路，再动手。那东西还在动。")
     assert words.as_declaration(again, [once]) == "我举起提灯照向墙角"
+    assert words.as_declaration(words.PlayerTurn(does="我掀开帘子", says="我非弄明白不可！后面是什么？"), ["我踹门：“这是什么？我非弄明白不可！”"]) == "我掀开帘子：“后面是什么？”"
+    assert words.as_declaration(words.PlayerTurn(does="我收起纸条，然后去酒馆", goes_to="审讯室")) == "我收起纸条，然后去审讯室。"
     assert words.as_declaration(words.PlayerTurn(does="我问守门人：钥匙在哪", says="昨晚谁来过？")) == "我问守门人：钥匙在哪：“昨晚谁来过？”"
 
 
