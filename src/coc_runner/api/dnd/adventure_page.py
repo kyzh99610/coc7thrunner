@@ -15,9 +15,10 @@ _CHECKS = tuple([(key, f"{name}（{ABILITIES[ability]}）") for key, (name, abil
 def render_adventure_tab(table: Table, forms: Forms) -> str:
     story = table.adventure
     about = (lines(story.notes, "keeper-only")
-             + "".join(drawer(one.name, lines(one.about) + forms("person-drop", "", "去掉", hidden={"name": one.name}, look="danger", confirm="再点一次就去掉"))
+             + "".join(drawer(one.name, lines(one.about) + (f'<p class="helper">有人问就肯说：{e("".join(f"“{say}”" for say in one.tells))}</p>' if one.tells else "") + forms("person-drop", "", "去掉", hidden={"name": one.name}, look="danger", confirm="再点一次就去掉"))
                        for one in story.people)
-             + drawer("加一个人物", forms("person", write("name", "名字", limit=40, needed=True) + prose("about", "想要什么，知道什么，瞒着什么"), "加上"))
+             + drawer("加一个人物", forms("person", write("name", "名字", limit=40, needed=True) + prose("about", "想要什么，知道什么，瞒着什么")
+                                          + prose("tells", "有人问就肯说的话（一行一句）", rows=3), "加上"))
              + drawer("改真相和开头", forms("story", prose("hook", "开头（玩家开场前就看得到）", story.hook, rows=4) + prose("notes", "真相（只有你看得到）", story.notes, rows=8), "存下")))
     scenes = "".join(_scene(table, one, forms) for one in story.scenes)
     add = drawer("加一个场景", forms("scene-add", write("title", "地点或场面", limit=40, needed=True) + prose("read_aloud", "到了以后念给大家听", rows=4)

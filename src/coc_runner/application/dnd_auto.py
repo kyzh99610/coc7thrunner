@@ -13,11 +13,12 @@ from typing import Any
 from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
-from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, WAITING, Kind, Next
+from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, SAID_NOTHING, WAITING, Kind, Next
 from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, to_all, together, told_by_keeper, where_to, whole, works_on
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
+from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, without_old_pictures
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -349,18 +350,25 @@ class DndAutoService:
 
         def mute(texts: Mapping[str, str]) -> list[str]:
             return [one.name for one in told if texts[one.name] and left_unanswered(one.does, f"{texts[one.name]}{answer.after if answer else ''}", players)]
+        says = words.answers(table, told)
+
+        def evasive(texts: Mapping[str, str]) -> list[str]:
+            return [name for name, lines in says.items() if texts[name] and dodges(texts[name], lines)]
         texts = news(answer)
-        if {"stirs", "along"} & set(then) or any(one.roll for one in told) or not all(texts.values()) or mute(texts):
+        if {"stirs", "along"} & set(then) or any(one.roll for one in told) or not all(texts.values()) or mute(texts) or evasive(texts):
             context, schema = words.telling_context(table, told, then=then)
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
             texts = news(answer)
             stale = [one.name for one in told if answer and answer.results.get(one.name) and not texts[one.name]]
-            if (stale or mute(texts)) and still_on():
-                silent = mute(texts)
-                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (NOT_ANSWERED, silent)) if names]
+            silent = mute(texts)
+            vague = [name for name in evasive(texts) if name not in silent]
+            if (stale or silent or vague) and still_on():
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (NOT_ANSWERED, silent), (SAID_NOTHING, vague)) if names]
                 again = self._ask(llm, "dnd_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, DndTelling, _LIVELY)
-                better = {name: again.results[name] for name, text in news(again).items() if again and text and name in {*stale, *silent}}
+                better = {name: again.results[name] for name, text in news(again).items() if again and text and name in {*stale, *silent, *vague}}
                 answer = DndTelling(results={**(answer.results if answer else {}), **better}, after=answer.after if answer else again.after if again else "")
+            if answer and (nothing := evasive(news(answer))):  # Twice nothing: then the adventure speaks for them.
+                answer = DndTelling(results={name: text for name, text in answer.results.items() if name not in nothing}, after=answer.after)
         if not still_on():
             return
         text = "\n".join([*(f"{name}，{said}" for name, said in ruling.claims.items()), *filter(None, [_spoken(table, told, answer, then, [deed.text for deed in batch for hero in table.heroes if hero.hero_id == deed.hero_id and hero.name in ruling.claims])])])
@@ -508,7 +516,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         finds = one.finds if one.finds in offered.checks and one.finds not in taken else ""
         taken.add(finds)
         # Nothing left to find: a good roll would have to be paid out in made-up evidence.
-        empty = not offered.checks and _SKILL_KEYS.get(one.roll) in _SEARCHING
+        empty = not offered.checks and _SKILL_KEYS.get(one.roll) in _SEARCHING or words.only_asks(table, deed.text)
         roll = one.roll if one.roll in _SKILL_KEYS and not empty and not finds else words.NO_ROLL
         rulings[name] = HeroRuling() if fighting else HeroRuling(finds=finds, roll=roll, hard=one.hard if one.hard in words.HARD else "中等")
     goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else "", ""
@@ -573,15 +581,17 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
     A player's own guess does not open anything: it is neither confirmed nor denied."""
     open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *then.values()]
     has = "\n".join([*open_words, *(fact for hero in table.heroes for fact in words.on_file(table, hero)[0])])
-    lines = []
+    earlier, says, lines = [one.text for one in table.log if one.kind in {"say", "scene"}][-12:], words.answers(table, told), []
+    names = [*(hero.name for hero in table.heroes), *(part for each in table.adventure.people for part in dict.fromkeys((each.name, each.name.split("·")[0])))]
+    painted = lately(earlier)
     for one in told:
         text = cut(words.withhold(table, nothing_handed_over(_news(table, one, answer.results), has=has), allowed=open_words), 320) if answer else ""
-        text = not_so(denied, text)
+        text = without_old_pictures(not_so(denied, text), used=painted, names=names, does=one.does, keep="".join([one.learns, one.missed or "", *says.get(one.name, [])]), told=earlier)
         if len(table.heroes) > 1:
             text = by_name(text, one.name)
         if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
             text = f"{text}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
-        lines.append(text or words.plain_result(one, len(table.log), goes_to=then.get("goes_to", "")))
+        lines.append(text or words.plain_result(one, len(table.log), goes_to=then.get("goes_to", ""), hears=words.asks_somebody(table, one.does), says=says.get(one.name, [])))
     before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
     after = fresh(whole(answer.after), does="".join(one.does for one in told), before=before) if answer and not denied else ""
     after = nobody_speaks_for([hero.name for hero in table.heroes], [each.name for each in table.adventure.people], after)
@@ -589,7 +599,9 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
         after = to_all(after)
     if "goes_to" not in then:
         after = nothing_settled(after)
-    after = cut(words.withhold(table, after, allowed=open_words), 160)
+    painted = lately([*earlier, *lines])
+    after = without_old_pictures(words.withhold(table, after, allowed=open_words), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=names, keep="".join(then.values()), told=earlier)
+    after = cut(after, 160)
     return "\n".join([*together(lines, [one.name for one in told]), *([after] if after else [])])
 
 

@@ -198,7 +198,10 @@ def _person(play: Play, form: Form) -> None:
     story, name = play.table.adventure, line(form, "name", "名字", limit=40, needed=True)
     if len(story.people) >= 30:
         raise Refusal("人物太多了，先去掉几个。")
-    story.people = [*(one for one in story.people if one.name != name), Person(name=name, about=words(form, "about", "这个人", limit=6000))]
+    says = [part for part in words(form, "tells", "有人问就肯说的话", limit=1600).splitlines() if part.strip()]
+    if len(says) > 8 or any(len(part.strip()) > 200 for part in says):
+        raise Refusal("“有人问就肯说的话”最多 8 句，一行一句，每句 200 字以内。")
+    story.people = [*(one for one in story.people if one.name != name), Person(name=name, about=words(form, "about", "这个人", limit=6000), tells=says)]
 
 
 def _person_drop(play: Play, form: Form) -> None:

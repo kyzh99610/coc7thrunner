@@ -430,3 +430,40 @@ def test_a_lock_that_will_not_open_does_not_hold_the_story(tables) -> None:
     for who, what in asked:
         assert _knack(table.hero(who), what) == max(_knack(hero, what) for hero in table.heroes)
     assert any(one.get("tries") for who, context in model.asked if who == "主持" for one in context["actions"])
+
+
+def _inn(tables) -> tuple[DndAutoService, str, str]:
+    """One person at the fire of the snowed-in inn, where the innkeeper stands behind the bar."""
+    place = next(at for at, one in enumerate(built_in()) if one.title == "第十三位客人")
+    auto, table_id = _open(tables, place, 1, people=[0])
+    return auto, table_id, tables.table(table_id).heroes[0].hero_id
+
+
+def _asks(tables, auto: DndAutoService, table_id: str, who: str, text: str, model: StandIn) -> Table:
+    tables.change(table_id, lambda play: play.declare(who, text), label="说话")
+    for _ in range(6):
+        auto.advance(table_id, LocalLLMService(model, enabled=True))
+        if not (now := tables.table(table_id)).deeds and not now.asks:
+            break
+    return now
+
+
+def test_whoever_is_asked_has_an_answer_and_only_if_they_are_there(tables) -> None:
+    auto, table_id, hero = _inn(tables)
+    table = tables.table(table_id)
+    assert words.asks_somebody(table, "我问伊芙琳：昨晚大门是谁闩的？") == words.asks_somebody(table, "我问老板娘，昨晚有谁出去过？") == "伊芙琳"
+    assert words.asks_somebody(table, "我打听薄霜的事。") == words.asks_somebody(table, "我看看壁炉。") == ""
+    assert words.asks_somebody(table, "我问贝尔纳：伊芙琳昨晚在哪儿？") == "贝尔纳"
+    assert words.only_asks(table, "我问伊芙琳：雪什么时候停？") and not words.only_asks(table, "我骗伊芙琳说我是税务官，问她要账本。")
+    assert words.can_say(table, "我问霍克：路上有什么怪事？", "霍克")[0].startswith("路上连着三个晚上")
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else "伊芙琳眼神躲闪，不肯接话。", picks=lambda key, choices: {"finds": "", "roll": "洞悉", "goes_to": "", "fight": "否", "gives": "", "rest": "不休息", "ending": ""}.get(key))
+    now = _asks(tables, auto, table_id, hero, "我问伊芙琳：昨晚数人头，数到几个？", model)
+    assert now.log[-1].text == "伊芙琳想了想：“山上的规矩，睡前数一遍人头，昨晚我数了三遍，都是十三个。”" and not any(one.kind == "roll" for one in now.log)
+
+
+def test_the_wind_howls_once(tables) -> None:
+    auto, table_id, hero = _inn(tables)
+    pages = iter(["窗外风声渐紧，窗框底下积了一小堆雪沫。壁炉边放着一双湿靴子。", "窗外风声更紧。椅背上搭着一条围巾。"])
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else next(pages), picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "goes_to": "", "fight": "否", "gives": "", "rest": "不休息", "ending": ""}.get(key))
+    assert "风声渐紧" in _asks(tables, auto, table_id, hero, "我看看壁炉边。", model).log[-1].text
+    assert _asks(tables, auto, table_id, hero, "我看看椅子。", model).log[-1].text == "椅背上搭着一条围巾。"

@@ -111,7 +111,7 @@ def answer_for(table: Table, llm: LocalLLMService, *, person: str, deed_id: str 
     rolls = [{"what": one.what, "total": one.total, "passed": one.good} for one in table.results if deed and one.hero_id == deed.hero_id][-3:]
     result = llm.generate_assistant(LocalLLMAssistantRequest(
         workspace_key="dnd_reply", task_key="answer", task_label=f"{who.name}的回应", context={
-            "you_are": {"name": who.name, "about": who.about[:900]}, "place": {"name": table.scene.title, "looks_like": table.scene.read_aloud[:300]},
+            "you_are": {"name": who.name, "about": who.about[:900], "glad_to_say": who.tells}, "place": {"name": table.scene.title, "looks_like": table.scene.read_aloud[:300]},
             "asked": words[:600], "rolls": rolls, "recently": _recently(table)}), NpcReplyPayload)
     if not isinstance(result.assistant, NpcReplyPayload):
         raise LocalTurnDraftUnavailable(f"这次没拟出能用的话，可以再试一次。{result.error_message or ''}")

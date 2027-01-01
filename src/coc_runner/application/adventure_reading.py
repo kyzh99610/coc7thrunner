@@ -16,7 +16,7 @@ from pydantic import Field
 from coc_runner.application.auto_table_words import sentences
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, what_they_say, words, worth_noting,
 )
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.models import Adventure, Ending, Exit, FoeGroup, FoeKind, Person, Reward, Scene, SceneCheck
@@ -177,9 +177,10 @@ class AdventureReader(Reader):
     _openings: list[str] = field(default_factory=list)
     _levels: list[str] = field(default_factory=list)
     _remarks: list[str] = field(default_factory=list)
+    _book: str = ""
 
     def read(self, pieces: Sequence[str], name: str = "") -> AdventureRead:
-        steps, lost = len(pieces) + 6, 0
+        steps, lost, self._book = len(pieces) + 7, 0, "\n".join(pieces)
         for number, piece in enumerate(pieces):
             self.tell(number, steps, f"在读第 {number + 1} 段，一共 {len(pieces)} 段")
             lost += not self._take_notes(piece)
@@ -203,7 +204,9 @@ class AdventureReader(Reader):
         fights, kinds = self._sort_foes(homes)
         self.tell(len(pieces) + 5, steps, "在理结局")
         endings = self._choose_endings(places[-1].name, story)
-        return AdventureRead(self._adventure(story, places, homes, checks, fights, kinds, endings), self._remarks)
+        self.tell(len(pieces) + 6, steps, "在写人物肯说的话")
+        says = self._let_them_talk(story, [check for known in checks.values() for check in known])
+        return AdventureRead(self._adventure(story, places, homes, checks, fights, kinds, endings, says), self._remarks)
 
     # --- reading ---------------------------------------------------------------------------------------------------
 
@@ -388,8 +391,15 @@ class AdventureReader(Reader):
 
     # --- the adventure ---------------------------------------------------------------------------------------------
 
+    def _let_them_talk(self, story: Story, checks: list[SceneCheck]) -> dict[str, list[str]]:
+        talkers = {one.name: {"who": cut_to(one.role, 120), "place": one.place, "wants": cut_to(joined(worth_noting(one.wants), 120), 120)} for one in list(self._people.values())[:MOST_PEOPLE]}
+        said = what_they_say(self, talkers, truth=story.truth, book=self._book, secrets=[story.truth, *(truth for truth, _ in self._truths)], finds=[one.passed for one in checks if one.passed])
+        if any(said.values()):
+            self._remarks.append("人物“有人问就肯说的话”是照着书拟的。开团前看一眼，说多了的去掉。")
+        return said
+
     def _adventure(self, story: Story, places: list[ChosenPlace], homes: dict[str, str], checks: dict[str, list[SceneCheck]], fights: dict[str, dict[str, int]],
-                   kinds: dict[str, FoeKind], endings: list[EndingNote]) -> Adventure:
+                   kinds: dict[str, FoeKind], endings: list[EndingNote], says: Mapping[str, list[str]]) -> Adventure:
         ids = {place.name: f"scene-{number}" for number, place in enumerate(places, 1)}
         how = {(homes.get(find_name(one.start, homes), ""), homes.get(find_name(one.to, homes), "")): one.how for one in self._ways}
         scenes, grim = [], []
@@ -411,7 +421,7 @@ class AdventureReader(Reader):
         quiet = [one.title for one in scenes if not one.checks and not one.foes and not one.rewards]
         if quiet:
             self._remarks.append(f"这些地方没读出能做的事：{'、'.join(quiet[:6])}。补一两样，或者删掉。")
-        people = [Person(name=one.name[:40], about=joined([one.role, *worth_noting(one.wants), f"常在{one.place}" if one.place else ""], 300)) for one in list(self._people.values())[:MOST_PEOPLE]]
+        people = [Person(name=one.name[:40], about=joined([one.role, *worth_noting(one.wants), f"常在{one.place}" if one.place else ""], 300), tells=says.get(one.name, [])) for one in list(self._people.values())[:MOST_PEOPLE]]
         used = {group.kind for scene in scenes for group in scene.foes}
         return Adventure(
             title=story.title[:40], hook=cut_to(plain(story.hook), 800), notes=cut_to(story.truth, 2000), start_level=story.from_level,

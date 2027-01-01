@@ -49,6 +49,8 @@ class Scribe:
             return {"foes": {key: {"kind": "巨蟾蜍", "boss": True} for key in context["foes"]}}
         if "endings" in form:
             return {"endings": [{"title": "轮子停了", "text": "角色们走出磨坊，河水安静了。"}, {"title": "谁也没回来", "text": "轮子还在转。"}]}
+        if "people" in form:
+            return {"people": {key: {"says": ["磨坊的轮子昨天起就自己倒着转。", "石碑下面埋着我爷爷的剑，我昨晚看见的。", "面粉袋里有一把铜钥匙。"]} for key in context["people"]}}
         return {"finds": {key: {"same_as": "", "when": one["how"], "skill": one["skill"], "how_hard": "普通", "passed": one["text"], "failed": "袋子太多了。"}
                           for key, one in context["finds"].items()}}
 
@@ -60,6 +62,7 @@ def _notes(text: str) -> dict[str, Any]:
         made["places"].append({"name": "村口", "seen": "一块石碑立在路边，上面长满了青苔，字还看得清。", "notes": ""})
         made["finds"].append({"title": "旧名字", "text": "石碑上刻着磨坊的旧名字。", "place": "村口", "how": "看石碑", "skill": "不用掷", "dc": 0})
         made["ways"].append({"from": "村口", "to": "磨坊", "how": "沿着河走"})
+        made["people"].append({"name": "磨坊主", "role": "请人帮忙的磨坊主", "wants": "轮子转回来。", "place": "村口"})
     if "面粉袋" in text:
         made["places"].append({"name": "磨坊", "seen": "磨盘自己在转，面粉在空中飘。", "notes": "哥布林怕水。"})
         made["finds"].append({"title": "铜钥匙", "text": "面粉袋里有一把铜钥匙。", "place": "磨坊", "how": "搜面粉袋", "skill": "调查", "dc": 12})
@@ -86,6 +89,8 @@ def test_an_adventure_becomes_scenes_checks_and_fights() -> None:
     assert (mill.checks[0].what, mill.checks[0].dc, mill.checks[0].failed) == ("investigation", 12, "袋子太多了。")
     assert [(one.items, one.gold) for one in cave.rewards] == [([], 120)], "a sum that is not in the book is not handed out"
     assert story.endings[0].text == "你们走出磨坊，河水安静了。" and (mill.meant_for, cave.meant_for) == (2, 3)
+    assert [(one.name, one.tells) for one in story.people] == [("磨坊主", ["磨坊的轮子昨天起就自己倒着转。"])], "neither what has to be found nor what the book knows nothing of"
+    assert any("有人问就肯说" in one for one in remarks)
     boss = next(one for one in story.foe_kinds if one.name == "洞主蟾蜍")
     assert boss.hp == BESTIARY["巨蟾蜍"].hp and "巨蟾蜍" in boss.note and any("洞主蟾蜍（巨蟾蜍）" in one for one in remarks)
 

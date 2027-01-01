@@ -451,17 +451,24 @@ def asks_somebody(session: SessionState, text: str) -> str:
     """Whom a question is for, or whoever is being talked round: somebody by name, or “the people in the bar”."""
     if lays_hands_on(text) or not speaks_up(text):
         return ""
-    return listener(session, text) or ("" if not_here(session, text) else some_people(text))
+    who, crowd = listener(session, text), "" if not_here(session, text) else some_people(text)
+    by_name = any(npc.name == who and (called_by(npc, text) or crowd and crowd in (npc.role or "")) for npc in session.scenario.npcs)
+    return who if by_name or not crowd else crowd  # “The guests” are not the landlord, even when nobody else here has a name.
 
 
-_PERSUADES = re.compile("说服|劝[他她说动一]|恳?求(?!证|助|救)|讨好|打动|商量|贿")
-_TALKS_ROUND = re.compile(f"{_PERSUADES.pattern}|劝|[换交]出|交给|给我|威胁|吓|骗|套|诈|哄|逼|保证|答应|塞[给钱]|撒谎|说谎|实话|真话|神[色情]|表情|反应|观察|盯着|悄悄|偷偷")
+_BEGS = re.compile("说服|劝[他她说动一]|恳?求(?!证|助|救)|讨好|打动|商量|贿")
+_TALKS_ROUND = re.compile(f"{_BEGS.pattern}|劝|[换交]出|交给|给我|威胁|吓|骗|套|诈|哄|逼|保证|答应|塞[给钱]|撒谎|说谎|实话|真话|神[色情]|表情|反应|观察|盯着|悄悄|偷偷")
 _SOME_PEOPLE = re.compile("(?:问|打听|请教)(?:了|问|一下|一圈)?([^，。：:“”？?、我你他她]{0,10}?(?:人们?|客们?|客人们?|伙计|街坊|邻居|村民|工人|工友|居民|老人|水手|渔民|店员|护士|学生|警员|巡警|仆人)们?)[，：:“]")
 
 
 def speaks_up(text: str) -> bool:
     """Words that somebody in the story is expected to answer."""
-    return bool(_ASKED.search(text) or _PERSUADES.search(text)) or leans_on_somebody(text)
+    return bool(_ASKED.search(text) or _BEGS.search(text)) or leans_on_somebody(text)
+
+
+def talks_round(text: str) -> bool:
+    """More than a civil question: a lie, a threat, a favour, or a close look at somebody's face."""
+    return bool(_TALKS_ROUND.search(text))
 
 
 def some_people(text: str) -> str:
@@ -472,7 +479,7 @@ def only_asks(session: SessionState, text: str) -> bool:
     """A civil question to somebody who bears them no grudge. Nobody rolls dice to be told the time."""
     name = asks_somebody(session, text)
     runtime = next((session.canonical_state.npc_runtime.get(npc.npc_id) for npc in session.scenario.npcs if npc.name == name), None) if name and session.canonical_state else None
-    return bool(name) and not _TALKS_ROUND.search(text) and not (runtime and _WONT_COME.search(runtime.stance))
+    return bool(name) and not talks_round(text) and not (runtime and _WONT_COME.search(runtime.stance))
 
 
 def _person(session: SessionState, npc: ScenarioNPC, says: Sequence[str] = ()) -> dict[str, Any]:
@@ -1235,7 +1242,7 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
     fair = runs(*allowed, session.scenario.hook, *(part for clue in known for part in (clue.title, clue.text)),
                 *(event.text for event in session.timeline if event.visibility_scope == "public"),
                 *(scene.summary for scene in session.scenario.scenes if scene.revealed), *(scene.title for scene in auto_table.exits(session)),
-                *(npc.name + (npc.role or "") for npc in session.scenario.npcs), size=_TELLTALE)
+                *(part for npc in session.scenario.npcs for part in (npc.name + (npc.role or ""), *npc.tells)), size=_TELLTALE)
     hidden = [clue for clue in session.scenario.clues if clue not in known]
     secret = runs(*(clue.text for clue in hidden), *(note for npc in session.scenario.npcs for note in npc.keeper_notes),
                   *(note for scene in session.scenario.scenes for note in scene.keeper_notes), size=_TELLTALE) - fair

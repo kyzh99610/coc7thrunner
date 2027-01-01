@@ -162,7 +162,8 @@ def test_the_story_can_be_written_from_nothing_taken_along_and_played_again(sett
         dm, path = evening.dm, f"{evening.base}/adventure"
         dm.open(path)
         dm.press("/do/story", hook="村口的井干了。", notes="井底住着一只巨蛙。")
-        dm.press("/do/person", name="村长", about="知道井里有东西，不好意思说。")
+        dm.press("/do/person", name="村长", about="知道井里有东西，不好意思说。", tells="井水这几天是甜的。\n\n 打水的绳子昨天换过。 ")
+        assert evening.table().adventure.people[0].tells == ["井水这几天是甜的。", "打水的绳子昨天换过。"]
         dm.press("/do/scene-add", title="井底", read_aloud="又黑又湿。")
         first, well = evening.table().adventure.scenes
         dm.press("/do/scene", having=["title"], saying="", title="村口", read_aloud="井边围着人。", notes="问谁都说不知道。")
