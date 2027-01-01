@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "coc-runner"
-version = "0.5.1"
+version = "0.6.0"
 description = "本地优先、中文优先的跑团桌：《克苏鲁的呼唤》第七版和《龙与地下城》5e。"
 readme = "README.md"
 requires-python = ">=3.12"
