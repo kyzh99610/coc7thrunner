@@ -65,6 +65,10 @@ class PartNotes(Notes):
     endings: list[EndingNote] = Field(default_factory=list)
 
 
+class Views(Notes):
+    views: dict[str, str] = Field(default_factory=dict)
+
+
 class Story(Notes):
     title: str = ""
     era: str = ""
@@ -166,7 +170,7 @@ class ScenarioReader(Reader):
     _remarks: list[str] = field(default_factory=list)
 
     def read(self, pieces: Sequence[str], name: str = "") -> Reading:
-        steps = len(pieces) + 5
+        steps = len(pieces) + 6
         lost = 0
         for number, piece in enumerate(pieces):
             self.tell(number, steps, f"在读第 {number + 1} 段，一共 {len(pieces)} 段")
@@ -181,9 +185,11 @@ class ScenarioReader(Reader):
         story = self._tell_story(pieces[0][:600], name)
         self.tell(len(pieces) + 2, steps, "在理人物")
         self._sort_people(places, story)
-        self.tell(len(pieces) + 3, steps, "在理线索")
+        self.tell(len(pieces) + 3, steps, "在写场景")
+        self._look_around(places, story)
+        self.tell(len(pieces) + 4, steps, "在理线索")
         clues = self._sort_clues(places, story)
-        self.tell(len(pieces) + 4, steps, "在理结局")
+        self.tell(len(pieces) + 5, steps, "在理结局")
         endings = self._choose_endings(places, clues, story)
         return Reading(self._draft(name, story, places, clues, endings), self._remarks)
 
@@ -234,7 +240,7 @@ class ScenarioReader(Reader):
         found = {name: sum(find_name(clue.place, self._places) == name for clue in self._clues) for name in self._places}
         names = sorted(self._places, key=lambda name: -(found[name] * 2 + self._places[name].mentions))[:40]
         names = [name for name in self._places if name in names]  # In the order of the book again.
-        answer = self.ask("scenario_places", {"places": [{"name": name, "clues": found[name], "seen": cut_to(next(filter(None, self._places[name].seen), ""), 50)}
+        answer = self.ask("scenario_places", {"opening": joined(self._openings, 300), "places": [{"name": name, "clues": found[name], "seen": cut_to(next(filter(None, self._places[name].seen), ""), 50)}
                                                  for name in names]},
                            form(places=list_of(form(name=pick(names), includes=list_of(pick(names), 10), goal=words(80), opens=pick((_FIRST, _LATER, _LAST))),
                                               MOST_PLACES, min(2, len(names)))), ChosenPlaces) if names else None
@@ -272,6 +278,19 @@ class ScenarioReader(Reader):
 
         return max(self._truths, key=weight, default=("", ""))[1]
 
+    def _look_around(self, places: list[ChosenPlace], story: Story) -> None:
+        """What is read out on entering. The book tells it to the Keeper, with what happened there and who did it."""
+        never = [one.name for one in self._people.values() if one.what == _THING]
+        numbered = {str(number): place for number, place in enumerate(places, 1)}
+        for start in range(0, len(numbered), _AT_ONCE):
+            batch = {key: self._places[place.name] for key, place in list(numbered.items())[start:start + _AT_ONCE] if place.name in self._places}
+            answer = self.ask("scenario_views", {
+                "truth": cut_to(story.truth, 300), "places": {key: {"name": one.name, "seen": joined(one.seen[:4], 300), "notes": joined(one.notes[:2], 160)} for key, one in batch.items()},
+            }, form(views=form(**{key: words(180) for key in batch})), Views) if batch else None
+            for key, one in batch.items():
+                told = [in_plain_sight(text, never) for text in ((answer.views.get(key, "") if answer else ""), first_look(one.seen))]
+                one.seen = [next((text for text in told if len(text) >= 12), ""), *one.seen[1:]]
+
     def _sort_people(self, places: list[ChosenPlace], story: Story) -> None:
         """Who is the same person under two names, who is no person at all, and what anybody can see of them."""
         homes = {name: place.name for place in places for name in (place.name, *place.includes)}
@@ -296,7 +315,7 @@ class ScenarioReader(Reader):
                     twin.wants, twin.wont, twin.place = [*twin.wants, *one.wants], [*twin.wont, *one.wont], twin.place or one.place
                     self._people = {name: known for name, known in self._people.items() if known is not one}
                     continue
-                one.looks, one.what = sorted_one.looks, sorted_one.what
+                one.looks, one.what = sorted_one.looks, _DEAD if sorted_one.what == _THING and re.search("遇害|遇难|死者|尸体|已故|已死", one.role) else sorted_one.what
                 one.place = homes.get(find_name(one.place, homes), "") or (sorted_one.place if sorted_one.place in homes else "")
         self._people = {name: one for name, one in self._people.items() if one.what != _PLAYED}
 
@@ -373,7 +392,7 @@ class ScenarioReader(Reader):
         for key, place in enumerate(places, 1):
             known = [self._places[one] for one in (place.name, *place.includes) if one in self._places]
             inside = [f"{one.name}：{cut_to(next(filter(None, one.seen), ''), 80)}" for one in known[1:] if any(one.seen)]
-            scenes.append({"key": key, "title": cut_to(place.name, 60), "summary": cut_to(first_look([text for one in known[:1] for text in one.seen]), 500) or f"你们来到了{place.name}。",
+            scenes.append({"key": key, "title": cut_to(place.name, 60), "summary": cut_to(known[0].seen[0] if known and known[0].seen else "", 500) or f"你们来到了{place.name}。",
                            "objective": cut_to(place.goal, 200) or "看看这里有什么。",
                            "keeper_notes": joined([*(text for one in known for text in one.notes), *inside], 1600),
                            "entry_policy": "open" if key == 1 or place.opens == _FIRST else "keeper", "known_at_start": False})
@@ -426,17 +445,28 @@ class ScenarioReader(Reader):
 
 _NAMELESS = re.compile(r"^(?:那|这|一)?(?:个|名|位)?(?:神秘|陌生|无名|可疑|受伤|年轻|年老|黑衣|蒙面)?的?(?:男子|女子|男人|女人|男孩|女孩|小孩|老人|老头|老妇人?|青年|少年|少女|陌生人|人影|怪人|来客|委托人|凶手)$")
 _BY_DICE = re.compile(r"(?:如果|若|假如)?(?:调查员们?)?(?:可以?|能够?)?(?:通过|进行|成功)?(?:一次|一个)?(?:成功的)?[\u4e00-\u9fff/／或、]{0,14}?检定(?:成功)?(?:后|的话|时)?[，,]?(?:则|就)?(?:可以?|能够?|会)?(?:得知|发现|听出|看出|知道|注意到|意识到)?[：:，,]?")
-_THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|会|将)?(?:得知|发现|看到|看见|听到|听见|注意到|了解到|知道|意识到)?[：:，]?")
+_THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|会|将)?(?:得知|发现|看到|看见|听到|听见|注意到|了解到|知道|意识到)?(?:了(?=[一几个些两三本张封把件]))?[：:，]?")
 
 
 _IF_THEY = re.compile(r"(?:如果|若|当|假如)[^，。]{0,4}调查员[^，。]*，")
 _FOR_KEEPERS = re.compile(r"守秘人|主持人|\bKP\b|\d[dD]\d|理智值|\bSAN\b")
 
 
+_THERE_IS = re.compile(r"([中里上下内旁边])，?调查员们?(?:可以?|能够?|会)?(?:发现|看到|看见|找到)(?:到)?了?(?![，。：])")
+_GIVES_AWAY = re.compile(
+    "怪物|凶手|真相|幕后|实为|其实|实际上|真正的?身份|假扮|伪装|冒充|替换|附身|几天后|日后|随后|将会|会被|之后会|即将|曾经?在?这里|调查员(?:需|可|应|若|如果)|检定|线索|证据|秘密|阴谋|失踪的真")
+
+
+def in_plain_sight(text: str, never: Sequence[str] = ()) -> str:
+    """What anybody sees on walking in. Sentences that say what it means are left to the Keeper."""
+    kept = [part for part in sentences(tidy(text)) if not _GIVES_AWAY.search(part) and not any(name in part for name in never)]
+    return re.sub("(?:所有|全体)?调查员们?", "你们", "".join(kept)).strip()
+
+
 def as_found(text: str) -> str:
     """What is found, the way it can be told at the table: no “a successful Spot Hidden reveals”, nothing about what the Keeper should do if."""
     parts = [part for part in sentences(tidy(text)) if not _FOR_KEEPERS.search(part)]
-    made = "".join(_THEY_SEE.sub("", _BY_DICE.sub("", _IF_THEY.sub("", part))) for part in parts)
+    made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts)
     return re.sub("(?:所有|全体)?调查员们?", "你们", made).strip(" ，；：")
 
 

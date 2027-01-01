@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import worth_noting
-from coc_runner.application.scenario_reading import ScenarioReader, _nobody_finds, _public, as_found
+from coc_runner.application.scenario_reading import ScenarioReader, _nobody_finds, _public, as_found, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -95,6 +95,8 @@ class Librarian:
             return {"endings": [
                 {"title": "天亮了", "result": "解决了", "place": place, "deed": "割断绳子，不点灯", "deed_note": "有人说不点灯", "needs": needs[:1], "text": "调查员们救下了老魏。"},
                 {"title": "灯亮了", "result": "失败了", "place": place, "deed": "把灯点亮", "deed_note": "有人点灯", "needs": [], "text": "窗碎了。"}]}
+        if "views" in form:
+            return {"views": {key: f"你们站在{one['name']}里，风从门缝里进来。怪物其实就睡在楼下。" for key, one in context["places"].items()}}
         if "people" in form:
             return {"people": {key: {"same_as": "1" if one["name"] == "魏" else "", "what": "不是人" if "敲玻璃" in one["name"] else "活人", "looks": one["role"].split("，")[0], "place": ""}
                                for key, one in context["people"].items()}}
@@ -332,3 +334,11 @@ def test_a_stranger_who_gets_a_name_later_is_one_person_and_one_ending_is_the_be
     names = [person.name for person in read.draft.npcs]
     assert "神秘男子" not in names and any("老魏" in name for name in names)
     assert [ending.outcome for ending in read.draft.endings].count("resolved") == 1 and any("当作最好的一种" in one for one in read.remarks)
+
+
+def test_what_is_read_out_on_entering_gives_nothing_away() -> None:
+    read = _read(Librarian())
+    for scene in read.draft.scenes:
+        assert scene.summary.startswith("你们") and not re.search("怪物|其实", scene.summary)
+    assert in_plain_sight("桌上有一本账。老板其实是凶手。车几天后会被怪物抢走。") == "桌上有一本账。"
+    assert as_found("在残骸中，调查员发现了一些奇怪的液体。") == "在残骸中有一些奇怪的液体。"
