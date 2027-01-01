@@ -37,6 +37,14 @@ class LocalAIConfigurationRecord(Base):
     configuration_json: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class ChatSettingRecord(Base):
+    """Which chat service is used, and which group plays which campaign. Stays on this computer."""
+    __tablename__ = "chat_settings"
+
+    setting_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    body_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class ScenarioWorkCopyRecord(Base):
     __tablename__ = "scenario_workcopies"
 

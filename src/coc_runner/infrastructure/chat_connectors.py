@@ -19,6 +19,7 @@ import httpx
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
+from coc_runner.application.chat_runner import ChatConfiguration
 from coc_runner.application.chat_table import Heard, Said
 
 logger = logging.getLogger(__name__)
@@ -302,6 +303,10 @@ def plain_text(message: Any, me: str) -> tuple[str, bool]:
             words.append(str(data.get("text") or ""))
         called = called or (part.get("type") == "at" and str(data.get("qq")) == me)
     return "".join(words).strip(), called
+
+
+def chat_connector(chosen: ChatConfiguration) -> Connector:
+    return OfficialBot(chosen.app_id, chosen.secret) if chosen.kind == "official" else OneBot(chosen.address, chosen.token)
 
 
 TROUBLE = (ConnectionError, OSError, WebSocketException, TimeoutError, ValueError, KeyError)

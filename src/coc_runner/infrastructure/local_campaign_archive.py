@@ -30,7 +30,7 @@ REQUIRED_TABLES = frozenset({"sessions", "session_snapshots", "session_role_acce
 LATER_TABLES = frozenset({
     "session_role_credentials", "scenario_workcopies", "local_ai_configuration", "investigator_workcopies",
     "investigator_roll_keys", "keeper_review_workcopies", "investigator_action_workcopies", "session_pictures",
-    "dnd_tables", "dnd_table_steps",
+    "dnd_tables", "dnd_table_steps", "chat_settings",
 })
 MAX_BUNDLE_DATABASE_BYTES = 512 * 1024 * 1024
 MAX_EXPANDED_BUNDLE_DATABASE_BYTES = 2 * 1024 * 1024 * 1024
@@ -261,6 +261,7 @@ def create_campaign_backup(project_root: Path, *, automatic: bool = False) -> Ca
         copied_check = _check_database(temporary_path)
         if copied_check != source_check:
             raise CampaignArchiveError("backup_changed_during_copy")
+        _forget_chat_account(temporary_path)
         _validate_saved_sessions(temporary_path)
         os.replace(temporary_path, backup_path)
         return _write_manifest(backup_path, copied_check)
@@ -270,6 +271,15 @@ def create_campaign_backup(project_root: Path, *, automatic: bool = False) -> Ca
         temporary_path.unlink(missing_ok=True)
         if backup_path.exists() and not backup_path.with_suffix(".json").exists():
             backup_path.unlink()
+
+
+def _forget_chat_account(copy: Path) -> None:
+    """A backup may be handed to somebody else: the key to the host's chat bot stays on this computer."""
+    with closing(sqlite3.connect(copy)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_settings'").fetchone():
+            db.execute("PRAGMA secure_delete = ON")
+            db.execute("DELETE FROM chat_settings WHERE setting_id = 'line'")
+            db.commit()
 
 
 def keep_daily_backup(project_root: Path) -> CampaignBackup | None:

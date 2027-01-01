@@ -22,6 +22,7 @@ from coc_runner.api.local_web_trust import (
 )
 from coc_runner.api.dependencies import set_local_llm_service
 from coc_runner.api.web_app_assets import router as web_app_assets_router
+from coc_runner.api.web_problems import explain_in_words
 from coc_runner.api.web_live_table import InPlaceRedirectMiddleware, router as live_table_router
 from coc_runner.api.routes.auto_table import player_router as auto_table_player_router, router as auto_table_router
 from coc_runner.api.routes.health import router as health_router
@@ -30,6 +31,7 @@ from coc_runner.api.routes.knowledge import router as knowledge_router
 from coc_runner.api.routes.web_app import router as web_app_router
 from coc_runner.api.dnd.routes import router as dnd_router
 from coc_runner.api.routes.keeper_turn_draft import router as keeper_turn_draft_router
+from coc_runner.api.routes.chat_settings import router as chat_settings_router
 from coc_runner.api.routes.local_ai_configuration import router as local_ai_configuration_router
 from coc_runner.api.routes.scenario_authoring import router as scenario_authoring_router
 from coc_runner.api.routes.scenario_follow_up import router as scenario_follow_up_router
@@ -59,7 +61,10 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.keeper_turn_draft import KeeperTurnDraftService
+from coc_runner.application.chat_runner import ChatRunner
 from coc_runner.application.local_ai_configuration import LocalAIConfigurationService
+from coc_runner.infrastructure.chat_connectors import TROUBLE as CHAT_TROUBLE, ChatTrouble, chat_connector
+from coc_runner.infrastructure.chat_settings_repository import SqlAlchemyChatSettings
 from coc_runner.infrastructure.local_ai_configuration_repository import SqlAlchemyLocalAIConfigurationRepository
 from coc_runner.application.session_role_access import SessionRoleAccessService
 from coc_runner.application.scenario_workcopy_service import ScenarioWorkCopyService
@@ -142,6 +147,10 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
             app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
             app.state.session_service.auto_tables = AutoTableRunner(
                 app.state.session_service, lambda: app.state.local_llm_service)
+            app.state.chat = ChatRunner(
+                app.state.session_service, SqlAlchemyChatSettings(database.session_factory), chat_connector, ChatTrouble, CHAT_TROUBLE,
+                explain=explain_in_words)
+            app.state.chat.start()  # Does nothing until the host has chosen a way in.
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.investigator_rolls = InvestigatorRollService(
             secret=investigator_roll_secret(database.session_factory),
@@ -154,6 +163,8 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         try:
             yield
         finally:
+            if not investigator_guest:
+                app.state.chat.close()
             if runner := app.state.session_service.auto_tables:
                 runner.close()
 
@@ -218,6 +229,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     app.include_router(keeper_turn_draft_router)
     app.include_router(auto_table_router)
     app.include_router(local_ai_configuration_router)
+    app.include_router(chat_settings_router)
     app.include_router(scenario_authoring_router)
     app.include_router(scenario_follow_up_router)
     app.include_router(scenario_workcopies_router)

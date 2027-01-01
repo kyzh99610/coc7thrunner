@@ -64,6 +64,7 @@ def render_table_sidebar(*, active_section: str, session_id: str = "", at_table:
         nav_link("人物卡与资料", f"/app/knowledge{query}", active=active_section == "knowledge", fuller=at_table),
         nav_link("我的剧本", "/app/scenarios/workcopies", active=active_section == "scenarios", fuller=at_table),
         nav_link("本地 AI", "/app/local-ai", active=active_section == "local_ai", meta="可选", fuller=at_table),
+        nav_link("QQ 群", "/app/chat", active=active_section == "chat", meta="可选", fuller=at_table),
     ], label="主要导航")
 
 

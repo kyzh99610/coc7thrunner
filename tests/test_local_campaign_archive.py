@@ -582,3 +582,20 @@ def test_campaign_path_symlink_is_rejected(tmp_path: Path) -> None:
         pytest.skip("Symlink creation is unavailable on this host")
     with pytest.raises(CampaignArchiveError, match="unsafe_campaign_path"):
         create_campaign_backup(linked_root)
+
+
+def test_a_backup_never_carries_the_key_of_the_chat_bot(tmp_path: Path) -> None:
+    from coc_runner.application.chat_runner import ChatConfiguration
+    from coc_runner.infrastructure.chat_settings_repository import SqlAlchemyChatSettings
+    from coc_runner.infrastructure.database import Database
+
+    path = _campaign_db(tmp_path)
+    database = Database(f"sqlite:///{path.as_posix()}")
+    database.create_all()
+    kept = SqlAlchemyChatSettings(database.session_factory)
+    kept.configure(ChatConfiguration(kind="official", app_id="102", secret="do-not-take-me-along"))
+    database.engine.dispose()
+    backup = create_campaign_backup(tmp_path).path
+    assert b"do-not-take-me-along" in path.read_bytes() and b"do-not-take-me-along" not in backup.read_bytes()
+    bundle = export_campaign_bundle(tmp_path, tmp_path / "out.cocsave")
+    assert b"do-not-take-me-along" not in bundle.read_bytes()

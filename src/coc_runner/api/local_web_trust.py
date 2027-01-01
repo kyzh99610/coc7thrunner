@@ -51,6 +51,7 @@ _KEEPER_GLOBAL_PATHS = frozenset(
         "/sessions/start",
         "/sessions/import",
         "/app/local-ai",
+        "/app/chat",
     }
 )
 _SETUP_PATHS = frozenset(
