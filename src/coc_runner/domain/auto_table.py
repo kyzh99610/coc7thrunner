@@ -66,10 +66,14 @@ def exits(session: SessionState) -> list[ScenarioScene]:
     return [*free, *more[:1]]
 
 
+def been_in(session: SessionState, scene: ScenarioScene) -> bool:
+    runtime = session.canonical_state.scene_runtime.get(scene.scene_id) if session.canonical_state else None
+    return bool(runtime and runtime.entry_count)
+
+
 def worn_out(session: SessionState, scene: ScenarioScene) -> bool:
     """They have been there, and nothing is left to be found or decided."""
-    runtime = session.canonical_state.scene_runtime.get(scene.scene_id) if session.canonical_state else None
-    return bool(runtime and runtime.entry_count) and not _hides_something(session, scene) and not _awaits_a_decision(session, scene)
+    return been_in(session, scene) and not _hides_something(session, scene) and not _awaits_a_decision(session, scene)
 
 
 def is_open(session: SessionState, scene: ScenarioScene) -> bool:
@@ -144,6 +148,17 @@ def _worth_hoping_for(session: SessionState, beat: ScenarioBeat) -> bool:
     hopeful = {ScenarioConclusionOutcome.RESOLVED, ScenarioConclusionOutcome.PARTIAL}
     return any(ending.outcome in hopeful for ending in ways) or not any(
         ending.outcome in hopeful and _reachable(session, ending) and _beats_of(ending) for ending in session.scenario.conclusions)
+
+
+def next_decision(session: SessionState) -> ScenarioBeat | None:
+    """What is left to settle once everything is known: whatever leads to the best ending, as far as they hold the proof it takes."""
+    people = [person.actor_id for person in session.participants]
+
+    def promise(beat: ScenarioBeat) -> int:
+        return min(_BEST_FIRST.index(ending.outcome) for ending in session.scenario.conclusions if beat.beat_id in _beats_of(ending) and _reachable(session, ending))
+    ready = [beat for beat in _undecided(session) if (outcome := beat.keeper_outcome) and _worth_hoping_for(session, beat)
+             and not set(outcome.required_evidence_clue_ids) - keeper_outcome_evidence_sources(session, outcome, people).keys()]
+    return min(ready, key=promise, default=None)
 
 
 _GONE = re.compile("失踪|下落不明|困|遇害|遇难|死去|去世")
@@ -270,6 +285,7 @@ def best_way_on(session: SessionState) -> ScenarioScene | None:
     ways = exits(session)
     return next((scene for scene in ways if core & set(scene.linked_clue_ids)), None) or next(
         (scene for scene in ways if _hides_something(session, scene)), None) or next(
+        (scene for scene in ways if (best := next_decision(session)) and best.keeper_outcome and scene.scene_id == best.keeper_outcome.scene_id), None) or next(
         (scene for scene in ways if _awaits_a_decision(session, scene)), None)
 
 

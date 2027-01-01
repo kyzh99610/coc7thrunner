@@ -286,10 +286,14 @@ class DndAutoService:
     def _rule(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
         batch, offered = _batch(table), words.offers(table)
         context, schema = words.ruling_context(table, batch, offered, pace=_pace(table, offered))
-        ruling = self._ask(llm, "dnd_ruling", "裁定这一轮", context, schema, DndRuling, _FAIR) or words.guess_ruling(table, batch, offered)
+        claims = words.empty_claims(table, batch)
+        if {hero.name for hero in table.heroes if any(deed.hero_id == hero.hero_id for deed in batch)} <= claims.keys():
+            ruling = DndRuling(rulings={})  # Nobody has done anything yet, so there is nothing for the model to rule on.
+        else:
+            ruling = self._ask(llm, "dnd_ruling", "裁定这一轮", context, schema, DndRuling, _FAIR) or words.guess_ruling(table, batch, offered)
         if not still_on():
             return
-        ruling = _sound(table, batch, offered, ruling)
+        ruling = _sound(table, batch, offered, ruling, claims)
         called = {hero.name: hero.hero_id for hero in table.heroes}
 
         def act(play: Play) -> None:
@@ -307,7 +311,7 @@ class DndAutoService:
         told, found = [], []
         for hero in table.heroes:
             mine = [deed for deed in batch if deed.hero_id == hero.hero_id]
-            if not mine:
+            if not mine or hero.name in ruling.claims:
                 continue
             one = ruling.rulings.get(hero.name) or HeroRuling()
             check = offered.checks.get(one.finds)
@@ -330,7 +334,7 @@ class DndAutoService:
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
         if not still_on():
             return
-        text = _spoken(table, told, answer, then)
+        text = "\n".join([*(f"{name}，{said}" for name, said in ruling.claims.items()), *filter(None, [_spoken(table, told, answer, then)])])
         listeners = [deed.hero_id for deed in batch] if batch[0].private else []
         moved = bool(found or fighting or reward or ending or scene and scene.scene_id not in table.visited)
 
@@ -447,9 +451,12 @@ def _knack(hero: Hero, what: str) -> int:
     return hero.skill_bonus(what, SKILLS[what][1]) if what in SKILLS else hero.modifier(what) if what in hero.scores else 0
 
 
-def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuling) -> DndRuling:
+def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuling, claims: Mapping[str, str] = MappingProxyType({})) -> DndRuling:
     """Only what was on offer, each thing once, and a step forward when nothing has happened for too long."""
     called = {hero.hero_id: hero.name for hero in table.heroes}
+    everybody, batch = batch, [deed for deed in batch if called[deed.hero_id] not in claims]
+    if not batch:
+        return DndRuling(rulings={called[deed.hero_id]: HeroRuling() for deed in everybody}, claims=dict(claims))
     taken: set[str] = set()
     rulings: dict[str, HeroRuling] = {}
     fighting = ruling.fight == words.YES and offered.fight
@@ -484,7 +491,8 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         elif offered.endings:
             lately = runs(*(one.text for one in table.log[-40:] if one.only is None), size=2)
             ending = max(offered.endings, key=lambda title: len(lately & runs(*(one.text for one in table.adventure.endings if one.title == title), size=2)))
-    return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "results": {} if stays else ruling.results, "fight": words.YES if fighting else "否",
+    rulings |= {name: HeroRuling() for name in claims}
+    return ruling.model_copy(update={"rulings": rulings, "claims": dict(claims), "goes_to": goes_to, "stays": stays, "results": {} if stays else ruling.results, "fight": words.YES if fighting else "否",
                                      "gives": ruling.gives if ruling.gives in offered.rewards else "", "rest": ruling.rest if ruling.rest in offered.rests else "不休息", "ending": ending})
 
 
@@ -494,8 +502,10 @@ def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
 
 
 def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:
-    """What the players hear: every result, nothing they have not earned, and all of what they have."""
-    open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *(one.does for one in told), *then.values()]
+    """What the players hear: every result, nothing they have not earned, and all of what they have.
+
+    A player's own guess does not open anything: it is neither confirmed nor denied."""
+    open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *then.values()]
     lines = []
     for one in told:
         text = cut(words.withhold(table, _news(table, one, answer.results), allowed=open_words), 320) if answer else ""

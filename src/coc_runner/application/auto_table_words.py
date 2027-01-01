@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 import json
 from pathlib import Path
@@ -17,10 +17,11 @@ from coc_runner.domain.character_creation import effective_investigator_skill_sc
 from coc_runner.domain.check_suggestions import suggested_checks
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
-    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionState,
+    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionState,
 )
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
+from coc_runner.domain.table_claims import unfounded
 from coc_runner.domain.turn_evidence import CHECK_CALL, CHECK_CALL_CANCEL, CHECK_CANCEL, CHECK_PROMPT
 from coc_runner.toolbox.finding import find
 
@@ -85,6 +86,7 @@ class Ruling(BaseModel):
     enters: str = ""
     fright: str = "不用"
     wraps_up: str = "否"
+    claims: dict[str, str] = Field(default_factory=dict)  # What is said to whoever claimed something untrue. Never the model's to say.
     results: dict[str, str] = Field(default_factory=dict)
     after: str = ""
 
@@ -138,6 +140,27 @@ def cut(text: str, limit: int) -> str:
     return kept[:ends[-1]] if ends and ends[-1] > limit // 3 else kept[:-1] + "…"
 
 
+def all_ai(session: SessionState) -> bool:
+    return session.auto_table is not None and all(person.actor_id in session.auto_table.seats for person in session.participants)
+
+
+def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) -> dict[str, str]:
+    """By name: what the Keeper says to somebody who has, did or rolled something the record does not know of."""
+    called, found = names(session), {}
+    for source in sources:
+        person = next(one for one in session.participants if one.actor_id == source.actor_id)
+        state = session.character_states.get(source.actor_id)
+        background = state.background_dossier.current.model_dump() if state and state.background_dossier else {}
+        carries = [*(state.inventory if state else []), *(weapon.name for weapon in (*person.character.weapons, *person.character.melee_weapons)),
+                   *(str(value) for value in background.values() if value), *auto_table.settled(session),
+                   *(f"{clue.title}。{clue.text}" for clue in session.scenario.clues if is_clue_known_to_investigator(clue, actor_id=source.actor_id))]
+        told = [event.text for event in session.timeline if event.actor_type in {ActorType.KEEPER, ActorType.NPC}
+                and (event.visibility_scope == "public" or source.actor_id in event.visible_to)]
+        if claim := unfounded(source.text, carries=carries, record=told):
+            found[called[source.actor_id]] = claim.answer
+    return found
+
+
 def scores(session: SessionState, actor_id: str) -> dict[str, int]:
     character = next(person.character for person in session.participants if person.actor_id == actor_id)
     state = session.character_states.get(actor_id)
@@ -150,17 +173,23 @@ def scores(session: SessionState, actor_id: str) -> dict[str, int]:
 
 
 def roll_choices(session: SessionState, source: AuthoritativeAction, *, searching: bool = True) -> dict[str, str]:
-    """What a declaration could sensibly be rolled on, by the label the model sees."""
+    """What a declaration could sensibly be rolled on, by the label the model sees.
+
+    Nobody rolls for an empty drawer, except where people play: to them, being asked for a roll would say “there is something here”."""
     own = scores(session, source.actor_id)
-    keys = [key for key in dict.fromkeys([*suggested_checks(source.text, own), *(key for key in _USUAL if key in own)])
-            if (key not in _TALK or own[key] >= _PRESENTABLE) and (searching or key not in _SEARCHING)]
+    fitting = suggested_checks(source.text, own)
+    keys = [key for key in dict.fromkeys([*fitting, *(key for key in _USUAL if key in own)])
+            if (key not in _TALK or own[key] >= _PRESENTABLE) and (searching or key not in _SEARCHING or key in fitting and not all_ai(session))]
     return {_ATTRIBUTES.get(name, name) if kind == "attribute" else name: key
             for key in keys for kind, _, name in (key.partition(":"),)}
 
 
-def _spoken(events: Sequence[SessionEvent], most: int, limit: int = 220) -> list[str]:
-    told = [event.text for event in events if event.event_type in _SPOKEN and event.is_authoritative
-            and event.structured_payload.get("type") not in BUSINESS]
+def _spoken(session: SessionState, events: Sequence[SessionEvent], most: int, limit: int = 220) -> list[str]:
+    """Players are quoted with their names, so that “门开了，里面是金库” from one of them never reads like the Keeper's own words."""
+    called = names(session)
+    told = [f"{called[event.actor_id]}：{event.text}" if event.actor_type == ActorType.INVESTIGATOR and event.actor_id in called
+            and not event.text.startswith(called[event.actor_id]) else event.text
+            for event in events if event.event_type in _SPOKEN and event.is_authoritative and event.structured_payload.get("type") not in BUSINESS]
     return [cut(text, limit) for text in told[-most:]]
 
 
@@ -230,7 +259,7 @@ def player_context(
         "people_here": [{"name": npc.name, "role": npc.role or ""} for npc in people],
         "can_go_to": [{"name": scene.title, "been_there": scene.scene_id in been} for scene in exits],
         "clues": [{"title": clue.title, "text": cut(texts.get(clue.clue_id, ""), 160)} for clue in clues][-8:],
-        "recently": _spoken([event for event in first.visible_events if event.event_id in shared], 7),
+        "recently": _spoken(session, [event for event in first.visible_events if event.event_id in shared], 7),
         "teammates_now": list(said_now),
         **({"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
            if (waited := auto_table.rounds_without_a_find(session)) >= 2 else {}),
@@ -362,7 +391,7 @@ def told_lately(session: SessionState, sources: Sequence[AuthoritativeAction], m
     now = {source.canonical_event_id for source in sources}
     seen = [event for event in session.timeline if event.event_id not in now and all(
         event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
-    return [for_model(text) for text in _spoken(seen, most)]
+    return [for_model(text) for text in _spoken(session, seen, most)]
 
 
 def _known(session: SessionState, sources: Sequence[AuthoritativeAction]) -> list[ScenarioClue]:
@@ -380,6 +409,7 @@ class Offers:
     entering: dict[str, ScenarioNPC]
     rolls: dict[str, dict[str, str]]  # by player name: label -> check
     frights: tuple[str, ...] = ()
+    claims: Mapping[str, str] = field(default_factory=dict)  # by player name: the answer to something that is not so
 
 
 def offers(
@@ -389,13 +419,15 @@ def offers(
     called, done = names(session), set(rolled)
     actors = {source.actor_id for source in sources}
     clues = {lead.clue.title: lead.clue for lead in auto_table.unseen(session) if actors & set(lead.here)}
+    claims = empty_claims(session, sources)
+    honest = "".join(source.text for source in sources if called[source.actor_id] not in claims)
     return Offers(
         clues=clues,
         ways={scene.title: scene for scene in auto_table.exits(session)} if public else {},
-        decisions={beat.title: beat.beat_id for beat in auto_table.decisions_here(session, "".join(source.text for source in sources)) if beat.beat_id not in refused},
+        decisions={beat.title: beat.beat_id for beat in auto_table.decisions_here(session, honest) if beat.beat_id not in refused},
         entering={npc.name: npc for npc in auto_table.may_enter(session)} if public else {},
         rolls={called[source.actor_id]: {} if source.action_id in done else roll_choices(session, source, searching=bool(clues)) for source in sources},
-        frights=tuple(frights),
+        frights=tuple(frights), claims=claims,
     )
 
 
@@ -469,7 +501,7 @@ def answer_context(session: SessionState, asked: Sequence[SessionEvent]) -> tupl
         "can_go_to": [scene.title for scene in known_exits(session, actor)],
         "known": [{"title": clue.title, "text": cut(clue.text, 120)} for clue in session.scenario.clues
                   if all(is_clue_known_to_investigator(clue, actor_id=one) for one in audience)][-8:],
-        "recently": [for_model(text) for text in _spoken(seen, 8)],
+        "recently": [for_model(text) for text in _spoken(session, seen, 8)],
         "card": {"name": called[actor], "occupation": character.occupation, "carries": (state.inventory if state else [])[:12],
                  "numbers": {_ATTRIBUTES.get(name, name): value for key, value in card.items() for name in (key.split(":", 1)[1],) if name in "".join(questions)
                              or _ATTRIBUTES.get(name, name) in "".join(questions)}},
@@ -663,7 +695,7 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
     known = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
     fair = runs(*allowed, session.scenario.hook, *(part for clue in known for part in (clue.title, clue.text)),
                 *(event.text for event in session.timeline if event.visibility_scope == "public"),
-                *(scene.summary for scene in session.scenario.scenes if scene.revealed),
+                *(scene.summary for scene in session.scenario.scenes if scene.revealed), *(scene.title for scene in auto_table.exits(session)),
                 *(npc.name + (npc.role or "") for npc in session.scenario.npcs), size=_TELLTALE)
     hidden = [clue for clue in session.scenario.clues if clue not in known]
     secret = runs(*(clue.text for clue in hidden), *(note for npc in session.scenario.npcs for note in npc.keeper_notes),

@@ -426,12 +426,14 @@ class AutoTableService:
         state = now.character_states.get(actor)
         near = [chance for chance in luck_spend_opportunities(now.authoritative_actions, actor_id=actor)
                 if chance.luck_cost <= _LUCK_PRICE and state and state.current_luck - chance.luck_cost >= _LUCK_KEPT]
-        if near and self._worth_it(session_id, near[-1].receipt):
+        if near and (not words.all_ai(now) or self._worth_it(session_id, near[-1].receipt)):
             self._quietly(lambda: self.sessions.spend_investigator_luck(session_id, InvestigatorLuckSpendRequest(
                 actor_id=actor, rule_check_receipt_action_id=near[-1].receipt.action_id, expected_state_version=now.state_version)))
 
     def _worth_it(self, session_id: str, receipt: AuthoritativeAction) -> bool:
-        """Luck does not grow back in one evening, so none goes into looking where nothing is."""
+        """Luck does not grow back in one evening, so none goes into looking where nothing is.
+
+        Only asked where no people play: from what an AI player pays for, they could tell where something is hidden."""
         asked = receipt.structured_action.get("source_player_action_id")
         for ids, ruling in self._rulings.get(session_id, {}).items():
             if asked in ids:
@@ -512,7 +514,10 @@ class AutoTableService:
             pace = "该查的差不多了，把眼前要做的选择摆到他们面前。"
         reminders = [*self._cues.get(session_id, []), *_cues(session)][-3:]
         context, schema = words.ruling_context(session, sources, offered, pace=pace, reminders=reminders)
-        ruling = self._ask(llm, "auto_ruling", "裁定这一轮的行动", context, schema, Ruling, _FAIR) or words.guess_ruling(session, sources, offered)
+        if all(words.names(session)[source.actor_id] in offered.claims for source in sources):
+            ruling = Ruling(rulings={})  # Nobody has done anything yet, so there is nothing for the model to rule on.
+        else:
+            ruling = self._ask(llm, "auto_ruling", "裁定这一轮的行动", context, schema, Ruling, _FAIR) or words.guess_ruling(session, sources, offered)
         if not still_on():
             return
         ruling = self._fair(session, sources, offered, ruling, lost=lost, way=way)
@@ -535,8 +540,12 @@ class AutoTableService:
     ) -> Ruling:
         """Hold the model to what it was offered, and to a few promises this table makes to its players."""
         called, taken, rulings = words.names(session), set(), {}
+        honest = [source for source in sources if called[source.actor_id] not in offered.claims]
+        if not honest:
+            return Ruling(rulings={called[source.actor_id]: ActionRuling() for source in sources}, claims=dict(offered.claims))
         decision = ruling.decision if ruling.decision in offered.decisions else ""
-        for source in sources:
+        rulings |= {name: ActionRuling() for name in offered.claims}
+        for source in honest:
             name = called[source.actor_id]
             one = ruling.rulings.get(name) or ActionRuling()
             finds = one.finds if one.finds in offered.clues and one.finds not in taken and not decision else ""
@@ -552,13 +561,13 @@ class AutoTableService:
         spare = [title for title in offered.clues if title not in taken]
         if spare and not taken and not decision:
             # Somebody searches the right place with nothing in particular in mind: a good roll has to be worth something.
-            searching = next((source for source in sources if words.is_search(offered, called[source.actor_id], rulings[called[source.actor_id]].roll)), None)
+            searching = next((source for source in honest if words.is_search(offered, called[source.actor_id], rulings[called[source.actor_id]].roll)), None)
             if searching:
                 finds = words.nearest(offered, spare, searching.text)
                 rulings[called[searching.actor_id]].finds = finds
                 taken.add(finds)
         if lost and not taken and spare and not decision:
-            first = called[sources[0].actor_id]
+            first = called[honest[0].actor_id]
             rulings[first] = ActionRuling(finds=words.nearest(offered, spare, "".join(source.text for source in sources)))
         goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways else "", ""
         table = session.auto_table
@@ -566,19 +575,24 @@ class AutoTableService:
         if goes_to and people and not words.agreed_to_go([source.text for source in people], goes_to):
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
-        everyone = table is not None and all(person.actor_id in table.seats for person in session.participants)
+        everyone = words.all_ai(session)
         # People may wander as long as they like. A table of nothing but AI players is led on, and not back and forth.
         if everyone and goes_to and auto_table.worn_out(session, offered.ways[goes_to]):
             goes_to, stays = way.title if way else "", "" if way else "大家想了想，那边已经没有什么可看的了，就留在这里。"
-        if everyone and lost and not decision and offered.decisions and not offered.clues and not goes_to:
-            decision = next(iter(offered.decisions))
+        if everyone and lost and not decision and offered.decisions and not offered.clues and (
+                not goes_to or auto_table.been_in(session, offered.ways[goes_to])):
+            # Everything is known and they keep walking to and fro: it is settled here, or where the best ending waits.
+            best = auto_table.next_decision(session)
+            here = next((title for title, beat in offered.decisions.items() if best and beat == best.beat_id), "")
+            if here or not (best and way):
+                decision = here or next(iter(offered.decisions))
         if everyone and not decision and not offered.clues and way and (lost or not goes_to and not offered.decisions):
             goes_to = way.title
         if decision:
             goes_to = ""
         other_way = goes_to != ruling.goes_to or decision != ruling.decision  # What was written does not lead there.
         told = {} if stays or other_way or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
-        return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "decision": decision, "results": told,
+        return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "decision": decision, "results": told, "claims": dict(offered.claims),
                                          "enters": ruling.enters if ruling.enters in offered.entering else "",
                                          "fright": ruling.fright if ruling.fright in offered.frights else "不用"})
 
@@ -590,6 +604,8 @@ class AutoTableService:
         told, finds = [], {}
         for source in sources:
             name, receipt = called[source.actor_id], receipts.get(source.action_id)
+            if name in ruling.claims:
+                continue
             payload = task_resolution_payload(receipt) if receipt else {}
             passed = bool(payload.get("success")) if receipt else None
             clue = clues.get(ruling.rulings[name].finds)
@@ -618,15 +634,16 @@ class AutoTableService:
         if not still_on():
             return
         audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to
-        allowed = [*(one.learns for one in told), *(source.text for source in sources),
-                   *(clue.title for clue, _, passed in finds.values() if passed is not False)]
-        facts = [*allowed, *before, *words.known_facts(session)]
+        # Not what the players said themselves: a good guess at a secret is neither confirmed nor denied.
+        allowed = [*(one.learns for one in told), *(clue.title for clue, _, passed in finds.values() if passed is not False)]
+        facts = [*allowed, *(source.text for source in sources), *before, *words.known_facts(session)]
 
         def safe(text: str) -> str:
             return words.alive(session, words.withhold(session, audience, text, allowed=allowed), allowed=facts)
         said = {one.name: words.cut(safe(texts.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline)) for one in told}
-        if len(told) > 1:
+        if len(sources) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
+        said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
         after = words.fresh(words.whole(after), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         if not ruling.goes_to and not ruling.decision:
             after = words.nothing_settled(after)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Any
 
@@ -13,7 +13,9 @@ from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
 from coc_runner.dnd.rules import SKILLS
+from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED
 from coc_runner.dnd.view import PlayerView, health, view_for
+from coc_runner.domain.table_claims import unfounded
 from coc_runner.domain.table_talk import wants_an_answer
 from coc_runner.toolbox.finding import find
 
@@ -38,6 +40,7 @@ class DndRuling(BaseModel):
     gives: str = ""
     rest: str = "不休息"
     ending: str = ""
+    claims: dict[str, str] = Field(default_factory=dict)  # What is said to whoever claimed something untrue. Never the model's to say.
     results: dict[str, str] = Field(default_factory=dict)
     after: str = ""
 
@@ -61,6 +64,23 @@ class Offers:
     endings: tuple[str, ...]
     fight: bool
     rests: tuple[str, ...] = ()
+    claims: Mapping[str, str] = field(default_factory=dict)  # by hero name: the answer to something that is not so
+
+
+def empty_claims(table: Table, deeds: Sequence[Deed]) -> dict[str, str]:
+    """By name: what the Dungeon Master says to somebody who has, did, rolled or casts something the record does not know of."""
+    found, heroes = {}, {hero.hero_id: hero for hero in table.heroes}
+    gained = [one.passed for scene in table.adventure.scenes for one in scene.checks if one.check_id in table.done_checks]
+    for deed in deeds:
+        hero = heroes[deed.hero_id]
+        own = {SPELLS_ALSO_CALLED.get(spell.name, spell.name) for spell in hero.spells}
+        carries = [*(one.name for one in (*hero.items, *hero.attacks, *hero.features)), *own, hero.story, hero.background, *gained]
+        told = [one.text for one in table.log if one.who not in heroes and one.kind != "talk" and (one.only is None or deed.hero_id in one.only)]
+        bag = "".join(carries)
+        if claim := unfounded(deed.text, carries=carries, record=told, spells=[name for name in (*SPELLS, *SPELLS_ALSO_CALLED)
+                                                                               if SPELLS_ALSO_CALLED.get(name, name) not in own and name not in bag]):
+            found.setdefault(hero.name, claim.answer)
+    return found
 
 
 def _object(properties: dict[str, Any]) -> dict[str, Any]:
