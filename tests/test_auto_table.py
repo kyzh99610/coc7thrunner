@@ -500,3 +500,8 @@ def test_a_telling_that_breaks_off_ends_with_its_last_whole_sentence() -> None:
     assert words.whole("边缘磨得很亮，说明 từng 被人拿在手里。") == "边缘磨得很亮，说明被人拿在手里。"
     assert words.whole("有人 recently 翻动过其中几本。") == "有人翻动过其中几本。"
     assert words.whole("门牌上写着 Café Müller。") == "门牌上写着 Café Müller。"
+
+
+def test_nothing_hangs_in_the_air_when_a_sentence_is_taken_out() -> None:
+    assert words.mended(["他深吸一口气，开口了：", "\n", "\n", "说完他看了一眼窗外。"]) == "他深吸一口气，开口了。\n说完他看了一眼窗外。"
+    assert words.mended([]) == "" and words.mended(["门开了。", "里面没有人。"]) == "门开了。里面没有人。"

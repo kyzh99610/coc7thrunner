@@ -488,6 +488,11 @@ def together(lines: Sequence[str], who: Iterable[str]) -> list[str]:
     return [f"{'、'.join(filter(None, names))}{rest}" for rest, names in sorted(shared.items(), key=lambda one: one[0] == NO_CHANGE)]
 
 
+def mended(parts: Iterable[str]) -> str:
+    """What is left after taking sentences out. “他开口了：” with nothing behind it gets a full stop."""
+    return "\n".join(filter(None, (_finished(line.strip()) for line in "".join(parts).split("\n"))))
+
+
 def withhold(session: SessionState, audience: Sequence[str], text: str, *, allowed: Iterable[str]) -> str:
     """Drop every sentence that gives away what these players have not earned. Nobody reads this text before they do."""
     known = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
@@ -500,5 +505,4 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
                   *(note for scene in session.scenario.scenes for note in scene.keeper_notes), size=_TELLTALE) - fair
     open_words = plain_text("".join(allowed))
     titles = [title for clue in hidden if len(title := plain_text(clue.title)) >= 4 and title not in open_words]
-    kept = [part for part in sentences(text) if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))]
-    return re.sub(r"\n{2,}", "\n", "".join(kept)).strip()
+    return mended([part for part in sentences(text) if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))])
