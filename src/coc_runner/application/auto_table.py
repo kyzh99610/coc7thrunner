@@ -598,7 +598,7 @@ class AutoTableService:
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
         said = ["" if called[source.actor_id] in offered.claims else words.own_way(source.text) for source in people]  # Being told that it is not so, nobody has agreed to go.
-        wanted = [words.where_to([text], offered.ways) or words.works_on(text, offered.ways) or words.to_bed(text, offered.ways) or words.shop_for(text, offered.ways, here=session.current_scene.summary) for text in said]
+        wanted = [words.heads_for(session, text, offered.ways) for text in said]
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
         near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
@@ -664,7 +664,8 @@ class AutoTableService:
             then["first"] = words.ON_THE_WAY.format(ruling.goes_to)
         if ruling.goes_to and (slipped := [one.name for one in told if one.missed]):
             then["cost"] = words.AT_A_COST.format("、".join(slipped), ruling.goes_to)
-        walking, called_npc = words.company(session, [source.text for source in sources]), {npc.npc_id: npc.name for npc in session.scenario.npcs}
+        # Whoever has just been talked at in vain does not come along.
+        walking, called_npc = words.company(session, [one.action.text for one in told if not one.missed]), {npc.npc_id: npc.name for npc in session.scenario.npcs}
         if newly := [called_npc[one] for one in walking if one not in (session.auto_table.along if session.auto_table else [])]:
             then["along"] = ALONG.format("、".join(newly))
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
@@ -718,19 +719,20 @@ class AutoTableService:
         if len(session.participants) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
-        after = words.fresh(words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
+        # “No, there is no gun on your sheet”, and then the shot rings through the hall.
+        after = words.fresh("" if ruling.claims else words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         if len(session.participants) > 1:
             after = words.to_all(after)
         if not ruling.goes_to and not ruling.decision:
             after = words.stays_put(session, words.nothing_settled(after))
         after = words.cut(safe(after), 200)
         after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
-        self._publish(session, sources, ruling, told=said, after=after, finds=finds)
+        self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
         self._rulings.pop(session_id, None)
 
     def _publish(
         self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,
-        finds: Mapping[str, tuple[ScenarioClue, AuthoritativeAction | None, bool | None]],
+        finds: Mapping[str, tuple[ScenarioClue, AuthoritativeAction | None, bool | None]], walking: Sequence[str],
     ) -> None:
         """Newcomers first, then what was found, then everything else, then the way out of here."""
         session_id, called = session.session_id, words.names(session)
@@ -761,7 +763,7 @@ class AutoTableService:
         elif body and not (comes_back and self._quietly(
                 lambda: self._narrate(session_id, body, ids, npc_outcome=comes_back, **scope))):
             self._narrate(session_id, body, ids, **scope)
-        self._walk_with(self._load(session_id), words.company(session, [source.text for source in sources]))
+        self._walk_with(self._load(session_id), walking)
         if ruling.goes_to:
             self._quietly(lambda: self._go(self._load(session_id), ruling.goes_to))
         if losses := words.FRIGHTS[ruling.fright]:

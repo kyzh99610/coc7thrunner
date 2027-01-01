@@ -200,8 +200,8 @@ _ELSEWHERE = re.compile("先别|别说|别提|不在|去[^，。]{1,8}找")
 def _could_walk_in(npc: ScenarioNPC, about: str, place: str) -> bool:
     called = {npc.name, npc.name[-3:] if len(npc.name) > 4 else npc.name}
     told = [part for part in re.split(r"[。！？；\n]", about) if any(name in part for name in called)]
-    if re.match("和[^，。]{2,20}是同一个人", "".join(npc.keeper_notes[:1])):
-        return False  # He is here already, under his other name.
+    if re.match("和[^，。]{2,20}是同一个人|故事开始前就死了", "".join(npc.keeper_notes[:1])):
+        return False  # He is here already, under his other name. Or she lies there, and is not introduced.
     if _GONE.search("".join([npc.role or "", *npc.keeper_notes[:1]])):
         return any(re.search("这里|这儿", part) and not _ELSEWHERE.search(part) for part in told)  # Whoever is missing is only found where the module says so.
     return any(not _ELSEWHERE.search(part) for part in told) or bool(_pairs(npc.role or "") & _pairs(place))

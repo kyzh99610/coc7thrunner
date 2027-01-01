@@ -178,7 +178,23 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
         hidden = [clue.title for clue in session.scenario.clues if not is_clue_known_to_investigator(clue, actor_id=source.actor_id)]
         if claim := unfounded(source.text, carries=carries, record=told, magic=False) or out_of_the_book(source.text, hidden, record=[*carries, *told, session.current_scene.summary]):
             found[called[source.actor_id]] = claim.answer
+        elif thing := not_at_hand(source.text, here=[session.current_scene.title, session.current_scene.summary, *carries, *told[-10:]],
+                                  elsewhere=[scene.summary for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id]):
+            found[called[source.actor_id]] = f"这里没看见{thing}。要去别处的话，先说去哪。"
     return found
+
+
+_AT_A_THING = re.compile("(?:(?:躲|藏|钻|爬)[在到进上]?|(?:打|撬|推|掀|翻)开|[往朝]|对着)(?:了|那[个座口扇]?)?([一-鿿]{2,5}?)(?:后面?|背后|里面?|下面?|上面?|旁边?|撒|扔|倒|喊|大喊|看看|一看|$|[，。！])")
+_ANYWHERE = re.compile("(?:门|窗户?|桌[子上]?|椅子?|柜子?|柜台|抽屉|床|沙发|灯|墙壁?|地[板上面]|楼梯|电话|电脑|冰箱|箱子?|盒子?|书架|镜子|垃圾桶|自己|对方|大家|[他她它]们?)$")
+
+
+def not_at_hand(text: str, *, here: Iterable[str], elsewhere: Iterable[str]) -> str:
+    """Hiding behind the container, when the container is in the warehouse and they are standing in the hall."""
+    here, elsewhere, told = "".join(here), list(elsewhere), _unquoted(text)
+    for found in _AT_A_THING.finditer(told):
+        if (thing := found[1]) not in here and (thing == "集装箱" or not _ANYWHERE.search(thing)) and any(thing in seen for seen in elsewhere) and not _GOES.search(told[:found.start()]):
+            return thing
+    return ""
 
 
 def scores(session: SessionState, actor_id: str) -> dict[str, int]:
@@ -573,7 +589,7 @@ _OFF_THE_MAP = re.compile("回家|回城|回国|回酒店|回宿舍|(?:去|回|�
 
 
 # A room has a name of its own. “Inside”, “over there” and “the door” could be anywhere.
-_A_PLACE = re.compile("^(?![看找问拿买吃玩做帮查]|[布结大]局)[^，。！？；“”的我你他她]{1,5}?(?:室|房|楼|院|馆|店|库|窖|塔|堂|园|洞|舍|厅|台|站|街|桥|林|河|湖|岸|船|村|镇|城|墓|井|矿|所|局|家|坊|铺|寺|庙|宫|祠|滩|宅|厂|校|寓|崖|谷|岛|港|山)")
+_A_PLACE = re.compile("^(?![看找问拿买吃玩做帮查]|[布结大]局)[^，。！？；“”的我你他她]{1,5}?(?:(?<=[酒网])吧|室|房|楼|院|馆|店|库|窖|塔|堂|园|洞|舍|厅|台|站|街|桥|林|河|湖|岸|船|村|镇|城|墓|井|矿|所|局|家|坊|铺|寺|庙|宫|祠|滩|宅|厂|校|寓|崖|谷|岛|港|山)")
 _ALIKE = ("医院诊所卫生院病房", "警察局派出所警局治安所", "墓地坟场墓园公墓", "公寓住处宿舍别墅家宅", "旅馆旅店酒店客栈", "酒馆酒吧酒店", "书店书屋书铺")
 
 
@@ -749,7 +765,7 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
 
     def sought(npc: ScenarioNPC) -> str:
         word = re.escape(called_by(npc, told))
-        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫住?)(?:了|着|一下)?{word}|^{word}[，,：:]", told) else ""
+        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫住?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸))|^{word}[，,：:]", told) else ""
     wanted = [(npc, word) for npc in session.scenario.npcs if (word := sought(npc))]
     return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
 
@@ -760,6 +776,28 @@ def missing_here(session: SessionState, text: str, goes_to: str = "") -> tuple[s
     where = where_to_find(session, *gone) if gone else ""
     there = next((f"{scene.title}{scene.summary}" for scene in session.scenario.scenes if scene.title == goes_to), "") if goes_to else ""
     return (gone[1], where) if gone and not (there and (where.endswith(f"在{goes_to}") or _short_name(gone[0].name) in there)) else ("", "")
+
+
+def within(text: str, ways: Mapping[str, ScenarioScene], *, here: str) -> str:
+    """“I go and ask around in a bar”: there is a street with bars in it."""
+    wanted = {word for part in _bound_for([text]) for word in _ANYBODY_FINDS.findall(part) if word not in here}
+    there = [title for title, scene in ways.items() if any(word in scene.summary for word in wanted)]
+    return there[0] if len(there) == 1 else ""
+
+
+def to_find(session: SessionState, text: str, ways: Iterable[str]) -> str:
+    """“I go and see the old fortune-teller” is a walk to wherever they know her to be."""
+    told = _from_here_on(_unquoted(text))
+    there = {place for npc in session.scenario.npcs if (word := re.escape(called_by(npc, told))) and re.search(f"去(?:找|见|问问?|拜访|看看?|请)(?:一?下)?{word}(?!的)", told)
+             and (place := whereabouts(session, npc)) in ways}
+    return there.pop() if len(there) == 1 else ""
+
+
+def heads_for(session: SessionState, text: str, ways: Mapping[str, ScenarioScene]) -> str:
+    """Where somebody is off to, however they put it: the place, what they mean to do there, what they need, or whom."""
+    here = f"{session.current_scene.title}{session.current_scene.summary}"
+    return (where_to([text], ways) or works_on(text, ways) or to_bed(text, ways) or shop_for(text, ways, here=session.current_scene.summary)
+            or within(text, ways, here=here) or to_find(session, text, ways))
 
 
 def already_here(text: str, here: str, ways: Iterable[str]) -> bool:
@@ -803,10 +841,14 @@ def asked_for(said: Iterable[str], waiting: Iterable[ScenarioNPC]) -> str:
     return next((npc.name for text in said for npc in waiting if (word := re.escape(called_by(npc, text))) and re.search(f"(?:问|找|喊|叫|跟|对|向|给|骗|诈|唬|吓唬?|威胁|劝|求)(?:了|着)?{word}|^{word}[，,：:]", text)), "")
 
 
+def whereabouts(session: SessionState, npc: ScenarioNPC) -> str:
+    runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
+    return next((scene.title for scene in auto_table.exits(session) if runtime and runtime.present_in_scene and scene.scene_id == runtime.active_scene_id), "")
+
+
 def where_to_find(session: SessionState, npc: ScenarioNPC, called: str) -> str:
     """What can be said about it: nobody knows more than the way to an open place."""
-    runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
-    place = next((scene.title for scene in auto_table.exits(session) if runtime and runtime.present_in_scene and scene.scene_id == runtime.active_scene_id), "")
+    place = whereabouts(session, npc)
     return f"{called}不在这里" + (f"，多半在{place}" if place else "")
 
 
@@ -883,6 +925,8 @@ def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = ""
         return f"{one.name}做得很利落，不过这里没有带出新的东西。"
     if goes_to and not one.roll:
         return f"{one.name}动身往{goes_to}去。"
+    if re.search("揣|顺走|拿走|塞进|装进|偷|搜刮|值钱", one.action.text) and not hears:
+        return f"{one.name}找了一圈，没有什么值得带走的。"
     if talks:
         return NO_ANSWER[turn % len(NO_ANSWER)].format(hears, one.name)
     return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"

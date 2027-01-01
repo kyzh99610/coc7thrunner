@@ -311,6 +311,43 @@ def test_back_to_the_inn_is_where_their_beds_are() -> None:
     assert not words.to_bed("我问他旅馆在哪", ways) and not words.to_bed("回旅馆睡觉", ["诊所"]) and not words.to_bed("我躺下休息一会儿", ways)
 
 
+def test_there_is_no_hiding_behind_what_stands_somewhere_else() -> None:
+    hall, rest = ["大厅", "门口摆着两只花瓶。"], ["仓库里停着一辆集装箱货车。", "山洞的洞口立着石碑，旁边有一扇铁门。"]
+    for said, thing in (("我躲在集装箱后面听他们说什么", "集装箱"), ("我往洞口撒一圈盐", "洞口"), ("我躲到花瓶后面", ""), ("我打开铁门", ""), ("我去仓库，躲在集装箱后面", ""), ("我躲到柱子后面", "")):
+        assert words.not_at_hand(said, here=hall, elsewhere=rest) == thing, said
+
+
+def test_to_the_bar_and_to_the_fortune_teller(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    way = auto_table.exits(now)[0]
+    way.summary, ways = "街边的酒吧还亮着灯。", {way.title: way}
+    assert words.heads_for(now, "我去酒吧找个人打听打听", ways) == way.title and not words.heads_for(now, "我问他酒吧在哪", ways)
+    npc = now.scenario.npcs[0]
+    runtime = now.canonical_state.npc_runtime[npc.npc_id]
+    runtime.present_in_scene, runtime.active_scene_id = True, way.scene_id
+    assert words.heads_for(now, f"我去找{npc.name}问清楚", ways) == way.title and not words.heads_for(now, f"我想问{npc.name}的下落", ways)
+
+
+def test_the_statue_of_somebody_is_not_somebody(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    npc = now.scenario.npcs[0]
+    now.canonical_state.npc_runtime[npc.npc_id].present_in_scene = False
+    assert words.not_here(now, f"我问{npc.name}昨晚的事") and not words.not_here(now, f"我给石碑和{npc.name}神像拍照")
+
+
+def test_no_shot_rings_out_of_a_gun_that_is_not_there(app) -> None:
+    table = Two(app, module="last_goodnight")
+    table.until_it_waits()
+    table.model.says = lambda key, context: "枪声在大厅里炸响。" if key == "after" else "窗外很安静。"
+    table.seat(0).press("/action", action_text="我掏出手枪开枪打他。")
+    table.seat(1).press("/action", action_text="我看看窗外。")
+    table.until_it_waits()
+    said = "".join(event.text for event in table.now.timeline if event.actor_type == ActorType.KEEPER)
+    assert "你手上没有枪" in said and "枪声" not in said
+
+
 def test_nobody_speaks_for_a_player() -> None:
     told = "阿婆不说话。\n林舟盯着卷帘门，喃喃自语：“那是去神社的路吧。”\n老陈说：“快走。”"
     assert words.nobody_speaks_for(["林舟", "江宁"], ["老陈"], told) == "阿婆不说话。\n老陈说：“快走。”"
@@ -345,7 +382,7 @@ def test_the_thing_in_the_cave_does_not_walk_into_the_shop_with_an_old_book(app)
     runtime = now.canonical_state.npc_runtime[npc.npc_id]
     npc.initial_scene_id = runtime.active_scene_id = None
     runtime.present_in_scene, clue.text = False, f"旧书上写着{npc.name}的事。"
-    for note, comes in (("想保住这家店。", True), ("不是人。吞吃声音。", False), ("和沈默是同一个人，眼下用沈默这个名字。", False)):
+    for note, comes in (("想保住这家店。", True), ("不是人。吞吃声音。", False), ("和沈默是同一个人，眼下用沈默这个名字。", False), ("故事开始前就死了。", False)):
         npc.keeper_notes = [note]
         assert (npc in auto_table.may_enter(now)) is comes, note
     npc.keeper_notes, scene.summary = ["不是人。吞吃声音。"], f"{npc.name}就在屋子中央。"
