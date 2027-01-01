@@ -83,10 +83,12 @@ def _from_file(request_id: str) -> str:
         <p class="helper">在主持台的“剧本”里可以把剧本存成文件，带到别的电脑上玩。</p></details>"""
 
 
-def render_dm_lobby(table: Table, codes: Mapping[str, str]) -> str:
+def render_dm_lobby(table: Table, codes: Mapping[str, str], *, switch: str = "") -> str:
+    """``switch``: who the local AI sits in for. It comes first, because it changes who has to be invited and who reads the story."""
     forms = desk_forms(table.table_id, table.version)
+    auto = table.auto
     seats = [(hero.hero_id, hero.name if hero.made else hero.player or hero.name, f"{hero.people} {hero.calling} {hero.level} 级" if hero.made else "还在做人物卡")
-             for hero in table.heroes]
+             for hero in table.heroes if not auto or hero.hero_id not in auto.seats]
     cards = "".join(
         f'<article class="list-card"><div class="list-head"><h3>{e(hero.name)}</h3>{tag("做好了", "success") if hero.made else tag("还没做好", "warn")}</div>'
         + (f"<p>{e(hero.people)} {e(hero.calling)} {hero.level} 级 · 生命 {hero.max_hp} · 护甲 {hero.ac}</p>{lines(hero.look)}" if hero.made else "<p>等玩家在自己的页面上做，你也可以代做。</p>")
@@ -100,15 +102,18 @@ def render_dm_lobby(table: Table, codes: Mapping[str, str]) -> str:
     ready = any(hero.made for hero in table.heroes)
     waiting = [hero.name for hero in table.heroes if not hero.made]
     note = f"还没做好人物卡的：{'、'.join(waiting)}。开场后他们也能接着做。" if waiting and ready else "" if ready else "至少要有一张做好的人物卡。"
+    read = ("<p class=\"helper\">AI 来主持，剧本就不用看了，看了会剧透。</p>" if auto and auto.dm else
+            f'<div class="toolbar"><a class="button-link secondary" href="{e(table_path(table.table_id, "adventure"))}">打开剧本</a></div>')
     start = forms("start", "", "开场", look="large", css="toolbar") if ready else ""
     return f"""
       <section class="page-head"><h1>{e(table.title)}</h1><p>{e(dict(EDITIONS)[table.edition])} · {len(table.heroes)} 位玩家</p></section>
+      {switch}
       <ol class="lobby-steps">
-        <li class="surface" id="lobby-invite"><h2>请玩家入座</h2>{render_invites(table.table_id, seats, codes)}</li>
+        {f'<li class="surface" id="lobby-invite"><h2>请玩家入座</h2>{render_invites(table.table_id, seats, codes)}</li>' if seats else ""}
         <li class="surface" id="lobby-cards"><h2>等人物卡</h2><div class="surface-grid">{cards}</div>{imported}
           {forms("seat-add", '<label>加一位玩家<input name="player" maxlength="40" required autocomplete="off" /></label>', "加座位", css="form-line", look="secondary") if len(table.heroes) < MAX_HEROES else ""}</li>
-        <li class="surface" id="lobby-prepare"><h2>翻一遍剧本</h2>{lines(table.adventure.hook)}
-          <div class="toolbar"><a class="button-link secondary" href="{e(table_path(table.table_id, "adventure"))}">打开剧本</a></div></li>
+        <li class="surface" id="lobby-prepare"><h2>{"今晚的故事" if auto and auto.dm else "翻一遍剧本"}</h2>{lines(table.adventure.hook)}
+          {read}</li>
         <li class="surface" id="lobby-start"><h2>人到齐了就开场</h2>{f"<p>{e(note)}</p>" if note else ""}
           <p class="helper">开场后会把第一个场景念给大家听。</p>{start}</li>
       </ol>

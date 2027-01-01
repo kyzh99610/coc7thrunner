@@ -165,7 +165,7 @@ def _desk(request: Request, table: Table, *, problem: str = "", rolled: Sequence
     if table.status == "lobby":
         access = request.app.state.session_role_access
         codes = {hero.hero_id: access.code_for(table.table_id, hero.hero_id) for hero in table.heroes}
-        body = render_dm_lobby(table, codes) + switch
+        body = render_dm_lobby(table, codes, switch=switch)
     else:
         body = (switch if table.auto else "") + render_desk_body(table, undo=_service(request).last_step(table), rolled=rolled, found=kept_help(table, llm) if llm.enabled else None) + ("" if table.auto else switch)
     return _shell(table.title, dm_sidebar(table, "desk"), _problem(problem) + body, live=live_with_ai(desk_live(table), table, runner), status_code=409 if problem else 200)
