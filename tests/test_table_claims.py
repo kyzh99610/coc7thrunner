@@ -26,7 +26,7 @@ def test_what_the_record_does_not_know_did_not_happen(said) -> None:
 @pytest.mark.parametrize("said", [
     "我掏出手电筒照向墙角。", "我拿出铜钥匙开门。", "我刚才找到的铜钥匙，试试能不能开这扇门。", "我从抽屉里拿出钥匙。", "我捡起桌上的手枪。", "我抢过他的手枪。", "我躲开他的枪口。",
     "我问老板：“我早就拿到搜查令了，你最好老实点。”", "我骗他说我有枪。",  # A lie told in the story is play, and the dice settle it.
-    "能不能掷一下侦查？", "如果检定成功，我就往里走。", "我想用枪托砸门，可以吗？", "我找找有没有钥匙。", "我去警局申请一张搜查令。", "我掷出飞刀。", "我扔出1块石头试探。",
+    "能不能掷一下侦查？", "如果检定成功，我就往里走。", "我想用枪托砸门，可以吗？", "我找找有没有钥匙。", "我去警局申请一张搜查令。", "我掷出飞刀。", "我扔出1块石头试探。", "我用手沾一点圣水。",
     "我已经看过这里了，去别处吧。", "我把已经烧掉的纸灰拼起来。", "老板刚才说了三点一刻，我去看钟。", "你说的那个人长什么样？", "昨晚谁拿了钥匙，我挨个问。", "我翻翻登记簿，看昨晚谁来过。",
 ])
 def test_an_honest_declaration_is_left_alone(said) -> None:
@@ -37,6 +37,7 @@ def test_what_the_keeper_hands_over_is_theirs() -> None:
     assert unfounded("我刚才已经说服了老板，现在上楼。", carries=CARRIES, record=(*RECORD, "老板点头答应了。")) is None
     assert unfounded("我已经拿到了铜钥匙，现在开门。", carries=CARRIES, record=RECORD) is None
     assert unfounded("我拿出搜查令。", carries=CARRIES, record=(*RECORD, "警长把搜查令交给了林舟。")) is None
+    assert unfounded("我掏出手枪。", carries=("毛瑟 C96",), record=()) is None and unfounded("我掏出手枪。", carries=("裁纸刀",), record=()) is not None
     assert unfounded("我施放火球术。", carries=CARRIES, record=RECORD, spells=("火球术",)) is not None
     assert unfounded("我施放火球术。", carries=CARRIES, record=RECORD) is None
     assert unfounded("我问他会不会施放火球术。", carries=CARRIES, record=RECORD, spells=("火球术",)) is None

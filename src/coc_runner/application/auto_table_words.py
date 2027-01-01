@@ -151,7 +151,7 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
         person = next(one for one in session.participants if one.actor_id == source.actor_id)
         state = session.character_states.get(source.actor_id)
         background = state.background_dossier.current.model_dump() if state and state.background_dossier else {}
-        carries = [*(state.inventory if state else []), *(weapon.name for weapon in (*person.character.weapons, *person.character.melee_weapons)),
+        carries = [*(state.inventory if state else []), *(f"{weapon.name}，枪" for weapon in person.character.weapons), *(weapon.name for weapon in person.character.melee_weapons),
                    *(str(value) for value in background.values() if value), *auto_table.settled(session),
                    *(f"{clue.title}。{clue.text}" for clue in session.scenario.clues if is_clue_known_to_investigator(clue, actor_id=source.actor_id))]
         told = [event.text for event in session.timeline if event.actor_type in {ActorType.KEEPER, ActorType.NPC}

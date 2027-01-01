@@ -12,7 +12,7 @@ _GUNS = "手枪|左轮|步枪|猎枪|霰弹枪|冲锋枪|机关枪|机枪|枪"
 _WEIGHTY = re.compile(f"万能钥匙|钥匙|{_GUNS}|炸药|雷管|手雷|手榴弹|炸弹|燃烧瓶|汽油|搜查令|逮捕令|拘捕令|逮捕证|委任状|授权书|介绍信|通行证|警徽|警官证|证件|密码"
                       "|护身符|圣水|解药|毒药|血清|治疗药水|药水|法术?卷轴|卷轴|魔杖|魔法剑|支票")
 # Out of nowhere, or out of one's own pocket. “从抽屉里拿出钥匙” is somebody trying a drawer.
-_SHOWS = re.compile(f"(?:掏出|亮出|拔出|抽出|摸出|拿出|取出|出示|递上|递给|举起|举着|拿着|握着|端起|用|喝下|喝掉|喝|点燃|扔出|念出|展开)[^，。！？；]{{0,10}}?({_WEIGHTY.pattern})")
+_SHOWS = re.compile(f"(?:掏出|亮出|拔出|抽出|摸出|拿出|取出|出示|递上|递给|举起|举着|拿着|握着|端起|用(?!手(?![枪雷榴])|布|勺|杯|瓶)|喝下|喝掉|喝|点燃|扔出|念出|展开)[^，。！？；]{{0,10}}?({_WEIGHTY.pattern})")
 _ELSEWHERE = re.compile("从(?![^，。]{0,4}(?:口袋|兜|怀|身上|腰|袖|背包|挎包|手提包|行囊|靴|衣))[^，。]{1,14}(?:里|中|上|下|旁|手里|那里|那儿)")
 _BORROWED = re.compile(f"(?:他|她|它|对方|别人|[桌墙地柜架箱]子?上|[桌墙地柜架箱]子?里)[^，。]{{0,4}}的?(?:{_WEIGHTY.pattern})")
 _ALREADY = "早就|早已|已经|之前|先前|事先|提前|昨天|昨晚|昨夜|前天|上次|上回|刚才|刚刚"
@@ -60,7 +60,7 @@ def _on_record(what: str, bag: str, known: str) -> bool:
 
 def _in_hand(thing: str, bag: str, known: str) -> bool:
     """On the sheet, in a clue they have, or handed over in the story. That a key hangs behind the counter puts it in nobody's pocket."""
-    names = f"(?:{_GUNS})" if re.fullmatch(_GUNS, thing) else re.escape(thing)
+    names = f"(?:{_GUNS}|毛瑟|勃朗宁|柯尔特|鲁格|汤姆逊|汤普森)" if re.fullmatch(_GUNS, thing) else re.escape(thing)
     return bool(re.search(names, bag)) or any(
         re.search(names, part) and re.search(_GOT, part) for part in re.split(r"[。！？\n]", known))
 
