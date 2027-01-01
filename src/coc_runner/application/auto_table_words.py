@@ -742,7 +742,7 @@ _TRADES = re.compile("[院校馆社所局镇村族船队警店会]长|姐姐|妹
 def called_by(npc: Any, text: str) -> str:
     """What this person is called in what somebody says: their name, or their trade."""
     role = npc.role or ""
-    return next((word for word in (npc.name, _short_name(npc.name), *_TRADES.findall(text)) if word in text and word in f"{npc.name}，{role}"), "")
+    return next((word for word in (npc.name, _short_name(npc.name), *_also_called(npc.name), *_TRADES.findall(text)) if word in text and word in f"{npc.name}，{role}"), "")
 
 
 def listener(session: SessionState, text: str) -> str:
@@ -791,6 +791,9 @@ def missing_here(session: SessionState, text: str, goes_to: str = "") -> tuple[s
     """What the one they turn to is called, and where he is, unless that is where they are going."""
     gone = not_here(session, text)
     where = where_to_find(session, *gone) if gone else ""
+    runtime = session.canonical_state.npc_runtime.get(gone[0].npc_id) if gone and session.canonical_state else None
+    if goes_to and runtime and any(scene.title == goes_to and scene.scene_id == runtime.active_scene_id for scene in session.scenario.scenes):
+        return "", ""
     there = next((f"{scene.title}{scene.summary}" for scene in session.scenario.scenes if scene.title == goes_to), "") if goes_to else ""
     return (gone[1], where) if gone and not (there and (where.endswith(f"在{goes_to}") or _short_name(gone[0].name) in there)) else ("", "")
 
@@ -846,6 +849,14 @@ def stays_put(session: SessionState, text: str) -> str:
     arrives = re.compile(f"(?:走到|来到|到了|转身去|赶到|走进|回到|跑到|赶往|前往|去了|[跟随]着[^，。“”]{{1,6}}[来去到]|[往朝向])[^，。“”]{{0,6}}(?:{'|'.join(map(re.escape, others))})")
     return mended(part for part in sentences(text) if not ((found := arrives.search(open_part := _unquoted(part)) or leaves.search(open_part))
                   and not re.search("想|要|打算|准备|提议|商量|[没不别]|等|再|能", re.split("[，。]", open_part[:found.start()])[-1])))
+
+
+def not_so(denied: Iterable[str], text: str) -> str:
+    """Somebody has just been told that they have no such spell. Then nobody sees the book float down to them either."""
+    denied = list(denied)
+    claimed = runs(*denied, size=3)
+    armed = any("枪" in one for one in denied)
+    return mended(part for part in sentences(text) if not (runs(part, size=3) & claimed or armed and re.search("枪声|开枪|枪口|子弹", part))) if denied else text
 
 
 def has_to_do_with(clue: ScenarioClue, npc: ScenarioNPC, called: str) -> bool:
@@ -1033,6 +1044,12 @@ def known_facts(session: SessionState) -> list[str]:
             *(clue.text for clue in session.scenario.clues), *(beat.title for beat in session.scenario.beats)]
 
 
+def _also_called(name: str) -> list[str]:
+    """文森特·莫雷诺 is Moreno to some, and 柚木千鹤 is 千鹤 to her friends."""
+    last = re.sub("(?:先生|太太|夫人|女士|小姐|医生|博士|教授|警官|警探|神父|老板|老师)$", "", re.split("[·・•]", name)[-1])
+    return [word for word in (last, last[-2:] if re.fullmatch("[一-鿿]{3,5}", last) and last == name else "") if len(word) >= 2]
+
+
 def _short_name(name: str) -> str:
     """“维尔德先生” is also just “维尔德”, “卢修斯·莫里哀” just “卢修斯”."""
     short = re.split("[·・•]", re.sub("(?:先生|太太|夫人|女士|小姐|医生|教授|警官|神父|老板|老师)$", "", name))[0]
@@ -1054,7 +1071,7 @@ def in_nobodys_mouth(others: Iterable[str], text: str, name: str, *, learns: str
     ``others``: everybody in the story who may open their mouth."""
     people = "|".join(map(re.escape, {called for other in others for called in (other, _short_name(other))} | {"对方"}))
     name = next((one for one in (name, _short_name(name)) if one in text), name)
-    speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:{people}|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
+    speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:(?<![跟对向朝冲和与])(?:{people})|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
     goes_on = re.compile("^([他她])([^“”。！？]{0,40})[：:，]“(.+)”。?$")  # “林舟凑近照片。她指着照片道：“……””
     kept: list[str] = []
     for part in sentences(text):

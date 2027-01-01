@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, led_astray, left_unanswered, nobody_speaks_for, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, to_all, together, told_by_keeper, where_to, whole, works_on
+from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, to_all, together, told_by_keeper, where_to, whole, works_on
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -363,7 +363,7 @@ class DndAutoService:
                 answer = DndTelling(results={**(answer.results if answer else {}), **better}, after=answer.after if answer else again.after if again else "")
         if not still_on():
             return
-        text = "\n".join([*(f"{name}，{said}" for name, said in ruling.claims.items()), *filter(None, [_spoken(table, told, answer, then)])])
+        text = "\n".join([*(f"{name}，{said}" for name, said in ruling.claims.items()), *filter(None, [_spoken(table, told, answer, then, [deed.text for deed in batch for hero in table.heroes if hero.hero_id == deed.hero_id and hero.name in ruling.claims])])])
         listeners = [deed.hero_id for deed in batch] if batch[0].private else []
         moved = bool(found or fighting or reward or ending or scene and scene.scene_id not in table.visited)
 
@@ -567,7 +567,7 @@ def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
         told_by_keeper(whole(results.get(one.name, "")), one.name, cast), does=one.does, before=before, learns=learns, theirs=theirs), one.name, learns=learns))
 
 
-def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:
+def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str], denied: Sequence[str] = ()) -> str:
     """What the players hear: every result, nothing they have not earned, and all of what they have.
 
     A player's own guess does not open anything: it is neither confirmed nor denied."""
@@ -576,13 +576,14 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
     lines = []
     for one in told:
         text = cut(words.withhold(table, nothing_handed_over(_news(table, one, answer.results), has=has), allowed=open_words), 320) if answer else ""
+        text = not_so(denied, text)
         if len(table.heroes) > 1:
             text = by_name(text, one.name)
         if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
             text = f"{text}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
         lines.append(text or words.plain_result(one, len(table.log), goes_to=then.get("goes_to", "")))
     before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
-    after = fresh(whole(answer.after), does="".join(one.does for one in told), before=before) if answer else ""
+    after = fresh(whole(answer.after), does="".join(one.does for one in told), before=before) if answer and not denied else ""
     after = nobody_speaks_for([hero.name for hero in table.heroes], [each.name for each in table.adventure.people], after)
     if len(table.heroes) > 1:
         after = to_all(after)

@@ -712,11 +712,13 @@ class AutoTableService:
 
         def safe(text: str) -> str:
             return words.alive(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts)
+        denied = [source.text for source in sources if called[source.actor_id] in ruling.claims]
         gone = {one.name: words.missing_here(session, one.action.text, ruling.goes_to) for one in told}
 
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
             text = words.meets_them(session, text, ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
+            text = words.not_so(denied, text)
             # Somebody else has answered in his name, or nobody says that he is not there.
             return "" if who and not one.learns and "不在" not in text else text
         said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays) for one in told}

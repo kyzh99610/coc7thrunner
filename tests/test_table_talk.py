@@ -493,6 +493,18 @@ def test_one_good_roll_is_no_confession(app) -> None:
         assert told in words.withhold(now, everybody, told, allowed=[told])
 
 
+def test_what_was_refused_does_not_happen_to_the_others_either() -> None:
+    told = "火把照亮了岩壁。老陈看见法师之手托着书飘下来。枪声在远处响起。"
+    assert words.not_so(["我用法师之手把书够下来"], told) == "火把照亮了岩壁。枪声在远处响起。"
+    assert words.not_so(["我掏出冲锋枪扫射"], told) == "火把照亮了岩壁。老陈看见法师之手托着书飘下来。" and words.not_so([], told) == told
+
+
+def test_people_go_by_more_than_one_name() -> None:
+    assert words._also_called("柚原千代") == ["柚原千代", "千代"] and words._also_called("托马斯·雷诺警探") == ["雷诺"] and words._also_called("老陈") == ["老陈"]
+    assert words.in_nobodys_mouth(["老陈"], "林舟笑着跟老陈套近乎：“您写得真好。”", "林舟", learns="") == ""
+    assert "快走" in words.in_nobodys_mouth(["老陈"], "林舟问老陈，老陈说：“快走。”", "林舟", learns="")
+
+
 def test_she_who_looks_away_is_not_the_one_who_asked() -> None:
     assert words.by_name("她避开江宁的目光，转身走了。", "江宁", hears="沈莲") == "沈莲避开江宁的目光，转身走了。"
     assert words.by_name("她支吾道：“我不清楚。”", "江宁") == "对方支吾道：“我不清楚。”" and words.by_name("她翻开账本。", "江宁") == "江宁翻开账本。"

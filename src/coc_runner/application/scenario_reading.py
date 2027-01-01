@@ -6,7 +6,7 @@ draft has to have and how long it may be is decided here. Nothing is played from
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 import re
 from typing import Any
 
@@ -436,11 +436,9 @@ class ScenarioReader(Reader):
             seen, hidden = _public(person.looks or person.role)
             seen = without_name(seen, person.name)
             hidden = person.role if person.looks else hidden
-            if mask := next((other.name for other in self._people.values() if other is not person and goes_by(
-                    person.name, other.name, [person.role, *person.wants, *person.wont], [other.role, *other.wants, *other.wont], self._book)), ""):
-                person = replace(person, place="")
-                hidden = joined([f"和{mask}是同一个人，眼下用{mask}这个名字。身份揭开以前，别让他以{person.name}的名字出场。", hidden], 300)
-            about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
+            mask = next((other.name for other in self._people.values() if other is not person and goes_by(
+                    person.name, other.name, [person.role, *person.wants, *person.wont], [other.role, *other.wants, *other.wont], self._book)), "")
+            about = f"和{mask}是同一个人，眼下用{mask}这个名字。身份揭开以前，别让他以{person.name}的名字出场。" if mask else {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
                            "initial_scene": None if about or not seen or not person.what and _MONSTROUS.search(person.name + person.role) else seen_at(person.name, [(scene["key"], scene["summary"]) for scene in scenes]) or homes.get(find_name(person.place, homes) if person.place else "")})
