@@ -272,12 +272,12 @@ def _time_to_end(session: SessionState) -> auto_table.Finale | None:
 
 
 _SAID_BEFORE = "上一遍写给{}的，都是 recently 里讲过的话。这次写这一手带来的新变化：对方换了什么态度、松了什么口，或者为什么还是不肯。"
-_LAST_CALL = "故事快走到头了。收尾之前还有一轮：还想做什么、问什么、跟谁说句话，现在来。"
+LAST_CALL = "故事快走到头了。收尾之前还有一轮：还想做什么、问什么、跟谁说句话，现在来。"
 
 
 def _last_called(session: SessionState) -> datetime | None:
     """When the people at this table were told that it is about to be over."""
-    return next((event.created_at for event in reversed(session.timeline) if event.actor_type == ActorType.KEEPER and event.text == _LAST_CALL), None)
+    return next((event.created_at for event in reversed(session.timeline) if event.actor_type == ActorType.KEEPER and event.text == LAST_CALL), None)
 
 
 @dataclass(slots=True)
@@ -491,7 +491,7 @@ class AutoTableService:
         self._narrate(session.session_id, "\n".join(said) or "故事开始了。", [])
 
     def _last(self, session: SessionState, _: Next) -> None:
-        self._narrate(session.session_id, _LAST_CALL, [])
+        self._narrate(session.session_id, LAST_CALL, [])
 
     def _meet(self, session: SessionState, step: Next) -> None:
         self._introduce(session, step.item)

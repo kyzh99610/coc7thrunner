@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
-from coc_runner.application.auto_table import WAITING, Kind, Next
+from coc_runner.application.auto_table import LAST_CALL, WAITING, Kind, Next
 from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_handed_over, nothing_settled, same_again, together, told_by_keeper, where_to, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
@@ -325,6 +325,9 @@ class DndAutoService:
         scene, auto = offered.ways.get(ruling.goes_to), table.auto or Sitting()
         fighting, reward = ruling.fight == words.YES and offered.fight, offered.rewards.get(ruling.gives)
         ending = next((one for one in table.adventure.endings if one.title == ruling.ending and one.title in offered.endings), None)
+        last_call = ending is not None and not all_ai(table) and not _last_called(table)
+        if last_call:
+            ending = None  # People get a word first: somebody always wants to look into the chest.
         then = {**({"goes_to": scene.title} if scene else {}), **({"stays": ruling.stays} if ruling.stays else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {}),
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
@@ -347,6 +350,8 @@ class DndAutoService:
             play.narrate(text, only=listeners, answers=[deed.deed_id for deed in batch])
             if reward:
                 play.give_reward(reward.reward_id, "")
+            if last_call and not fighting and not scene:
+                play.narrate(LAST_CALL)
             if ending:
                 play.finish(ending.title, ending.text)
                 return
@@ -479,6 +484,8 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
     if goes_to and people and not agreed_to_go(people, goes_to):
         goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
     ending = ruling.ending if ruling.ending in offered.endings else ""
+    if people and offered.endings and not ending and not fighting and not goes_to and _last_called(table):
+        ending = _likeliest(table, offered)
     quiet = table.auto.quiet if table.auto else 0
     late = quiet >= 2 * _patience(table) + _TRIES  # A lock that has held this long is no reason to stay.
     if quiet >= 2 * _patience(table) and not (fighting or goes_to or ending or not late and any(one.finds for one in rulings.values())) and not batch[0].private:
@@ -492,11 +499,22 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         elif offered.fight:
             fighting, rulings = True, dict.fromkeys(rulings, HeroRuling())
         elif offered.endings:
-            lately = runs(*(one.text for one in table.log[-40:] if one.only is None), size=2)
-            ending = max(offered.endings, key=lambda title: len(lately & runs(*(one.text for one in table.adventure.endings if one.title == title), size=2)))
+            ending = _likeliest(table, offered)
     rulings |= {name: HeroRuling() for name in claims}
     return ruling.model_copy(update={"rulings": rulings, "claims": dict(claims), "goes_to": goes_to, "stays": stays, "results": {} if stays else ruling.results, "fight": words.YES if fighting else "否",
                                      "gives": ruling.gives if ruling.gives in offered.rewards else "", "rest": ruling.rest if ruling.rest in offered.rests else "不休息", "ending": ending})
+
+
+def _last_called(table: Table) -> bool:
+    """Whether the people here know already that it is about to be over."""
+    places = [at for at, one in enumerate(table.log) if one.kind == "scene"]
+    return any(one.text == LAST_CALL for one in table.log[places[-1] if places else 0:])
+
+
+def _likeliest(table: Table, offered: Offers) -> str:
+    """The ending that speaks most of what has just been going on."""
+    lately = runs(*(one.text for one in table.log[-40:] if one.only is None), size=2)
+    return max(offered.endings, key=lambda title: len(lately & runs(*(one.text for one in table.adventure.endings if one.title == title), size=2)))
 
 
 def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:

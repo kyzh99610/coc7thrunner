@@ -200,6 +200,22 @@ def test_bluffing_the_dungeon_master_gets_a_hero_nowhere(tables) -> None:
     assert len(model.asked) == asked and table.done_checks == done and not table.fight
 
 
+def test_people_are_told_before_the_curtain_falls(tables) -> None:
+    """The model takes the ending as soon as it may. Whoever sits at the table still gets a word in."""
+    cellar = Adventure(title="地窖", endings=[Ending(title="出来了", text="天亮了。")], scenes=[Scene(scene_id="a", title="地窖", read_aloud="空空的地窖。")])
+    table = tables.create(adventure=cellar, title="", players=["甲", "乙"], ready=True, level=1)
+    auto, table_id, me = DndAutoService(tables), table.table_id, table.heroes[0].hero_id
+    auto.seat(table_id, dm=True, seats=[table.heroes[1].hero_id])
+    tables.change(table_id, lambda play: play.start(), label="开场")
+    model = StandIn(3, picks=lambda key, choices: choices[-1] if key == "ending" else {"roll": words.NO_ROLL, "fight": "否", "rest": "不休息"}.get(key))
+    for text, over in (("我搜搜墙角。", False), ("我敲敲墙。", True)):
+        assert _play(auto, table_id, model)[-1] == Kind.PLAYERS
+        tables.change(table_id, lambda play, text=text: play.declare(me, text), label="说话")
+        _play(auto, table_id, model)
+        now = tables.table(table_id)
+        assert (now.status == "ended") is over and sum("收尾之前还有一轮" in one.text for one in now.log) == 1
+
+
 def test_a_dead_end_halfway_through_is_not_the_end_of_the_story() -> None:
     def scene(name: str, *ways: str) -> Scene:
         return Scene(scene_id=name, title=name, read_aloud="。", exits=[Exit(to=one) for one in ways])
