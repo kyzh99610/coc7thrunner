@@ -119,6 +119,8 @@ GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），
 - `application/auto_table.py`：`next_step` 只看存档就能说出下一步该做什么，`advance` 做这一步。每一步都走主持人和玩家平时用的那些操作，所以规则、权限和版本号一样不少。
 - `application/auto_table_words.py`：模型能看到什么、能从哪些选项里挑、它写的话怎么收拾。玩家的那一份只用投影过的页面数据。
 - `application/scenario_reading.py` 和 `adventure_reading.py`：把一本现成的剧本分段读，再分步理成草稿；`reading_notes.py` 是两边共用的，`reading_room.py` 在后台跑。模型只填表，地点怎么连、核心线索够不够两条路、敌人太多怎么减，都由程序来定。
+- `domain/company.py`：玩家叫上剧本里的人一起走，或者让他留下。克苏鲁的桌子用换地点时的“同行人物”把他带过去，龙与地下城的桌子记在 `auto.along` 里。
+- `domain/off_limits.py` 和 `prompts/local_llm/always_system_prompt.txt`：不写未满十八岁的人带性意味的内容。后者接在每一份系统提示词后面，前者再把模型写的过一遍；新加的提示词不用自己写这条。
 - `domain/table_claims.py`：玩家说“我早就拿到了”“我骰了大成功”，拿人物卡、已有线索和主持人讲过的话来对，对不上的不交给模型，直接回一句。引号里的话不管，那是说给剧情里的人听的。回答不能透露那样东西到底有没有。 行动里夹带的结果（“门自己开了”“上面写着凶手的名字”）由 `only_tried` 剥掉，模型只读得到他动手的那一半；模型写“老板交出钥匙”而剧本和人物卡里都没有这把钥匙，由 `without_gifts` 删掉。
 - `application/auto_table_runner.py`：主持人电脑上的线程，每张桌子一条。给玩家设备用的入口没有它。
 
