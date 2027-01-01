@@ -163,6 +163,13 @@ def test_who_has_agreed_to_go(said, goes) -> None:
     assert words.agreed_to_go(said, "阁楼") is goes
 
 
+def test_where_people_say_they_are_going() -> None:
+    ways = ("旅店账房", "旅店后院的传声管", "封死的地窖门")
+    said = {"我去封死的地窖门。": ways[2], "走，去后院看看。": ways[1], "我回账房再翻翻账本。": ways[0], "我下到地窖去。": ways[2],
+            "我去旅店转转。": "", "我先不去账房。": "", "我翻翻柜台。": "", "我去问问老板。": "", "账房的账本上写了什么？": ""}
+    assert {text: words.where_to([text], ways) for text in said} == said
+
+
 # --- what a small model gets wrong -----------------------------------------------------------------------------------
 
 def _turn(does: str, says: str = "", goes_to: str = "") -> str:

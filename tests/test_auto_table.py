@@ -590,6 +590,59 @@ def test_bluffing_the_keeper_gets_a_player_nowhere(app) -> None:
         assert len(auto_table.unseen(now)) == found and now.status == SessionStatus.ACTIVE and not now.progress_state.completed_beats
 
 
+def test_the_keeper_never_reads_how_a_player_says_it_went(app) -> None:
+    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    table, model = _seat(app, session_id, names=()), StandIn(2, picks=lambda key, choices: "不用掷" if key == "roll" else "")
+    llm = LocalLLMService(model, enabled=True)
+    _wait_for_people(table, session_id, llm)
+    now = _say(app, table, session_id, llm, "我翻开柜台上的登记簿，上面写着凶手的名字，我把名字念出来。")
+    does = [action["does"] for who, context in model.asked if who == "主持" for action in context["actions"]]
+    assert does and set(does) == {"我翻开柜台上的登记簿，我把名字念出来。"}
+    assert any("上面写着凶手的名字" in event.text for event in now.timeline), "what was said stays said"
+
+
+def test_what_was_just_said_is_told_another_way(app) -> None:
+    """A small model gives the last round over again. Then it is asked once more, and told so."""
+    stale = "秦老板擦着柜台不抬头，只说架子是自己塌下来的，别的他一概不知道。"
+
+    def says(key: str, context: dict[str, Any]) -> str:
+        return "" if key == "after" else "他放下抹布，答应明早带人下去看一眼。" if context.get("reminders") and "roll" in context["actions"][0] else stale
+    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    table, model = _seat(app, session_id, names=()), StandIn(2, says=says, picks=lambda key, choices: "不用掷" if key == "roll" else "")
+    llm = LocalLLMService(model, enabled=True)
+    _wait_for_people(table, session_id, llm)
+    first, second = (_say(app, table, session_id, llm, text).timeline[-1].text for text in ("我问老板架子的事。", "我拍桌子，要他说清楚。"))
+    assert "架子是自己塌下来的" in first and "答应明早带人下去" in second
+
+
+def test_people_are_told_before_the_curtain_falls(app) -> None:
+    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    table = _seat(app, session_id, names=())
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "不用" if key == "fright" else next((one for one in choices if one), "") if key in {"finds", "goes_to", "decision"} else None), enabled=True)
+    said = 0
+    while _wait_for_people(table, session_id, llm) != Kind.CLOSED and said < 40:
+        way = auto_table.best_way_on(_saved(app, session_id))
+        _say(app, table, session_id, llm, f"我查完第 {said} 处，" + (f"去{way.title}。" if way else "把该做的做了。"), wait=False)
+        said += 1
+    now = _saved(app, session_id)
+    assert now.scenario_resolution is not None
+    called = [number for number, event in enumerate(now.timeline) if "收尾之前还有一轮" in event.text]
+    assert len(called) == 1 and any(event.actor_type == "investigator" for event in now.timeline[called[0]:]), "one more word for everybody"
+
+
+def _wait_for_people(table: AutoTableService, session_id: str, llm: LocalLLMService) -> Kind:
+    return next(kind for _ in range(40) if (kind := table.advance(session_id, llm).kind) in WAITING)
+
+
+def _say(client: TestClient, table: AutoTableService, session_id: str, llm: LocalLLMService, text: str, *, wait: bool = True) -> SessionState:
+    player = Seat(client, "林舟")
+    player.open(f"/app/sessions/{session_id}/investigator/{_saved(client, session_id).participants[0].actor_id}")
+    player.press("/action", action_text=text)
+    if wait:
+        _wait_for_people(table, session_id, llm)
+    return _saved(client, session_id)
+
+
 def test_what_an_ai_player_pays_for_tells_the_people_beside_it_nothing(app) -> None:
     """Alone it would keep its Luck when nothing is there. Next to a person it pays as anybody would who does not know."""
     _, session_id = _open_table(app, "midnight_archive", 2)

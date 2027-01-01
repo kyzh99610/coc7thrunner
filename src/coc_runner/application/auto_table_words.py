@@ -21,7 +21,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
-from coc_runner.domain.table_claims import unfounded
+from coc_runner.domain.table_claims import only_tried, unfounded, without_gifts
 from coc_runner.domain.turn_evidence import CHECK_CALL, CHECK_CALL_CANCEL, CHECK_CANCEL, CHECK_PROMPT
 from coc_runner.toolbox.finding import find
 
@@ -145,18 +145,34 @@ def all_ai(session: SessionState) -> bool:
     return session.auto_table is not None and all(person.actor_id in session.auto_table.seats for person in session.participants)
 
 
+def on_file(session: SessionState, source: AuthoritativeAction) -> tuple[list[str], list[str]]:
+    """What this investigator has and knows, and what the Keeper has told them."""
+    person = next(one for one in session.participants if one.actor_id == source.actor_id)
+    state = session.character_states.get(source.actor_id)
+    background = state.background_dossier.current.model_dump() if state and state.background_dossier else {}
+    carries = [*(state.inventory if state else []), *(f"{weapon.name}，枪" for weapon in person.character.weapons), *(weapon.name for weapon in person.character.melee_weapons),
+               *(str(value) for value in background.values() if value), *auto_table.settled(session),
+               *(f"{clue.title}。{clue.text}" for clue in session.scenario.clues if is_clue_known_to_investigator(clue, actor_id=source.actor_id))]
+    return carries, [event.text for event in session.timeline if event.actor_type in {ActorType.KEEPER, ActorType.NPC}
+                     and (event.visibility_scope == "public" or source.actor_id in event.visible_to)]
+
+
+def as_tried(session: SessionState, sources: Sequence[AuthoritativeAction]) -> tuple[AuthoritativeAction, ...]:
+    """The declarations without what they say about how things went. That is not for the players to write, nor for a model to read."""
+    def tried(source: AuthoritativeAction) -> AuthoritativeAction:
+        carries, told = on_file(session, source)
+        if unfounded(source.text, carries=carries, record=told, magic=False):
+            return source  # That gets an answer of its own.
+        text = only_tried(source.text, record=[*carries, *told, session.current_scene.summary])
+        return source.model_copy(update={"text": text}) if re.search(r"\w", text) else source
+    return tuple(map(tried, sources))
+
+
 def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) -> dict[str, str]:
     """By name: what the Keeper says to somebody who has, did or rolled something the record does not know of."""
     called, found = names(session), {}
     for source in sources:
-        person = next(one for one in session.participants if one.actor_id == source.actor_id)
-        state = session.character_states.get(source.actor_id)
-        background = state.background_dossier.current.model_dump() if state and state.background_dossier else {}
-        carries = [*(state.inventory if state else []), *(f"{weapon.name}，枪" for weapon in person.character.weapons), *(weapon.name for weapon in person.character.melee_weapons),
-                   *(str(value) for value in background.values() if value), *auto_table.settled(session),
-                   *(f"{clue.title}。{clue.text}" for clue in session.scenario.clues if is_clue_known_to_investigator(clue, actor_id=source.actor_id))]
-        told = [event.text for event in session.timeline if event.actor_type in {ActorType.KEEPER, ActorType.NPC}
-                and (event.visibility_scope == "public" or source.actor_id in event.visible_to)]
+        carries, told = on_file(session, source)
         if claim := unfounded(source.text, carries=carries, record=told, magic=False):
             found[called[source.actor_id]] = claim.answer
     return found
@@ -529,6 +545,21 @@ def agreed_to_go(said: Sequence[str], place: str) -> bool:
         _GOES.search(text) or runs(text, size=2) & runs(place, size=2) for text in said)
 
 
+_TO = re.compile("(?:去|到|回|进|往|奔|上|下)(?:到|了|进|向|趟)?([^，。！？；“”]{2,16})")
+
+
+def where_to(said: Sequence[str], ways: Iterable[str]) -> str:
+    """The one place they name when they set out, in their own words. A model that leads them somewhere else has not listened."""
+    if any(_STAYS.search(text) for text in said):
+        return ""
+    meant = [part for text in said for part in _TO.findall(text)]
+    if whole_name := [way for way in ways if any(way in part for part in meant)]:
+        return whole_name[0] if len(whole_name) == 1 else ""
+    told = [(len(runs(way, size=2) & runs(*meant, size=2)), way) for way in ways]
+    best = [way for count, way in told if count and count == max(count for count, _ in told)]
+    return best[0] if len(best) == 1 else ""
+
+
 def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offers, name: str, roll: str) -> bool:
     """“走，去更衣间” does not call for a pair of sharp eyes."""
     return is_search(offered, name, roll) and bool(_GOES.search(source.text)) and offered.rolls[name][roll] not in suggested_checks(source.text, scores(session, source.actor_id))
@@ -621,6 +652,11 @@ def alive(session: SessionState, text: str, *, allowed: Iterable[str]) -> str:
             for npc in session.scenario.npcs for called in (npc.name, _short_name(npc.name)))
 
     return mended([part for part in sentences(text) if not dies(part)]) if _DIES.search(text) else text
+
+
+def nothing_handed_over(text: str, *, has: str) -> str:
+    """A key the module knows nothing of opens nothing, and the players spend the evening looking for its door."""
+    return mended(without_gifts(part, has=has) for part in sentences(text))
 
 
 def lost(session: SessionState) -> dict[str, str]:

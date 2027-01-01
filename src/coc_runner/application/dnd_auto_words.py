@@ -15,7 +15,7 @@ from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, 
 from coc_runner.dnd.rules import SKILLS
 from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED
 from coc_runner.dnd.view import PlayerView, health, view_for
-from coc_runner.domain.table_claims import unfounded
+from coc_runner.domain.table_claims import only_tried, unfounded
 from coc_runner.domain.table_talk import wants_an_answer
 from coc_runner.toolbox.finding import find
 
@@ -68,15 +68,36 @@ class Offers:
     claims: Mapping[str, str] = field(default_factory=dict)  # by hero name: the answer to something that is not so
 
 
+def on_file(table: Table, hero: Hero) -> tuple[list[str], list[str]]:
+    """What this hero has and knows, and what the Dungeon Master has told them."""
+    gained = [one.passed for scene in table.adventure.scenes for one in scene.checks if one.check_id in table.done_checks]
+    carries = [*(one.name for one in (*hero.items, *hero.attacks, *hero.features)), *_own_spells(hero), hero.story, hero.background, *gained]
+    people = {one.hero_id for one in table.heroes}
+    return carries, [one.text for one in table.log if one.who not in people and one.kind != "talk" and (one.only is None or hero.hero_id in one.only)]
+
+
+def _own_spells(hero: Hero) -> set[str]:
+    return {SPELLS_ALSO_CALLED.get(spell.name, spell.name) for spell in hero.spells}
+
+
+def as_tried(table: Table, deeds: Sequence[Deed]) -> tuple[Deed, ...]:
+    """The deeds without what they say about how things went: that is not for the players to write, nor for a model to read."""
+    heroes, claims = {hero.hero_id: hero for hero in table.heroes}, empty_claims(table, deeds)
+
+    def tried(deed: Deed) -> Deed:
+        if heroes[deed.hero_id].name in claims:
+            return deed  # That gets an answer of its own.
+        text = only_tried(deed.text, record=[*(line for lines in on_file(table, heroes[deed.hero_id]) for line in lines), table.scene.read_aloud])
+        return deed.model_copy(update={"text": text}) if re.search(r"\w", text) else deed
+    return tuple(map(tried, deeds))
+
+
 def empty_claims(table: Table, deeds: Sequence[Deed]) -> dict[str, str]:
     """By name: what the Dungeon Master says to somebody who has, did, rolled or casts something the record does not know of."""
     found, heroes = {}, {hero.hero_id: hero for hero in table.heroes}
-    gained = [one.passed for scene in table.adventure.scenes for one in scene.checks if one.check_id in table.done_checks]
     for deed in deeds:
         hero = heroes[deed.hero_id]
-        own = {SPELLS_ALSO_CALLED.get(spell.name, spell.name) for spell in hero.spells}
-        carries = [*(one.name for one in (*hero.items, *hero.attacks, *hero.features)), *own, hero.story, hero.background, *gained]
-        told = [one.text for one in table.log if one.who not in heroes and one.kind != "talk" and (one.only is None or deed.hero_id in one.only)]
+        own, (carries, told) = _own_spells(hero), on_file(table, hero)
         bag = "".join(carries)
         if claim := unfounded(deed.text, carries=carries, record=told, spells=[name for name in (*SPELLS, *SPELLS_ALSO_CALLED)
                                                                                if SPELLS_ALSO_CALLED.get(name, name) not in own and name not in bag]):

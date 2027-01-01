@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind, Next
-from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_settled, same_again, together, told_by_keeper, whole
+from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_handed_over, nothing_settled, same_again, together, told_by_keeper, where_to, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -284,7 +284,7 @@ class DndAutoService:
         self.tables.change(table.table_id, act, label="")
 
     def _rule(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
-        batch, offered = _batch(table), words.offers(table)
+        batch, offered = words.as_tried(table, _batch(table)), words.offers(table)
         context, schema = words.ruling_context(table, batch, offered, pace=_pace(table, offered))
         claims = words.empty_claims(table, batch)
         if {hero.name for hero in table.heroes if any(deed.hero_id == hero.hero_id for deed in batch)} <= claims.keys():
@@ -307,7 +307,7 @@ class DndAutoService:
         self._rulings.setdefault(table.table_id, {})[tuple(deed.deed_id for deed in batch)] = ruling
 
     def _tell(self, table: Table, ruling: DndRuling, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
-        batch, offered = _batch(table), words.offers(table)
+        batch, offered = words.as_tried(table, _batch(table)), words.offers(table)
         told, found = [], []
         for hero in table.heroes:
             mine = [deed for deed in batch if deed.hero_id == hero.hero_id]
@@ -473,6 +473,9 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         rulings[name] = HeroRuling() if fighting else HeroRuling(finds=finds, roll=roll, hard=one.hard if one.hard in words.HARD else "中等")
     goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else "", ""
     people = [deed.text for deed in batch if table.auto and deed.hero_id not in table.auto.seats]
+    wanted = [where_to([text], offered.ways) for text in people]
+    if not fighting and (wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted):
+        goes_to = next(filter(None, wanted))
     if goes_to and people and not agreed_to_go(people, goes_to):
         goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
     ending = ruling.ending if ruling.ending in offered.endings else ""
@@ -506,9 +509,10 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
 
     A player's own guess does not open anything: it is neither confirmed nor denied."""
     open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *then.values()]
+    has = "\n".join([*open_words, *(fact for hero in table.heroes for fact in words.on_file(table, hero)[0])])
     lines = []
     for one in told:
-        text = cut(words.withhold(table, _news(table, one, answer.results), allowed=open_words), 320) if answer else ""
+        text = cut(words.withhold(table, nothing_handed_over(_news(table, one, answer.results), has=has), allowed=open_words), 320) if answer else ""
         if len(told) > 1:
             text = by_name(text, one.name)
         if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):

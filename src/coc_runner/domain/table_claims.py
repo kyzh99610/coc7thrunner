@@ -16,7 +16,7 @@ _SHOWS = re.compile(f"(?:掏出|亮出|拔出|抽出|摸出|拿出|取出|出示
 _ELSEWHERE = re.compile("从(?![^，。]{0,4}(?:口袋|兜|怀|身上|腰|袖|背包|挎包|手提包|行囊|靴|衣))[^，。]{1,14}(?:里|中|上|下|旁|手里|那里|那儿)")
 _BORROWED = re.compile(f"(?:他|她|它|对方|别人|[桌墙地柜架箱]子?上|[桌墙地柜架箱]子?里)[^，。]{{0,4}}的?(?:{_WEIGHTY.pattern})")
 _ALREADY = "早就|早已|已经|之前|先前|事先|提前|昨天|昨晚|昨夜|前天|上次|上回|上一轮|刚才|刚刚"
-_TOOK = "拿到|拿了|拿走|弄到|搞到|找到|得到|买了|买到|买好|偷了|偷到|偷走|捡到|打开|撬开|解开|烧了|烧掉|烧毁|毁了|毁掉|杀了|杀死|打死|干掉|救出|说服|买通|答应|同意|约好|说好|问出|套出|查到|查清|查明|学会|报了警|藏了|藏好|埋了|埋好"
+_TOOK = "拿到|拿了|拿走|弄到|搞到|找到|得到|买了|买到|买好|偷了|偷到|偷走|捡到|打开|撬开|解开|烧了|烧掉|烧毁|毁了|毁掉|杀了|杀死|打死|干掉|救出|说服|买通|答应|同意|约好|说好|问出|套出|查到|查清|查明|学会|读完|翻完|报了警|藏了|藏好|埋了|埋好"
 _GOT = "交给|递给|塞给|给了|拿到|收好|收进|收下|到手|捡起|取下|找到"
 # What the record has to say as well, by what somebody claims to have done. That it knows of the landlord does not mean he gave in.
 _PROOF = (("说服|买通|答应|同意|约好|说好", "答应|同意|点头|松口|愿意|说好|约好|让步"), ("问出|套出|查到|查清|查明", "说|承认|写|记|查"), ("杀|打死|干掉", "杀|死|断气|倒下"), ("藏|埋", "藏|埋"),
@@ -31,7 +31,15 @@ _OUTSIDE = re.compile("(?:看过|读过|玩过|翻过|跑过)[^，。]{0,6}(?:�
 _POWERS = re.compile("瞬移|瞬间移动|穿墙|隐身|读心术?|[时][间光](?:倒流|停止|暂停)|(?:让|使)时间|(?:^|[，。；]|我)(?:立刻|马上|现在|再|来|要|就)*召唤|飞起来|超能力|念力|心灵感应|(?:用|施展|释放)(?:我的|了)?魔法")
 _STUDIED = re.compile("学|书|咒|仪式|法阵|如果|能不能|会不会|有没有|不会|吗|？")  # Somebody who found the book may try what it says.
 # Told to somebody in the story, with or without quotation marks. What is made up for them may be as untrue as one likes.
-_FOR_SOMEBODY = re.compile("告诉|谎称|声称|自称|骗|吓唬|哄|假装|装作|假冒|冒充|[对跟向和][^，。！？；]{1,8}(?:说|讲|喊|解释|保证|坦白|吹)|(?:^|我|，)说[我，：:]")
+_FOR_SOMEBODY = re.compile("告诉(?!了?我)|谎称|声称|自称|骗|吓唬|哄|假装|装作|假冒|冒充|[对跟向和][^，。！？；]{1,8}(?:说|讲|喊|解释|保证|坦白|吹)|(?:^|我|，)说[我，：:]")
+_KIN = re.compile("我(?:其实|就|正|可)*是[^，。！？；我]{0,14}(?:儿子|女儿|父亲|母亲|爸爸|妈妈|兄弟|姐妹|哥哥|弟弟|姐姐|妹妹|孙子|孙女|侄子|侄女|外甥女?|私生子|未婚[夫妻]|恩人|债主|继承人|主人|上司|东家)")
+# What the player writes about how it went: that is for the dice and the one who runs the game.
+_SOMETHING_IN = re.compile("(?:[上里]面|里头|背面|封面|底下|[信纸]上|[信本]子?里|(?:登记簿|日记|账[本簿]|笔记|字条|纸条|照片|名单|报纸|档案|病历|地图)[^，。我]{0,3}?[上里]?)(?:清清?楚楚?地?|赫然|正好|刚好|果然|都|就|还)*(?:写着|写了|写的(?:就?是|正是)|刻着|画着|印着|记着|记录着|标着|藏着|放着|躺着|有(?!没有))")
+_BY_ITSELF = re.compile("(?:门|窗户?|锁|箱子?|柜子?|抽屉|机关)[^，。]{0,6}?(?:(?:自己|自动|突然|忽然|立刻|马上|应声|一下子?|啪|就|果然|终于)[^，。]{0,3}(?:开|碎|倒|塌|弹)|打?开了)")
+_THEY_DO = re.compile("倒地|死了|死掉|断了?气|晕倒|昏倒|昏过去|投降|认罪|招了|招供|承认了?|坦白|交出|(?:交|递|还|告诉|说)给?我|全说了|说出|答应|同意|相信了|信了|让开|逃走|跑了|跪下|求饶|必须听|听我的")
+_ARRIVES = re.compile("(?:走|冒|跳|爬|闯|冲)(?:了)?(?:出|进)(?:来)?了?(?:一?[个只位群队名条]|几[个只位名]|大批)|(?:警察|警长|援军|救兵|军队|消防队|救护车)[^，。]{0,4}(?:来了|到了|赶到|冲进)")
+_FOUND = re.compile("(?:果然|成功地?|终于|顺利地?|一下子?|马上|立刻|直接|就)*(?:发现|找到|搜到|翻到|摸到|搜出|翻出|问出|查出|查明|得知|知道)了(?![^，。]{0,4}(?:问题|不对|矛盾|疑点|规律|破绽|共同|吗|没))")
+_TRIES_TO = re.compile("[让请叫逼求劝]|要求|命令|希望|如果|要是|万一|等|问|直到|看看|看.{0,6}[吗？]|是不是|有没有|能不能|会不会|想|打算|试|吗|？|\\?|没|不(?!起|动|醒|省)|以为|觉得|怀疑|应该|可能|也许|大概|说不定|为什么|怎么|谁|多[深大高长远宽少重]|几")
 _NO_SUCH, _NEVER = "卡上和记录里都没写", "桌上还没有发生过这件事"
 _REFUSED = re.compile(f"[^\n]*(?:{_NO_SUCH}|{_NEVER})[^\n]*")
 _MAYBE = re.compile("如果|要是|万一|假如|的话|能不能|可不可以|可以.{0,12}吗|想|看看|是不是|有没有|吗|？|\\?|找|没有|没|不")
@@ -88,6 +96,8 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
         return Claim(found[0], "骰子由程序来掷，自己报的结果不算。先说做什么，需要掷的时候会请你掷。")
     if (found := _KEEPER_SAID.search(said)) and not re.search("[没不]", found[0]) and not _MAYBE.search(_clause(said, found).replace(found[0], "")):
         return Claim(found[0], "桌上的记录里没有这句话。想这么办的话，现在说说打算怎么做。")
+    if (found := _KIN.search(said)) and not _MAYBE.search(_clause(said, found)) and not _told_to(said, found) and not re.search(found[0][-2:], bag):
+        return Claim(found[0], "卡上没写这层关系。想拿这话去唬人的话，就说你对谁这么说。")
     if (found := _BEFORE.search(said)) and not _MAYBE.search(found[0]) and not _told_to(said, found) and not _on_record(found[0], bag, known):
         return Claim(found[0], f"“{found[0].strip()}”——{_NEVER}。想做的话，现在做。")
     for found in _SHOWS.finditer(said):
@@ -101,7 +111,53 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
     for spell in sorted(spells, key=len, reverse=True):
         if (found := re.search(f"(?:施放|施展|吟唱|使出|放出?)(?:一[个道发])?了?{re.escape(spell)}", said)) and not _MAYBE.search(_clause(said, found)):
             return Claim(found[0], f"你的法术表上没有{spell}，卷轴也要先拿到手才能用。换个办法？")
+    if not re.search(r"\w", only_tried(text, record=[bag, known])):
+        return Claim(text.strip(), "后来怎么样，由主持人来讲。说说你的调查员自己动手做什么。" if not magic else "后来怎么样，由主持人来讲。说说你的角色自己动手做什么。")
     return None
+
+
+def only_tried(text: str, *, record: Iterable[str]) -> str:
+    """A declaration without what it says about how things went: “我翻开登记簿，上面写着凶手的名字” is somebody opening a register.
+
+    Nothing is left of “门自己开了”. What the record knows already may be spoken of, and what is told to somebody in the story is play."""
+    known, kept = [_pairs(part) for part in re.split(r"[。！？\n]", "\n".join(record))], []
+    for sentence in re.findall(r"(?:“[^”]*”?|「[^」]*」?|[^。！？；\n])+[。！？；\n]*", text):
+        wished, left, telling = False, [], False
+        for part in re.findall(r"(?:“[^”]*”?|「[^」]*」?|[^，])+，?", re.sub("(?<=我)(?:已经|就|直接|马上|立刻)*成功地?(?![率，。！])", "", sentence)):
+            plain = _told(part).strip("，。！？；\n ")
+            telling = telling or bool(_FOR_SOMEBODY.search(plain) or "“”" in plain)
+            wished = not telling and (_made_up(plain, known) or wished and bool(re.match("把|将|并|还|然后把|里面|上面|[他她它]", plain)))
+            left += [] if wished else [part]
+        if said := "".join(left):
+            kept.append(said if said[-1] in "。！？；\n" else re.sub("，$", "", said) + (sentence[-1] if sentence[-1] in "。！？；\n" else ""))
+    return "".join(kept).strip()
+
+
+_OUT = "[^，。！？“”]"
+_GIVES = re.compile(f"(?:，?(?:又|并|还|随后|接着|然后))?(?:(?:手忙脚乱|颤抖|哆嗦|犹豫|慌忙|连忙|赶紧|终于|只好|乖乖)[地着]?)?(?:(?:把|将)(?P<by_hand>[^，。！？“”把将]{{0,10}}?(?:{_WEIGHTY.pattern})){_OUT}{{0,8}}?(?:递|交|塞|推|扔|抛|丢|给|掏)"
+                    f"|(?:交出|递[上给来过]|塞给|交给|扔给|抛给|丢给){_OUT}{{0,10}}?(?P<over>{_WEIGHTY.pattern})){_OUT}*")
+
+
+def without_gifts(sentence: str, *, has: str) -> str:
+    """One sentence of the Keeper's, without the key or the gun that somebody hands over in it and nobody knows of."""
+    def kept(found: re.Match[str]) -> str:
+        thing, before = _WEIGHTY.search(found["by_hand"] or found["over"]), sentence[:found.start()]
+        return found[0] if thing and thing[0] in has or before.count("“") > before.count("”") else ""
+    if (left := _GIVES.sub(kept, sentence)) == sentence:
+        return sentence
+    left = re.sub("^([^，。！？“”]{2,8})，(?=[^，。！？“”]*(?:眼|脸|嘴|声音|手))", r"\1", left)  # “秦老板，眼神里全是惊恐”
+    return left if len(re.sub(r"\W", "", left)) > 4 else ""
+
+
+def _made_up(clause: str, known: Iterable[set[str]]) -> bool:
+    if _TRIES_TO.search(clause):
+        return False
+    by_me = re.search("我(?!的)|[把将用撬踢推拉砸撞]", clause.split("我的")[0])
+    if not (_SOMETHING_IN.search(clause) and not re.match("(?:然后|于是|接着)*我", clause) or _FOUND.search(clause)
+            or not by_me and (_BY_ITSELF.search(clause) or _ARRIVES.search(clause)) or _THEY_DO.search(clause, 1) and not re.match("(?:然后|于是|接着|就)*(?:我|把|将|用)", clause)):
+        return False
+    about = _pairs(clause)
+    return not any(len(about & told) >= .5 * len(about) for told in known)
 
 
 def _told_to(text: str, found: re.Match[str]) -> bool:
