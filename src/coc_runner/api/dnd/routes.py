@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from coc_runner.api.dependencies import get_local_llm_service
 from coc_runner.api.dnd.adventure_page import render_adventure_tab
 from coc_runner.api.dnd.desk_actions import DESK_ACTIONS
-from coc_runner.api.dnd.desk_auto import ANCHOR as AUTO, live_with_ai, render_auto, render_player_auto
+from coc_runner.api.dnd.desk_auto import ANCHOR as AUTO, live_with_ai, render_auto, render_player_auto, the_only_player
 from coc_runner.api.dnd.desk_help import ANCHOR as HELP
 from coc_runner.api.dnd.desk_page import desk_live, render_desk_body, render_steps_body, render_unreadable_body
 from coc_runner.api.dnd.forms import Form, line, number, one_of
@@ -240,6 +240,8 @@ def _desk_action(request: Request, table_id: str, what: str, form: Form) -> Resp
         return _unreadable(request, table_id)
     if done.table.status == "lobby" and action.then == "adventure":
         return RedirectResponse(table_path(table_id, "adventure"), status_code=303)
+    if what == "start" and (alone := the_only_player(done.table)):
+        return RedirectResponse(seat_path(table_id, alone), status_code=303)
     shown = [one.entry_id for one in done.news]
     return RedirectResponse(table_path(table_id) + _with_result(what, done.news, shown) + (f"#{action.then}" if action.then else ""), status_code=303)
 

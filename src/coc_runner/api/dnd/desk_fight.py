@@ -43,11 +43,12 @@ def _gaps(table: Table, foe: Foe) -> dict[str, int]:
     return {who: apart(read_spot(here), read_spot(spot)) for who, spot in spots.items()} if here else {}
 
 
-def difficulty(table: Table, xp: int) -> str:
-    """How hard these foes will be for the heroes who can still stand."""
+def difficulty(table: Table, xp: int, count: int) -> str:
+    """How hard these foes will be for the heroes who can still stand. Experience alone makes a crowd look easier than it is."""
     levels = [hero.level for hero in table.heroes if hero.made and hero.fate != "dead"]
     word = how_hard(xp, levels)
-    return f'<p class="helper">对 {len(levels)} 个人来说：<b>{e(word)}</b>（一共 {xp} 经验）</p>' if word else ""
+    crowd = "。敌人比人多一倍以上，每轮要挨很多下，实际会难不少" if levels and count > 2 * len(levels) else ""
+    return f'<p class="helper">对 {len(levels)} 个人来说：<b>{e(word)}</b>（一共 {xp} 经验）{crowd}</p>' if word else ""
 
 
 # ---------------------------------------------------------------- the fight
@@ -181,7 +182,7 @@ def render_foes(table: Table, forms: Forms) -> str:
     if not table.fight and fighting:
         everyone = [*seated(table), *((foe.foe_id, foe.name) for foe in table.foes if foe.hp)]
         ground = tick("ground", "用战斗地图", on=table.scene.ground is not None, hint="铺一张格子图，会算远近和借机攻击")
-        start = difficulty(table, sum(foe.kind.xp for foe in fighting)) + forms("fight-start", ground + more("有人被突袭", ticks("surprised_", "谁没有防备", everyone)), "开打，掷先攻", look="large")
+        start = difficulty(table, sum(foe.kind.xp for foe in fighting), len(fighting)) + forms("fight-start", ground + more("有人被突袭", ticks("surprised_", "谁没有防备", everyone)), "开打，掷先攻", look="large")
     copy = forms("kind-copy", f'<div class="field-grid">{kind_pick(table, "like", "照着谁")}' + write("name", "新名字", needed=True, limit=40, example="例如 哥布林头领")
                  + count("hp", "生命（空着就一样）", low=1) + count("ac", "护甲（空着就一样）", low=1, high=40) + count("better", "命中、DC 都加", 0, low=-5, high=10)
                  + write("more", "每一下多伤害", limit=20, example="例如 2 或 1d6") + "</div>", "写进怪物册")

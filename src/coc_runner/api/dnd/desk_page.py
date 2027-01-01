@@ -197,7 +197,7 @@ def _here(table: Table, forms: Forms) -> str:
         groups = "、".join(f"{one.kind} ×{one.count(len(names))}" for one in scene.foes)
         kinds = Play(table, FairDice()).kinds()
         worth = sum(kinds[one.kind].xp * one.count(len(names)) for one in scene.foes if one.kind in kinds)
-        foes = (f"<h3>可能打起来</h3><p>{e(groups)}</p>{difficulty(table, worth)}{lines(scene.fight_note, 'keeper-only')}"
+        foes = (f"<h3>可能打起来</h3><p>{e(groups)}</p>{difficulty(table, worth, sum(one.count(len(names)) for one in scene.foes if one.kind in kinds))}{lines(scene.fight_note, 'keeper-only')}"
                 + ("" if table.fight else forms("scene-foes", tick("hidden", "先藏着，玩家还没发现"), "放上来", look="secondary")))
     rewards = "".join(
         f'<div class="keeper-prompt"><p>{e(one.where or "能拿到的")}：{e("、".join([*one.items, *([f"{one.gold} 枚金币"] if one.gold else [])]))} '

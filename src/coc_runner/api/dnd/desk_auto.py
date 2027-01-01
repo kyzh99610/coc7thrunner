@@ -49,6 +49,12 @@ def render_auto(table: Table, forms: Forms, runner: DndTableRunner | None, *, re
             f"{_story(table) if alone else ''}<details><summary>换谁来</summary>{form}</details></section>")
 
 
+def the_only_player(table: Table) -> str | None:
+    """Alone with an AI at the head of the table: this person plays, and the desk would only give the story away."""
+    people = [hero.hero_id for hero in table.heroes if table.auto and hero.hero_id not in table.auto.seats]
+    return people[0] if table.auto and table.auto.dm and len(people) == 1 else None
+
+
 def _story(table: Table) -> str:
     """With nobody but the AI at the table there is only one thing to look at: the story so far, newest at the bottom."""
     names = {hero.hero_id: hero.name for hero in table.heroes}
