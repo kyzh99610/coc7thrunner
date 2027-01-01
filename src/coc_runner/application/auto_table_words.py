@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
-from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
@@ -489,7 +489,7 @@ def by_talking(session: SessionState, clue: ScenarioClue, text: str) -> bool:
     who = asks_somebody(session, text)
     called = next(((npc.name, _short_name(npc.name), *_also_called(npc.name)) for npc in session.scenario.npcs if npc.name == who), (who,))
     about = "\n".join([clue.title, clue.text, *clue.alternate_paths])
-    return any(word in about for word in called if word) or has_to_do(text, clue.title, clue.text, but=called) >= 2
+    return not everyday(text) and any(word in about for word in called if word) or has_to_do(text, clue.title, clue.text, but=called) >= 2
 
 
 def only_asks(session: SessionState, text: str) -> bool:

@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from coc_runner.application import auto_table_words as words
+from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
     NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
@@ -92,12 +92,15 @@ def test_a_suspicion_is_looked_at_twice() -> None:
 
 # --- at the table ------------------------------------------------------------------------------------------------------
 
+_SIDES = {"about": "这件事", "before_says": "从前那样", "now_says": "如今这般"}
+
+
 def _keeper(app, tells: list[str], fault: Any = NOTHING, **answers: Any):  # noqa: F811
     """A Keeper that says these lines one after the other, and finds fault with what the test says is wrong."""
     lines, now = list(tells), {"text": ""}
 
     def says(key: str, context: dict[str, Any]) -> str:
-        return "" if key == "after" or not lines else "说法不同" if key in {"about", "before_says", "now_says"} else lines.pop(0) if len(lines) > 1 else lines[0]
+        return "" if key == "after" or not lines else _SIDES.get(key) if key in _SIDES else lines.pop(0) if len(lines) > 1 else lines[0]
     table, session_id, model, llm = _alone(app, says=says, **answers)
     plain = model.picks
 
@@ -183,6 +186,13 @@ def test_how_long_somebody_has_been_here_is_no_secret(app) -> None:  # noqa: F81
     assert "具体的数" in shown["everyday"] and "by_the_way" not in shown and "can_say" not in shown
 
 
+def test_what_he_hides_does_not_show_when_he_is_asked_for_his_age(tables) -> None:  # noqa: F811
+    _, table_id, _ = _inn(tables)
+    table = tables.table(table_id)
+    check = next(one for one in table.scene.checks if dnd_words.by_talking(table, one, "贝尔纳"))
+    assert dnd_words.by_talking(table, check, "贝尔纳", "我问贝尔纳：你的石头到底是哪来的？") and not dnd_words.by_talking(table, check, "贝尔纳", "我问贝尔纳：你跑买卖几年了？")
+
+
 def test_nobody_finds_a_drawer_by_asking_how_old_somebody_is(app) -> None:  # noqa: F811
     table, session_id, model, llm = _alone(app, says=lambda key, context: "" if key == "after" else "秦老板说：“四十三了，显老吧。”")
     plain, given = model.picks, []
@@ -211,7 +221,7 @@ def test_the_inn_stays_as_it_was_told(tables) -> None:  # noqa: F811
             return choices[-1] if key == "verdict" else chosen.get(key)
         context = model.asked[-1][1]
         return next((at for at, line in context["stands"].items() if "数过三遍" in line), NOTHING) if "今早" in context["new"] else NOTHING
-    model = StandIn(2, says=lambda key, context: "" if key == "after" else "说法不同" if key in {"about", "before_says", "now_says"} else next(lines), picks=picks)
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else _SIDES.get(key) if key in _SIDES else next(lines), picks=picks)
     assert "都是十三个" in _asks(tables, auto, table_id, hero, "我问伊芙琳：昨晚数人头，数到几个？", model).log[-1].text
     told = _asks(tables, auto, table_id, hero, "我问伊芙琳：裹大衣的客人是什么时候来的？", model).log[-1].text
     assert "今早才进" not in told and told.startswith("伊芙琳") and "数过三遍" in _reminders(model)

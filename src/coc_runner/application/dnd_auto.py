@@ -540,7 +540,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
             continue
         one = ruling.rulings.get(name) or HeroRuling()
         finds = one.finds if one.finds in offered.checks and one.finds not in taken else ""
-        if finds and words.only_asks(table, deed.text) and not words.by_talking(table, offered.checks[finds], words.asks_somebody(table, deed.text)):
+        if finds and words.only_asks(table, deed.text) and not words.by_talking(table, offered.checks[finds], words.asks_somebody(table, deed.text), deed.text):
             finds = ""  # Whoever asks a question wants an answer, and not a look into the chest.
         taken.add(finds)
         # Nothing left to find: a good roll would have to be paid out in made-up evidence.

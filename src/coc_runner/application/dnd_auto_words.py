@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
-from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, offer, plain_facts, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, offer, plain_facts, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
@@ -304,9 +304,11 @@ def only_asks(table: Table, text: str) -> bool:
     return bool(asks_somebody(table, text)) and not talks_round(text)
 
 
-def by_talking(table: Table, check: SceneCheck, who: str) -> bool:
+def by_talking(table: Table, check: SceneCheck, who: str, asked: str = "") -> bool:
     """What somebody tells, or what shows while they talk: a question may lead to it, and to nothing that lies in a drawer or is up to somebody else."""
     meant = [one.name for one in table.adventure.people if any(part in check.when for part in (one.name, one.name.split("·")[0]))]
+    if everyday(asked) and has_to_do(asked, check.when, check.passed, but=(who, who.split("·")[0])) < 2:
+        return False  # How long he has been in service has nothing to do with what he is hiding.
     return (not meant or who in meant) and (check.what in {"persuasion", "deception", "intimidation", "performance", "insight"} or bool(_IN_WORDS.search(check.when)))
 
 

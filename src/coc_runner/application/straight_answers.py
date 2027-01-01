@@ -41,10 +41,10 @@ def has_to_do(asked: str, *texts: str, but: Iterable[str] = ()) -> int:
 
 def offer(lines: Sequence[str], asked: str, name: str) -> dict[str, Any]:
     """For the model: lines that answer, or a line to add once the question has been answered. Shown the second kind as the first, it reads them out instead of an answer."""
-    if not lines:
-        return {"everyday": EVERYDAY} if everyday(asked) else {}
-    fits = lines[0].startswith(LEAD[:5]) or has_to_do(asked, lines[0], but=(name, name.split("·")[0]))
-    return {"can_say": list(lines)} if fits else {"everyday": EVERYDAY} if everyday(asked) else {"by_the_way": lines[0]}
+    fits = bool(lines) and has_to_do(asked, lines[0], but=(name, name.split("·")[0]))
+    if everyday(asked) and not fits:
+        return {"everyday": EVERYDAY}
+    return {} if not lines else {"can_say": list(lines)} if fits or lines[0].startswith(LEAD[:5]) else {"by_the_way": lines[0]}
 
 
 EVERYDAY = "问的是剧本没写的寻常小事，他自己当然知道：照他的身份编一个平常的答案，说出具体的数、地方或者名字。"
