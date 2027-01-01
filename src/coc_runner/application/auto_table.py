@@ -77,6 +77,8 @@ class Kind(StrEnum):
     RULE = "rule"
     TELL = "tell"
     END = "end"
+    FIGHT = "fight"  # D&D only: blows that nobody at the table has to strike
+    TIDY = "tidy"  # D&D only: after a fight, experience and whoever is still down
     PLAYERS = "players"  # waiting for the people at the table
     KEEPER = "keeper"  # waiting for the person who runs it
     CLOSED = "closed"

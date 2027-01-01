@@ -1,0 +1,7 @@
+当前任务：{{task_label}}
+
+place 是现在的场景，people 是这里可能碰上的人，party 是冒险者的状态，recently 是刚才发生的事，actions 是这一轮每个人要做的事。
+
+{{context_json}}
+
+只返回 JSON。

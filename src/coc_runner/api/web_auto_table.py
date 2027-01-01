@@ -17,16 +17,16 @@ from coc_runner.domain.models import SessionState, SessionStatus
 
 ANCHOR = "keeper-auto-table"
 AI_KEEPER, AI_SEAT = "ai_keeper", "ai_seat"
-_KEEPER_LINE = "主持人由本地 AI 来当"
-_SETTINGS = '<a href="/app/local-ai">先打开本地 AI</a>'
+KEEPER_LINE = "主持人由本地 AI 来当"
+TURN_ON = '<a href="/app/local-ai">先打开本地 AI</a>'
 
 
-def _choice(name: str, label: str, chosen: bool) -> str:
+def tick_line(name: str, label: str, chosen: bool) -> str:
     return (f'<label class="checkbox-line"><input type="checkbox" name="{name}" value="yes"'
             f'{" checked" if chosen else ""} /><span>{escape(label)}</span></label>')
 
 
-def _seat_choice(number: int, who: str, chosen: str) -> str:
+def seat_choice(number: int, who: str, chosen: str) -> str:
     """Who plays one seat: a person, or the AI with a temper of its own."""
     offered = {"": "真人来玩", ANY_TEMPER: "AI 来玩，性格随它", **{key: f"AI 来玩，{temper['label']}" for key, temper in words.tempers().items()}}
     options = "".join(f'<option value="{key}"{" selected" if key == chosen else ""}>{escape(label)}</option>' for key, label in offered.items())
@@ -35,27 +35,27 @@ def _seat_choice(number: int, who: str, chosen: str) -> str:
 
 def chosen_tempers(form: Mapping[str, str]) -> dict[int, str]:
     """The seats the form gives to the AI, by number, each with the temper asked for."""
-    return {number: wanted if wanted in TEMPERS else ANY_TEMPER for number in range(1, 5) if (wanted := form.get(f"{AI_SEAT}_{number}") or "")}
+    return {number: wanted if wanted in TEMPERS else ANY_TEMPER for number in range(1, 7) if (wanted := form.get(f"{AI_SEAT}_{number}") or "")}
 
 
 def render_setup_choice(*, ready: bool, keeper: bool, seats: Mapping[int, str]) -> str:
     """The same switch before the table exists. Seats go by their number; empty ones are ignored."""
     if not ready:
-        return f'<p class="helper">人不够，或者想自己当玩家？{_SETTINGS}，就能让它来主持、替人补位。</p>'
-    boxes = "".join(_seat_choice(number, f"第 {number} 位", seats.get(number, "")) for number in range(1, 5))
+        return f'<p class="helper">人不够，或者想自己当玩家？{TURN_ON}，就能让它来主持、替人补位。</p>'
+    boxes = "".join(seat_choice(number, f"第 {number} 位", seats.get(number, "")) for number in range(1, 5))
     return (f'<details id="setup-auto-table"{" open" if keeper or seats else ""}><summary>让本地 AI 主持或补位</summary>'
-            f'{_choice(AI_KEEPER, _KEEPER_LINE, keeper)}<div class="auto-table-seats">{boxes}</div>'
+            f'{tick_line(AI_KEEPER, KEEPER_LINE, keeper)}<div class="auto-table-seats">{boxes}</div>'
             '<p class="helper">不改就全由真人来。开局以后随时能换。</p></details>')
 
 
 def _seats_form(session: SessionState, operator_id: str) -> str:
     table = session.auto_table
-    boxes = "".join(_seat_choice(number, person.display_name, table.tempers.get(person.actor_id, ANY_TEMPER) if table and person.actor_id in table.seats else "")
+    boxes = "".join(seat_choice(number, person.display_name, table.tempers.get(person.actor_id, ANY_TEMPER) if table and person.actor_id in table.seats else "")
                     for number, person in enumerate(session.participants, start=1))
     return f'''<form class="form-stack" method="post" action="{session_path(session.session_id, "keeper", "auto-table")}">
       <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}">
       <input type="hidden" name="expected_state_version" value="{session.state_version}">
-      {_choice(AI_KEEPER, _KEEPER_LINE, bool(table and table.keeper))}<div class="auto-table-seats">{boxes}</div>
+      {tick_line(AI_KEEPER, KEEPER_LINE, bool(table and table.keeper))}<div class="auto-table-seats">{boxes}</div>
       <p class="helper">AI 主持时，它写的话直接给玩家看，不经你审。骰子、线索和结局照规则和剧本来。打斗、追逐、重伤和发疯它不碰，会停下来等你。</p>
       <button class="button-button secondary" type="submit">就这样坐</button></form>'''
 
@@ -66,17 +66,23 @@ def the_only_player(session: SessionState) -> str | None:
     return people[0] if session.auto_table and session.auto_table.keeper and len(people) == 1 else None
 
 
-def _buttons(session: SessionState, status: Status) -> str:
+def run_buttons(status: Status, *, alone: bool) -> str:
+    """``alone``: nobody but the AI plays, so somebody has to say how far it should go."""
     def button(what: str, label: str, tone: str = "") -> str:
         return f'<button class="button-button{tone}" type="submit" name="run" value="{what}">{label}</button>'
 
     if status.running:
         shown = button("stop", "停一下", " secondary")
-    elif all_ai(session):
+    elif alone:
         shown = button("1", "走一轮") + button("5", "连走五轮", " secondary") + button("end", "一直走到结局", " ghost")
     else:
         shown = button("go", "继续")
-    return (f'<form class="toolbar" method="post" action="{session_path(session.session_id, "keeper", "auto-table", "run")}">{shown}</form>')
+    return shown
+
+
+def _buttons(session: SessionState, status: Status) -> str:
+    return (f'<form class="toolbar" method="post" action="{session_path(session.session_id, "keeper", "auto-table", "run")}">'
+            f"{run_buttons(status, alone=all_ai(session))}</form>")
 
 
 def _story(session: SessionState) -> str:
@@ -98,7 +104,7 @@ def render_auto_table(session: SessionState, runner: AutoTableRunner | None, *, 
         return "", ""
     form = _seats_form(session, session.keeper_id)
     if not (table := session.auto_table):
-        body = form if ready else f"<p>{_SETTINGS}，再回来选谁由它来当。</p>"
+        body = form if ready else f"<p>{TURN_ON}，再回来选谁由它来当。</p>"
         return "", render_keeper_tool("让 AI 主持或补位", body, hint="人不够的时候", anchor=ANCHOR)
     names = [person.display_name + (f"（{temper['label']}）" if (temper := words.tempers().get(table.tempers.get(person.actor_id, ""))) else "")
              for person in session.participants if person.actor_id in table.seats]
@@ -108,7 +114,7 @@ def render_auto_table(session: SessionState, runner: AutoTableRunner | None, *, 
     if session.status != SessionStatus.ACTIVE:
         line, buttons = ("开场以后就会动起来。" if session.status == SessionStatus.PLANNED else "暂停着，AI 也在等。"), ""
     elif not ready:
-        line, buttons = f"本地 AI 没有打开。{_SETTINGS}。", ""
+        line, buttons = f"本地 AI 没有打开。{TURN_ON}。", ""
     else:
         line = escape(status.doing or ("点一下就开始。" if all_ai(session) else "等着。"))
         buttons = _buttons(session, status)

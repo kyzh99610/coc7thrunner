@@ -589,6 +589,21 @@ class Fight(Part):
         return self.order[self.at].who if self.round and self.order else ""
 
 
+class Sitting(Part):
+    """Which places the local AI has taken over, and how far it has got. Off unless the host switches it on."""
+
+    dm: bool = False
+    seats: list[str] = Field(default_factory=list, max_length=MAX_HEROES)
+    tempers: dict[str, str] = Field(default_factory=dict)  # by hero
+    met: list[str] = Field(default_factory=list)  # scenes whose foes have come out
+    told: str = ""  # the last line of the record that has been put into words
+    quiet: int = Field(default=0, ge=0)  # rounds without a step forward
+
+    @property
+    def on(self) -> bool:
+        return self.dm or bool(self.seats)
+
+
 class Table(Part):
     table_id: str
     version: int = Field(default=1, ge=1)
@@ -621,6 +636,7 @@ class Table(Part):
     came_from: str = ""
     same_as: int | None = None  # after an undo: the version this one repeats
     seen: list[str] = Field(default_factory=list)  # one-time keys of forms that already counted
+    auto: Sitting | None = None
     created_at: datetime = Field(default_factory=now)
 
     @property

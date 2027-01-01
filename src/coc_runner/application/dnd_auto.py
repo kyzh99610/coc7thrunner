@@ -1,0 +1,454 @@
+"""A D&D table that plays by itself: the local model speaks for the Dungeon Master and for seats without a player.
+
+The model only chooses words and picks from lists. Dice, blows, damage and who stands where belong to the rules; in a fight nobody asks
+the model at all, except to put a finished round into words.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any
+
+from pydantic import BaseModel
+
+from coc_runner.application import dnd_auto_words as words
+from coc_runner.application.auto_table import WAITING, Kind, Next
+from coc_runner.application.auto_table_words import PlayerTurns, as_declaration, cut, same_again, tidy
+from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told
+from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
+from coc_runner.application.npc_voice import runs
+from coc_runner.dnd import tactics
+from coc_runner.dnd.cards import ready_made
+from coc_runner.dnd.core import check_name
+from coc_runner.dnd.models import Deed, Hero, Sitting, Table
+from coc_runner.dnd.play import Play
+from coc_runner.dnd.rules import SKILLS, Refusal, level_for_xp
+from coc_runner.dnd.service import DndService
+from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, give_tempers
+
+PATIENCE = 3  # rounds without a step forward before the Dungeon Master moves the story on
+_LIVELY, _FAIR = .6, .2
+_ROOM = 1800
+_SKILL_KEYS = {name: key for key, (name, _) in SKILLS.items()}
+_SEARCHING = {"perception", "investigation"}
+_GROWS = {4, 8, 12, 16, 19}
+_BEST = {"战士": "str", "野蛮人": "str", "圣武士": "str", "游侠": "dex", "游荡者": "dex", "武僧": "dex", "法师": "int", "牧师": "wis", "德鲁伊": "wis",
+         "吟游诗人": "cha", "术士": "cha", "邪术师": "cha"}
+
+
+def _names(table: Table, heroes: Sequence[str]) -> str:
+    return "、".join(hero.name for hero in table.heroes if hero.hero_id in heroes)
+
+
+def _able(table: Table) -> list[Hero]:
+    return [hero for hero in table.heroes if hero.made and hero.fate == "up" and hero.hp]
+
+
+def _silent(table: Table, hero: Hero) -> bool:
+    """Something new has been said since this hero last spoke, and nothing of theirs is waiting for an answer."""
+    if any(deed.hero_id == hero.hero_id for deed in table.deeds):
+        return False
+    for one in reversed(table.log):
+        if one.kind == "deed" and one.who == hero.hero_id:
+            return False
+        if one.kind == "say" and (one.only is None or hero.hero_id in one.only):
+            return True
+    return True
+
+
+def _batch(table: Table) -> tuple[Deed, ...]:
+    """What was said aloud is settled together, whispers one by one."""
+    aloud = tuple(deed for deed in table.deeds if not deed.private)
+    return aloud or tuple(table.deeds[:1])
+
+
+def _untold(table: Table) -> list[str]:
+    """Blows that have not been put into words yet."""
+    auto = table.auto
+    places = [place for place, one in enumerate(table.log) if auto and one.entry_id == auto.told]
+    return [one.text for one in table.log[places[-1] + 1 if places else 0:] if one.kind in {"fight", "roll"} and one.only is None and one.text]
+
+
+def next_step(table: Table, rulings: Mapping[tuple[str, ...], DndRuling] | None = None) -> Next:
+    """Who has to do something now. Pure: the same saved game always gives the same answer."""
+    auto = table.auto
+    if auto is None or not auto.on:
+        return Next(Kind.CLOSED, why="没有让 AI 上桌。")
+    if table.status != "playing":
+        return Next(Kind.CLOSED, why="还没开场。" if table.status == "lobby" else "这场冒险已经结束。")
+    seats = [hero.hero_id for hero in table.heroes if hero.hero_id in auto.seats]
+    if table.fight:
+        if auto.dm and table.fight.round > 1 and table.fight.order and table.fight.at == 0 and len(_untold(table)) >= 3:
+            return Next(Kind.TELL, item="round")
+        waiting = tactics.waits_for(table, seats, dm=auto.dm)
+        if waiting is None:
+            return Next(Kind.FIGHT)
+        return Next(Kind.PLAYERS, tuple(waiting), why=f"等{_names(table, waiting)}。") if waiting else Next(Kind.KEEPER, why="等主持人。")
+    if mine := next((one for one in table.asks if one.hero_id in seats), None):
+        return Next(Kind.ROLL, (mine.hero_id,), item=mine.ask_id)
+    if table.asks:
+        owners = tuple(dict.fromkeys(one.hero_id for one in table.asks))
+        return Next(Kind.PLAYERS, owners, why=f"等{_names(table, owners)}掷骰。")
+    if any(hero.owed_levels for hero in table.heroes if hero.hero_id in seats) or table.short_rest and any(_may_heal(hero) for hero in table.heroes if hero.hero_id in seats):
+        return Next(Kind.TIDY)
+    if auto.dm and (table.fight_xp or any(hero.fate in {"dying", "stable"} for hero in table.heroes)):
+        return Next(Kind.TIDY)
+    able = _able(table)
+    if not able:
+        return Next(Kind.END, item="") if auto.dm else Next(Kind.KEEPER, why="等主持人。")
+    if silent := [hero.hero_id for hero in able if hero.hero_id in seats and _silent(table, hero)]:
+        return Next(Kind.DECLARE, tuple(silent))
+    if not auto.dm:
+        return Next(Kind.KEEPER, why="等主持人。")
+    if waiting := [hero.hero_id for hero in able if hero.hero_id not in seats and not any(deed.hero_id == hero.hero_id for deed in table.deeds)]:
+        return Next(Kind.PLAYERS, tuple(waiting), why=f"等{_names(table, waiting)}说要做什么。")
+    batch = _batch(table)
+    if not batch:
+        return Next(Kind.KEEPER, why="没有人能行动了，请主持人看一看。")
+    decided = (rulings or {}).get(tuple(deed.deed_id for deed in batch))
+    return Next(Kind.RULE if decided is None else Kind.TELL, tuple(dict.fromkeys(deed.hero_id for deed in batch)), item=decided)
+
+
+def _may_heal(hero: Hero) -> bool:
+    return hero.fate == "up" and 0 < hero.hp < hero.max_hp * .7 and hero.hit_dice_left > 0
+
+
+def all_ai(table: Table) -> bool:
+    return table.auto is not None and table.auto.dm and all(hero.hero_id in table.auto.seats for hero in table.heroes)
+
+
+@dataclass(slots=True)
+class DndAutoService:
+    """One step at a time, so that it can be stopped between any two of them."""
+
+    tables: DndService
+    calls: int = 0
+    _rulings: dict[str, dict[tuple[str, ...], DndRuling]] = field(default_factory=dict)
+
+    # --- the host's switch -------------------------------------------------------------------------------------------
+
+    def seat(self, table_id: str, *, dm: bool, seats: Sequence[str], tempers: Mapping[str, str] = MappingProxyType({})) -> None:
+        def sit(play: Play) -> None:
+            table = play.table
+            if table.status == "ended":
+                raise Refusal("这场冒险已经结束了。")
+            if set(seats) - {hero.hero_id for hero in table.heroes} or set(tempers.values()) - {*TEMPERS, ANY_TEMPER}:
+                raise Refusal("选的人或性格不对，请重新选。")
+            before = table.auto or Sitting()
+            taken = [hero.hero_id for hero in table.heroes if hero.hero_id in set(seats)]
+            for place, hero in enumerate(table.heroes):
+                if hero.hero_id in taken and not hero.made:
+                    play.seat_card(hero.hero_id, _somebody(table, place))
+            now = before.model_copy(update={"dm": dm, "seats": taken, "tempers": give_tempers(taken, tempers, before.tempers)})
+            table.auto = now if now.on else None
+        self.tables.change(table_id, sit, label="")
+        self._rulings.pop(table_id, None)
+
+    # --- one step ----------------------------------------------------------------------------------------------------
+
+    def look(self, table_id: str) -> Next:
+        return next_step(self.tables.table(table_id), self._rulings.get(table_id))
+
+    def advance(self, table_id: str, llm: LocalLLMService, *, still_on: Callable[[], bool] = lambda: True) -> Next:
+        """Do the next thing if it is up to the AI. Returns what was done, or whom the table is waiting for."""
+        table = self.tables.table(table_id)
+        step = next_step(table, self._rulings.get(table_id))
+        if step.kind in WAITING:
+            return step
+        if step.kind in {Kind.DECLARE, Kind.RULE, Kind.TELL}:
+            llm = llm.for_players() if step.kind == Kind.DECLARE else llm
+            require_this_computer(llm)
+        if step.kind == Kind.DECLARE:
+            self._declare(table, step, llm, still_on)
+        elif step.kind == Kind.RULE:
+            self._rule(table, llm, still_on)
+        elif step.kind == Kind.TELL and step.item == "round":
+            self._tell_round(table, llm, still_on)
+        elif step.kind == Kind.TELL:
+            self._tell(table, step.item, llm, still_on)
+        else:
+            {Kind.FIGHT: self._fight, Kind.ROLL: self._roll, Kind.TIDY: self._tidy, Kind.END: self._end}[step.kind](table, step)
+        return step
+
+    def _ask[Answer: BaseModel](
+        self, llm: LocalLLMService, key: str, label: str, context: dict[str, Any], schema: dict[str, Any], answer: type[Answer], temperature: float,
+    ) -> Answer | None:
+        for _ in range(2):
+            self.calls += 1
+            result = llm.generate_assistant(LocalLLMAssistantRequest(
+                workspace_key=key, task_key=key, task_label=label, context=context, answer_schema=schema, temperature=temperature, max_output_tokens=_ROOM), answer)
+            if isinstance(result.assistant, answer):
+                return result.assistant
+            if not result.unusable:
+                raise LocalTurnDraftUnavailable(result.error_message or "本地 AI 现在用不了。")
+        return None
+
+    # --- without the model -------------------------------------------------------------------------------------------
+
+    def _fight(self, table: Table, step: Next) -> None:
+        def act(play: Play) -> None:
+            auto = play.table.auto
+            if auto is None or not play.table.fight:
+                return
+            kind = [seat for seat, temper in auto.tempers.items() if temper == "empathetic"]
+            tactics.go_on(play, auto.seats, dm=auto.dm, kind=kind)
+        try:
+            self.tables.change(table.table_id, act, label="战斗")
+        except Refusal:  # Something the tactics did not think of: that creature loses its turn, the table does not stop.
+            self.tables.change(table.table_id, lambda play: play.next_turn(), label="战斗")
+
+    def _roll(self, table: Table, step: Next) -> None:
+        def act(play: Play) -> None:
+            if ask := next((one for one in play.table.asks if one.ask_id == step.item), None):
+                tactics.answer(play, ask)
+        self.tables.change(table.table_id, act, label="掷骰")
+
+    def _tidy(self, table: Table, step: Next) -> None:
+        """After a fight: experience, new levels, and nobody is left lying there."""
+        def act(play: Play) -> None:
+            auto = play.table.auto
+            if auto is None:
+                return
+            if auto.dm and play.table.fight_xp:
+                sharing = [hero.hero_id for hero in play.table.heroes if hero.made and hero.fate != "dead"]
+                each, play.table.fight_xp = play.table.fight_xp // max(1, len(sharing)), 0
+                if each:
+                    play.give_xp(sharing, each)
+                    risen = [hero.hero_id for hero in play.heroes(sharing) if hero.level + hero.owed_levels < min(20, level_for_xp(hero.xp))]
+                    if risen:
+                        play.grant_level(risen)
+            if auto.dm:
+                _wake_everybody(play)
+            for hero in play.table.heroes:
+                if hero.hero_id in auto.seats:
+                    while hero.owed_levels and not hero.shape:
+                        best = _BEST.get(hero.calling, "con")
+                        best = best if hero.scores[best] <= 18 else "con"
+                        play.take_level(hero.hero_id, roll=False, raises=[best, best] if hero.level + 1 in _GROWS and hero.scores[best] <= 18 else ())
+                    while play.table.short_rest and _may_heal(hero):
+                        play.spend_hit_die(hero.hero_id)
+                    if hero.shape and hero.owed_levels:
+                        play.turn_back(hero.hero_id)
+        self.tables.change(table.table_id, act, label="收拾战场")
+
+    def _end(self, table: Table, step: Next) -> None:
+        self.tables.change(table.table_id, lambda play: play.finish("倒在路上", "没有人再站得起来。故事先停在这里。"), label="结局")
+
+    # --- the players -------------------------------------------------------------------------------------------------
+
+    def _declare(self, table: Table, step: Next, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        # Whoever has been told something in private thinks alone, so it cannot slip into a friend's mouth.
+        alone = {hero for hero in step.actors if any(one.only is not None and hero in one.only and one.kind == "say" for one in table.log)}
+        groups = [[hero for hero in step.actors if hero not in alone], *([hero] for hero in step.actors if hero in alone)]
+        for group in filter(None, groups):
+            if not still_on():
+                return
+            now = self.tables.table(table.table_id)
+            heroes = [hero for hero in now.heroes if hero.hero_id in group]
+            called = {hero.hero_id: hero.name for hero in now.heroes}
+            said = [f"{called[deed.hero_id]}：{cut(deed.text, 120)}" for deed in now.deeds if not deed.private]
+            context, schema = words.player_context(now, heroes, said)
+            turns = self._ask(llm, "dnd_player", "说出这一轮要做的事", context, schema, PlayerTurns, _LIVELY)
+            taken: list[str] = []
+            for hero in heroes:
+                turn = turns.root.get(hero.name) if turns else None
+                text = as_declaration(turn) if turn else ""
+                before = [one.text for one in now.log if one.kind == "deed" and one.who == hero.hero_id][-3:]
+                if not text or same_again(text, [*before, *taken]):
+                    text = words.spare_deed(now, hero, taken)
+                taken.append(text)
+                if not still_on():
+                    return
+                self.tables.change(table.table_id, lambda play, hero=hero, text=text: _speak(play, hero.hero_id, text), label="玩家的打算")  # type: ignore[misc]
+
+    # --- the Dungeon Master ------------------------------------------------------------------------------------------
+
+    def _rule(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        batch, offered = _batch(table), words.offers(table)
+        context, schema = words.ruling_context(table, batch, offered, pace=_pace(table, offered))
+        ruling = self._ask(llm, "dnd_ruling", "裁定这一轮", context, schema, DndRuling, _FAIR) or words.guess_ruling(table, batch, offered)
+        if not still_on():
+            return
+        ruling = _sound(table, batch, offered, ruling)
+        called = {hero.name: hero.hero_id for hero in table.heroes}
+
+        def act(play: Play) -> None:
+            if not {deed.deed_id for deed in batch} <= {deed.deed_id for deed in play.table.deeds}:
+                raise Refusal("刚才说的话变了。")
+            for name, one in ruling.rulings.items():
+                check = offered.checks.get(one.finds)
+                if one.roll != words.NO_ROLL or check:
+                    play.ask([called[name]], what=check.what if check else _SKILL_KEYS[one.roll], dc=check.dc if check else words.HARD[one.hard], check_id=check.check_id if check else "")
+        self.tables.change(table.table_id, act, label="AI 主持人要检定")
+        self._rulings.setdefault(table.table_id, {})[tuple(deed.deed_id for deed in batch)] = ruling
+
+    def _tell(self, table: Table, ruling: DndRuling, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        batch, offered = _batch(table), words.offers(table)
+        told, found = [], []
+        for hero in table.heroes:
+            mine = [deed for deed in batch if deed.hero_id == hero.hero_id]
+            if not mine:
+                continue
+            one = ruling.rulings.get(hero.name) or HeroRuling()
+            check = offered.checks.get(one.finds)
+            result = next((each for each in reversed(table.results) if each.hero_id == hero.hero_id), None) if check or one.roll != words.NO_ROLL else None
+            good = result is not None and bool(result.good)
+            if check and good:
+                found.append(check)
+            told.append(Told(hero.hero_id, hero.name, " ".join(deed.text for deed in mine),
+                             {"what": result.what, "total": result.total, "passed": good} if result else None,
+                             check.passed if check and good else "", (check.failed if check else "") if result and not good else None))
+        scene, auto = offered.ways.get(ruling.goes_to), table.auto or Sitting()
+        fighting, reward = ruling.fight == words.YES and offered.fight, offered.rewards.get(ruling.gives)
+        ending = next((one for one in table.adventure.endings if one.title == ruling.ending and one.title in offered.endings), None)
+        then = {**({"goes_to": scene.title} if scene else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {}),
+                **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
+                **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
+        answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
+        if any(one.roll for one in told) or not all(ruling.results.get(one.name) for one in told):
+            context, schema = words.telling_context(table, told, then=then)
+            answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
+        if not still_on():
+            return
+        text = _spoken(table, told, answer, then)
+        listeners = [deed.hero_id for deed in batch] if batch[0].private else []
+        moved = bool(found or scene or fighting or reward or ending or words.RESTS.get(ruling.rest))
+
+        def act(play: Play) -> None:
+            now = play.table
+            if not {deed.deed_id for deed in batch} <= {deed.deed_id for deed in now.deeds}:
+                raise Refusal("刚才说的话变了。")
+            now.done_checks += [one.check_id for one in found if one.check_id not in now.done_checks]
+            now.auto = (now.auto or auto).model_copy(update={"quiet": 0 if moved else auto.quiet + 1})
+            play.narrate(text, only=listeners, answers=[deed.deed_id for deed in batch])
+            if reward:
+                play.give_reward(reward.reward_id, "")
+            if ending:
+                play.finish(ending.title, ending.text)
+                return
+            if words.RESTS.get(ruling.rest) and not fighting:
+                play.rest(words.RESTS[ruling.rest])
+            if scene and not fighting:
+                play.go_to(scene.scene_id, "" if scene.scene_id in now.visited else scene.read_aloud)
+            elif fighting:
+                _begin_fight(play)
+            now.auto.told = now.log[-1].entry_id
+        self.tables.change(table.table_id, act, label="AI 主持人讲述")
+        self._rulings.pop(table.table_id, None)
+
+    def _tell_round(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
+        context, schema = words.round_context(table, _untold(table))
+        answer = self._ask(llm, "dnd_round", "把这一轮打斗讲出来", context, schema, RoundTold, _LIVELY)
+        if not still_on():
+            return
+        text = cut(words.withhold(table, tidy(answer.words), allowed=[*_untold(table), table.scene.read_aloud]), 260) if answer else ""
+
+        def act(play: Play) -> None:
+            if text:
+                play.narrate_kept(text)
+            if play.table.auto:
+                play.table.auto.told = play.table.log[-1].entry_id
+        self.tables.change(table.table_id, act, label="AI 主持人讲述")
+
+
+def _somebody(table: Table, place: int) -> Hero:
+    """A finished hero for a seat without a player, and none that already sits at this table."""
+    names = {hero.name for hero in table.heroes}
+    ready = [ready_made(place + more, level=table.heroes[place].level, edition=table.edition) for more in range(4)]
+    return next((one for one in ready if one.name not in names), ready[0].model_copy(update={"name": f"{ready[0].name}二世"}))
+
+
+def _speak(play: Play, hero_id: str, text: str) -> None:
+    auto = play.table.auto
+    if auto and hero_id in auto.seats and not any(deed.hero_id == hero_id for deed in play.table.deeds) and not play.table.fight:
+        play.declare(hero_id, text)
+
+
+def _begin_fight(play: Play) -> None:
+    table = play.table
+    if table.auto and table.scene_id not in table.auto.met and table.scene.foes:
+        play.bring_scene()
+        table.auto.met = [*table.auto.met, table.scene_id]
+    for foe in table.foes:
+        if foe.fights and foe.hidden:
+            play.reveal(foe.foe_id)
+    play.start_fight()
+
+
+def _wake_everybody(play: Play) -> None:
+    table = play.table
+    down = [hero for hero in table.heroes if hero.fate in {"dying", "stable"}]
+    if not down:
+        return
+    beaten = not _able(table)
+    for hero in down:
+        if hero.fate == "dying":
+            play.steady(hero.hero_id)
+        play.adjust(hero.hero_id, "heal", "1")
+    if beaten:  # Beaten is not the end of the story: they wake up later, without the foes.
+        for foe in [one for one in table.foes if one.fights]:
+            play.remove_foe(foe.foe_id)
+        play.narrate_kept("你们一个接一个倒下。再睁开眼时，不知道过了多久，对手已经不见了，身上哪里都疼。你们还活着。")
+    else:
+        play.narrate_kept(f"战斗一停，同伴赶紧把{'、'.join(hero.name for hero in down)}扶起来，包好了伤口。")
+
+
+def _pace(table: Table, offered: Offers) -> str:
+    """A nudge for the Dungeon Master when nothing has come of the last few rounds."""
+    quiet = table.auto.quiet if table.auto else 0
+    if quiet < PATIENCE:
+        return ""
+    new = words.way_to_something_new(table)
+    hints = [*([f"让他们碰上“{next(iter(offered.checks))}”这条路子"] if offered.checks else []), *([f"把他们引向{new}"] if new else []), *(["让敌人现身"] if offered.fight else [])]
+    return "已经好几轮没有进展。这一轮要往前走一步：" + "，或者".join(hints or ["让故事收尾"]) + "。"
+
+
+def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuling) -> DndRuling:
+    """Only what was on offer, each thing once, and a step forward when nothing has happened for too long."""
+    called = {hero.hero_id: hero.name for hero in table.heroes}
+    taken: set[str] = set()
+    rulings: dict[str, HeroRuling] = {}
+    fighting = ruling.fight == words.YES and offered.fight
+    for deed in batch:
+        name = called[deed.hero_id]
+        if name in rulings:
+            continue
+        one = ruling.rulings.get(name) or HeroRuling()
+        finds = one.finds if one.finds in offered.checks and one.finds not in taken else ""
+        taken.add(finds)
+        # Nothing left to find: a good roll would have to be paid out in made-up evidence.
+        empty = not offered.checks and _SKILL_KEYS.get(one.roll) in _SEARCHING
+        roll = one.roll if one.roll in _SKILL_KEYS and not empty and not finds else words.NO_ROLL
+        rulings[name] = HeroRuling() if fighting else HeroRuling(finds=finds, roll=roll, hard=one.hard if one.hard in words.HARD else "中等")
+    goes_to = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else ""
+    ending = ruling.ending if ruling.ending in offered.endings else ""
+    quiet = table.auto.quiet if table.auto else 0
+    if quiet >= 2 * PATIENCE and not (fighting or goes_to or ending or any(one.finds for one in rulings.values())) and not batch[0].private:
+        if offered.checks:
+            rulings[next(iter(rulings))] = HeroRuling(finds=next(iter(offered.checks)))
+        elif new := words.way_to_something_new(table):
+            goes_to = new
+        elif offered.fight:
+            fighting, rulings = True, dict.fromkeys(rulings, HeroRuling())
+        elif offered.endings:
+            lately = runs(*(one.text for one in table.log[-40:] if one.only is None), size=2)
+            ending = max(offered.endings, key=lambda title: len(lately & runs(*(one.text for one in table.adventure.endings if one.title == title), size=2)))
+    return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "fight": words.YES if fighting else "否",
+                                     "gives": ruling.gives if ruling.gives in offered.rewards else "", "rest": ruling.rest if ruling.rest in offered.rests else "不休息", "ending": ending})
+
+
+def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:
+    """What the players hear: every result, nothing they have not earned, and all of what they have."""
+    open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *(one.does for one in told), *then.values()]
+    lines = []
+    for one in told:
+        text = cut(words.withhold(table, tidy(answer.results.get(one.name, "")), allowed=open_words), 320) if answer else ""
+        if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
+            text = f"{text}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
+        lines.append(text or words.plain_result(one))
+    after = cut(words.withhold(table, tidy(answer.after), allowed=open_words), 160) if answer else ""
+    return "\n".join([*lines, *([after] if after else [])])
+
+
+__all__ = ["DndAutoService", "all_ai", "check_name", "next_step"]

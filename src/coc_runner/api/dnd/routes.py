@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from coc_runner.api.dependencies import get_local_llm_service
 from coc_runner.api.dnd.adventure_page import render_adventure_tab
 from coc_runner.api.dnd.desk_actions import DESK_ACTIONS
+from coc_runner.api.dnd.desk_auto import ANCHOR as AUTO, live_with_ai, render_auto, render_player_auto
 from coc_runner.api.dnd.desk_help import ANCHOR as HELP
 from coc_runner.api.dnd.desk_page import desk_live, render_desk_body, render_steps_body, render_unreadable_body
 from coc_runner.api.dnd.forms import Form, line, number, one_of
@@ -25,13 +26,17 @@ from coc_runner.api.dnd.seats import join_dnd_table
 from coc_runner.api.local_web_trust import session_role_from_request, set_session_role_cookie
 from coc_runner.api.multipart_file_upload import ParsedMultipartFileUpload, read_single_multipart_file
 from coc_runner.api.web_app_layout import render_message_page, render_web_app_shell
+from coc_runner.api.web_auto_table import AI_KEEPER, chosen_tempers
 from coc_runner.api.web_forms import read_form_payload
 from coc_runner.api.web_join import leave_seat, render_access_page, rotate_join_code, show_join_page
 from coc_runner.api.web_live_table import wait_for_change
 from coc_runner.api.web_navigation import render_table_sidebar, seen_by_keeper
 from coc_runner.api.web_problems import explain_in_words
 from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
+from coc_runner.application.auto_table_runner import MOST_ROUNDS
 from coc_runner.application.character_sheet_upload import validate_character_sheet_upload
+from coc_runner.application.dnd_auto import all_ai
+from coc_runner.application.dnd_auto_runner import DndTableRunner
 from coc_runner.application.dnd_help import answer_for, kept_help, think_of_ideas
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.dnd.adventures import MOST_BYTES, as_file, built_in, from_file
@@ -54,6 +59,11 @@ MOST_SHOWN = 9
 
 def _service(request: Request) -> DndService:
     return request.app.state.dnd
+
+
+def _runner(request: Request) -> DndTableRunner | None:
+    """Only on the host's computer; the players' doorway has none."""
+    return getattr(request.app.state, "dnd_auto", None)
 
 
 def _missing() -> HTMLResponse:
@@ -148,14 +158,17 @@ def _open(request: Request, form: Form, adventure: Adventure | None = None) -> T
 
 # ---------------------------------------------------------------- the DM's side
 def _desk(request: Request, table: Table, *, problem: str = "", rolled: Sequence[str] = ()) -> HTMLResponse:
+    llm, runner = get_local_llm_service(request), _runner(request)
+    if runner:
+        runner.visited(table)
+    switch = render_auto(table, desk_forms(table.table_id, table.version), runner, ready=llm.enabled)
     if table.status == "lobby":
         access = request.app.state.session_role_access
         codes = {hero.hero_id: access.code_for(table.table_id, hero.hero_id) for hero in table.heroes}
-        body = render_dm_lobby(table, codes)
+        body = render_dm_lobby(table, codes) + switch
     else:
-        llm = get_local_llm_service(request)
-        body = render_desk_body(table, undo=_service(request).last_step(table), rolled=rolled, found=kept_help(table, llm) if llm.enabled else None)
-    return _shell(table.title, dm_sidebar(table, "desk"), _problem(problem) + body, live=desk_live(table), status_code=409 if problem else 200)
+        body = (switch if table.auto else "") + render_desk_body(table, undo=_service(request).last_step(table), rolled=rolled, found=kept_help(table, llm) if llm.enabled else None) + ("" if table.auto else switch)
+    return _shell(table.title, dm_sidebar(table, "desk"), _problem(problem) + body, live=live_with_ai(desk_live(table), table, runner), status_code=409 if problem else 200)
 
 
 @router.get("/{table_id}", response_class=HTMLResponse)
@@ -186,6 +199,13 @@ async def changes(table_id: str, request: Request, since: int = Query(default=0,
     return await wait_for_change(request, partial(_service(request).tables.version_of, table_id), since, wait)
 
 
+@router.get("/{table_id}/auto-changes")
+@router.get("/{table_id}/player/{hero_id}/auto-changes")
+async def auto_changes(table_id: str, request: Request, since: int = Query(default=0, ge=0), wait: float = Query(default=0, ge=0, le=20)) -> JSONResponse:
+    runner = _runner(request)
+    return await wait_for_change(request, partial(runner.page_version if runner else _service(request).tables.version_of, table_id), since, wait)
+
+
 @router.post("/{table_id}/do/{what}", response_class=HTMLResponse)
 async def desk_action(table_id: str, what: str, request: Request) -> Response:
     form = await read_form_payload(request)
@@ -206,6 +226,8 @@ def _desk_action(request: Request, table_id: str, what: str, form: Form) -> Resp
             return RedirectResponse("/app/sessions", status_code=303)
         if what in {"think", "speak-for"}:
             return _ask_the_model(request, table_id, what, form)
+        if what in {"sit", "run"}:
+            return _seat_the_ai(request, table_id, what, form)
         action = DESK_ACTIONS.get(what)
         if action is None:
             return _missing()
@@ -220,6 +242,27 @@ def _desk_action(request: Request, table_id: str, what: str, form: Form) -> Resp
         return RedirectResponse(table_path(table_id, "adventure"), status_code=303)
     shown = [one.entry_id for one in done.news]
     return RedirectResponse(table_path(table_id) + _with_result(what, done.news, shown) + (f"#{action.then}" if action.then else ""), status_code=303)
+
+
+def _seat_the_ai(request: Request, table_id: str, what: str, form: Form) -> Response:
+    """Who the local AI sits in for, and how far it may go."""
+    table, runner, llm = _service(request).table(table_id), _runner(request), get_local_llm_service(request)
+    if runner is None:
+        return _missing()
+    if what == "sit":
+        chosen = chosen_tempers(form)
+        given = {hero.hero_id: chosen[number] for number, hero in enumerate(table.heroes, start=1) if number in chosen}
+        runner.forget(table_id)
+        runner.table.seat(table_id, dm=form.get(AI_KEEPER) == "yes", seats=list(given), tempers=given)
+    elif table.auto is None:
+        raise Refusal("还没有让 AI 上桌。")
+    elif form.get("run") == "stop":
+        runner.stop(table_id)
+    elif not llm.enabled:
+        raise Refusal("本地 AI 没有打开，请先到「本地 AI」里选一个模型。")
+    else:
+        runner.start(table_id, rounds={"1": 1, "5": 5}.get(form.get("run", ""), MOST_ROUNDS) if all_ai(table) else None)
+    return RedirectResponse(f"{table_path(table_id)}#{AUTO}", status_code=303)
 
 
 def _ask_the_model(request: Request, table_id: str, what: str, form: Form) -> Response:
@@ -370,7 +413,11 @@ def _seat(request: Request, hero_id: str, table: Table, *, problem: str = "", ro
     view = view_for(table, hero_id)
     guest = getattr(request.state, "investigator_guest", False)
     sidebar = dm_sidebar(table, hero_id) if seen_by_keeper.get() and not guest else player_sidebar(view, "seat", guest=guest)
-    return _shell(view.me.name, sidebar, _problem(problem) + render_player_body(view, rolled=rolled), live=player_live(view), status_code=409 if problem else 200)
+    runner = None if guest else _runner(request)
+    if runner:
+        runner.visited(table)
+    return _shell(view.me.name, sidebar, _problem(problem) + render_player_auto(table, hero_id, runner) + render_player_body(view, rolled=rolled),
+                  live=live_with_ai(player_live(view), table, runner, hero_id), status_code=409 if problem else 200)
 
 
 def _closed_for_players() -> HTMLResponse:

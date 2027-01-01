@@ -62,6 +62,7 @@ from coc_runner.application.local_llm_service import (
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.keeper_turn_draft import KeeperTurnDraftService
 from coc_runner.application.chat_runner import ChatRunner
+from coc_runner.application.dnd_auto_runner import DndTableRunner
 from coc_runner.application.local_ai_configuration import LocalAIConfigurationService
 from coc_runner.infrastructure.chat_connectors import TROUBLE as CHAT_TROUBLE, ChatTrouble, chat_connector
 from coc_runner.infrastructure.chat_settings_repository import SqlAlchemyChatSettings
@@ -147,6 +148,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
             app.state.local_ai_configuration.synchronize(lambda llm: set_local_llm_service(app, llm))
             app.state.session_service.auto_tables = AutoTableRunner(
                 app.state.session_service, lambda: app.state.local_llm_service)
+            app.state.dnd_auto = DndTableRunner(app.state.dnd, lambda: app.state.local_llm_service)
             app.state.chat = ChatRunner(
                 app.state.session_service, SqlAlchemyChatSettings(database.session_factory), chat_connector, ChatTrouble, CHAT_TROUBLE,
                 explain=explain_in_words)
@@ -165,6 +167,8 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         finally:
             if not investigator_guest:
                 app.state.chat.close()
+            if runner := getattr(app.state, "dnd_auto", None):
+                runner.close()
             if runner := app.state.session_service.auto_tables:
                 runner.close()
 

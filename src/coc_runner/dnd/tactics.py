@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from coc_runner.dnd.ground import Spot, apart, distances, write_spot
 from coc_runner.dnd.magic import spell_range
-from coc_runner.dnd.models import Ask, Attack, Foe, FoeAttack, Hero, Spell
+from coc_runner.dnd.models import Ask, Attack, Foe, FoeAttack, Hero, Spell, Table
 from coc_runner.dnd.play import Play
 from coc_runner.dnd.rules import HELPLESS, Amount, Refusal, read_amount
 
@@ -283,6 +283,20 @@ def over(play: Play) -> bool:
     return not any(one.fights for one in play.table.foes) or not any(one.fate == "up" and one.hp for one in play.table.heroes)
 
 
+def waits_for(table: Table, seats: Collection[str], *, dm: bool) -> list[str] | None:
+    """Which players a fight waits for, an empty list for the person who runs it, or nothing when it can go on by itself."""
+    fight = table.fight
+    if fight is None or any(one.hero_id in seats for one in table.asks):
+        return None
+    if table.asks:
+        return list(dict.fromkeys(one.hero_id for one in table.asks))
+    if dm and not (any(one.fights for one in table.foes) and any(one.fate == "up" and one.hp for one in table.heroes)):
+        return None
+    if table.hero(fight.current) and fight.current not in seats:
+        return [fight.current]
+    return None if fight.current in seats or dm else []
+
+
 def go_on(play: Play, seats: Collection[str], *, dm: bool, kind: Collection[str] = ()) -> bool:
     """The next thing in a fight that nobody at the table has to do. ``seats``: heroes without a player; ``dm``: the foes too.
 
@@ -317,4 +331,4 @@ def go_on(play: Play, seats: Collection[str], *, dm: bool, kind: Collection[str]
     return False
 
 
-__all__: Sequence[str] = ["DONE", "answer", "enemies", "foe_acts", "foe_answers", "go_on", "hero_acts", "mean", "over"]
+__all__: Sequence[str] = ["DONE", "answer", "enemies", "foe_acts", "foe_answers", "go_on", "hero_acts", "mean", "over", "waits_for"]

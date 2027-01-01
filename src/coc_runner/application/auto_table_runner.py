@@ -1,11 +1,12 @@
 """Keeps the automatic tables moving, each in a thread of its own, on the host's computer only."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import logging
 from threading import Event, Lock, Thread
 from time import monotonic
+from typing import ClassVar
 
 from coc_runner.application.auto_table import WAITING, AutoTableService, Kind, Next, next_step
 from coc_runner.application.local_llm_service import LocalLLMService, LocalTurnDraftUnavailable
@@ -21,7 +22,7 @@ _PATIENT_FOR = 2 * 60 * 60  # How long an unattended table is watched before it 
 _TRIES = 6
 _DOING = {
     Kind.DECLARE: "{names}正在想要做什么……", Kind.ROLL: "{names}在掷骰……", Kind.RULE: "AI 主持人正在裁定……",
-    Kind.TELL: "AI 主持人正在讲结果……", Kind.END: "故事要收尾了……",
+    Kind.TELL: "AI 主持人正在讲结果……", Kind.END: "故事要收尾了……", Kind.FIGHT: "正在打……", Kind.TIDY: "正在收拾战场……",
 }
 
 
@@ -55,6 +56,18 @@ class AutoTableRunner:
     def __post_init__(self) -> None:
         self.table = self.table or AutoTableService(self.sessions)
 
+    # --- what a D&D table does in its own way -------------------------------------------------------------------------
+
+    _busy: ClassVar[tuple[type[Exception], ...]] = (ConflictError,)
+    _unreadable: ClassVar[tuple[type[Exception], ...]] = (StoredSessionUnreadable,)
+
+    def _version(self, session_id: str) -> int | None:
+        return self.sessions.state_version_of(session_id)
+
+    def _names(self, session_id: str) -> dict[str, str]:
+        session = self.sessions.repository.get(session_id)
+        return {person.actor_id: person.display_name for person in session.participants} if session else {}
+
     # --- for the pages -----------------------------------------------------------------------------------------------
 
     def status(self, session_id: str) -> Status:
@@ -63,7 +76,7 @@ class AutoTableRunner:
 
     def page_version(self, session_id: str) -> int | None:
         """The table's own version with the runner's news mixed in, so an open desk hears about both."""
-        version = self.sessions.state_version_of(session_id)
+        version = self._version(session_id)
         return None if version is None else version * 1000 + self._ticks.get(session_id, 0) % 1000
 
     def visited(self, session: SessionState) -> None:
@@ -137,10 +150,10 @@ class AutoTableRunner:
                 if step.kind == Kind.DECLARE and table.rounds_left is not None and rounds >= table.rounds_left:
                     return finish(f"走完了 {rounds} 轮。")
                 self._say(session_id, table, Status(
-                    running=True, doing=_doing(self.sessions, session_id, step), rounds=rounds, waiting=step.kind in WAITING))
+                    running=True, doing=doing(step, self._names(session_id)), rounds=rounds, waiting=step.kind in WAITING))
                 step = self.table.advance(session_id, self.model(), still_on=lambda: not table.stop.is_set())
                 clashes = 0
-            except ConflictError as exc:  # Somebody pressed a button at the same moment.
+            except self._busy as exc:  # Somebody pressed a button at the same moment.
                 clashes += 1
                 if clashes >= _TRIES:
                     logger.warning("automatic table could not go on: %s", exc)
@@ -149,7 +162,7 @@ class AutoTableRunner:
                 continue
             except LocalTurnDraftUnavailable as exc:
                 return finish(str(exc), trouble=True)
-            except (LookupError, StoredSessionUnreadable):
+            except (LookupError, *self._unreadable):
                 return finish("这个团打不开了。", trouble=True)
             except Exception:  # A thread has nobody above it to tell.
                 logger.exception("automatic table stopped")
@@ -163,22 +176,17 @@ class AutoTableRunner:
                 continue
             if table.rounds_left is not None:
                 return finish(step.why)  # Nobody is expected at this table.
-            version = self.sessions.state_version_of(session_id)
-            while not table.stop.wait(_LOOK_EVERY) and self.sessions.state_version_of(session_id) == version:
+            version = self._version(session_id)
+            while not table.stop.wait(_LOOK_EVERY) and self._version(session_id) == version:
                 if monotonic() - quiet_since > _PATIENT_FOR:
                     return finish("很久没有人动，先停下了。")
             quiet_since = monotonic()
 
 
-def _doing(sessions: SessionService, session_id: str, step: Next) -> str:
+def doing(step: Next, people: Mapping[str, str]) -> str:
     if step.kind in {Kind.PLAYERS, Kind.KEEPER}:
         return step.why
-    text = _DOING.get(step.kind, "AI 主持人正在准备……")
-    if "{names}" not in text:
-        return text
-    session = sessions.repository.get(session_id)
-    people = {person.actor_id: person.display_name for person in session.participants} if session else {}
-    return text.format(names="、".join(people.get(actor, "调查员") for actor in step.actors))
+    return _DOING.get(step.kind, "AI 主持人正在准备……").format(names="、".join(people.get(actor, "有人") for actor in step.actors))
 
 
 def all_ai(session: SessionState) -> bool:

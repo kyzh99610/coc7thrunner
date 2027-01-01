@@ -1,0 +1,176 @@
+"""The local AI at a D&D table. The model is a stand-in that picks at random; the fights need none."""
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterator, Sequence
+import random
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.application import dnd_auto_words as words
+from coc_runner.application.auto_table import WAITING, Kind
+from coc_runner.application.dnd_auto import DndAutoService, next_step
+from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.config import Settings
+from coc_runner.dnd import tactics
+from coc_runner.dnd.adventures import built_in
+from coc_runner.dnd.bestiary import BESTIARY
+from coc_runner.dnd.cards import ready_made
+from coc_runner.dnd.models import Table
+from coc_runner.dnd.service import DndService
+from coc_runner.main import create_app
+from tests.dnd_party import brawl, fighter, room, wizard
+from tests.test_auto_table import StandIn
+
+
+class Fair:
+    def __init__(self, seed: int) -> None:
+        self.random = random.Random(seed)
+
+    def roll(self, sides: int) -> int:
+        return self.random.randint(1, sides)
+
+
+@pytest.fixture
+def tables(tmp_path) -> Iterator[DndService]:
+    with TestClient(create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'dnd-auto.db').as_posix()}"))) as client:
+        service = client.app.state.dnd
+        service.dice = Fair(3)
+        yield service
+
+
+def _open(tables: DndService, place: int = 0, players: int = 3, *, people: Sequence[int] = (), dm: bool = True) -> tuple[DndAutoService, str]:
+    table = tables.create(adventure=built_in()[place], title="", players=["甲", "乙", "丙", "丁"][:players], ready=True, level=built_in()[place].start_level)
+    auto = DndAutoService(tables)
+    auto.seat(table.table_id, dm=dm, seats=[hero.hero_id for at, hero in enumerate(table.heroes) if at not in people])
+    tables.change(table.table_id, lambda play: play.start(), label="开场")
+    return auto, table.table_id
+
+
+def _play(auto: DndAutoService, table_id: str, model: StandIn, steps: int = 900) -> list[Kind]:
+    llm, done = LocalLLMService(model, enabled=True), []
+    for _ in range(steps):
+        done.append(auto.advance(table_id, llm).kind)
+        if done[-1] in WAITING:
+            break
+    return done
+
+
+def _walks_on():
+    """Goes wherever it has been least, and takes the ending as soon as there is one."""
+    been: Counter[str] = Counter()
+
+    def pick(key: str, choices: list[str]) -> str | None:
+        if key == "goes_to" and len(choices) > 1:
+            place = min(choices[1:], key=lambda name: been[name])
+            been[place] += 1
+            return place
+        return choices[-1] if key == "ending" else None
+    return pick
+
+
+@pytest.mark.parametrize(("place", "players", "nonsense"), [(0, 3, 0), (1, 2, 0), (0, 1, .3), (1, 1, 1)])
+def test_every_adventure_plays_itself_to_an_end(tables, place, players, nonsense) -> None:
+    auto, table_id = _open(tables, place, players)
+    done = _play(auto, table_id, StandIn(players, nonsense=nonsense, picks=_walks_on()))
+    now = tables.table(table_id)
+    assert done[-1] == Kind.CLOSED and now.status == "ended" and now.ending
+    assert Kind.FIGHT in done and len(now.visited) > 1
+
+
+@pytest.mark.parametrize("edition", ["2014", "2024"])
+def test_fights_end_without_anybody_at_the_table(edition) -> None:
+    """All sorts of parties against all sorts of foes, with and without a map."""
+    dice, kinds = random.Random(edition), [kind for kind in BESTIARY.values() if 0 < kind.xp <= 1800]
+    for turn in range(30):
+        heroes = [ready_made(dice.randrange(4), level=dice.choice([1, 3, 5, 9]), edition=edition, hero_id=f"hero-{place}") for place in range(dice.randint(1, 4))]
+        play = room(*heroes, edition=edition)
+        play.dice = Fair(turn)
+        play.bring(dice.choice(kinds).name, dice.randint(1, 4))
+        play.start_fight(ground=bool(turn % 2))
+        seats = {hero.hero_id for hero in heroes}
+        for _ in range(2500):
+            if not play.table.fight:
+                break
+            assert tactics.waits_for(play.table, seats, dm=True) is None
+            assert tactics.go_on(play, seats, dm=True, kind=seats)
+        assert play.table.fight is None and tactics.over(play), [foe.name for foe in play.table.foes]
+
+
+def test_a_fight_waits_for_the_people_in_it_and_for_nobody_else() -> None:
+    play = brawl(fighter(), wizard(), count=1)
+    play.dice = Fair(1)
+    mine, other = (hero.hero_id for hero in play.table.heroes)
+    assert tactics.waits_for(play.table, {other}, dm=True) == [mine]
+    assert not tactics.go_on(play, {other}, dm=True)
+    play.next_turn(mine)
+    while play.table.fight and play.table.fight.current != mine:
+        assert tactics.go_on(play, {other}, dm=True)
+    assert tactics.waits_for(play.table, {mine, other}, dm=False) is None
+
+
+def _secrets(table: Table) -> list[str]:
+    return [table.scene.notes, *(one.about for one in table.adventure.people)]
+
+
+def test_players_see_only_their_own_page_and_hear_no_secrets(tables) -> None:
+    auto, table_id = _open(tables)
+    hero = tables.table(table_id).heroes[1]
+    tables.change(table_id, lambda play: play.narrate("只有你看见窗外有人影。", only=[hero.hero_id]), label="")
+    model = StandIn(2, says=lambda key, context: (context.get("place", {}).get("keeper_notes") or "我去看看炉子。")[:80] if isinstance(context.get("place"), dict) else "刀光一闪。")
+    llm = LocalLLMService(model, enabled=True)
+    for _ in range(12):
+        auto.advance(table_id, llm)
+    for who, context in model.asked:
+        if who == "玩家":
+            seen = str(context)
+            assert "keeper_notes" not in seen and not any(secret and secret[:20] in seen for secret in _secrets(tables.table(table_id)))
+            if "窗外有人影" in seen:
+                assert [one["name"] for one in context["you_play"]] == [hero.name]
+    now = tables.table(table_id)
+    told = "".join(one.text for one in now.log if one.kind == "say")
+    for scene in now.adventure.scenes:
+        assert not scene.notes or scene.notes[:30] not in told
+
+
+def test_what_the_adventure_says_is_never_lost(tables) -> None:
+    """A passed check gives all of its text, whatever the model makes of it."""
+    auto, table_id = _open(tables, players=1)
+    table = tables.table(table_id)
+    check = table.adventure.scenes[0].checks[0]
+    model = StandIn(1, says=lambda key, context: "嗯，好。", picks=lambda key, choices: (check.when or "") if key == "finds" and check.when in choices else choices[0])
+    llm = LocalLLMService(model, enabled=True)
+    tables.dice = Fair(1)
+    tables.dice.roll = lambda sides: sides  # type: ignore[method-assign]
+    while not tables.table(table_id).done_checks:
+        assert auto.advance(table_id, llm).kind not in WAITING
+    told = "".join(one.text for one in tables.table(table_id).log if one.kind == "say")
+    assert check.passed in told
+
+
+def test_a_person_runs_the_table_and_the_ai_only_fills_a_seat(tables) -> None:
+    auto, table_id = _open(tables, players=2, people=[0], dm=False)
+    llm = LocalLLMService(StandIn(1), enabled=True)
+    assert auto.advance(table_id, llm).kind == Kind.DECLARE
+    assert auto.advance(table_id, llm).kind == Kind.KEEPER, "one line, then it is the host's turn"
+    deed = tables.table(table_id).deeds[0]
+    tables.change(table_id, lambda play: play.narrate("炉火噼啪响了一声。", answers=[deed.deed_id]), label="")
+    assert next_step(tables.table(table_id)).kind == Kind.DECLARE
+
+
+def test_the_way_on_opens_when_nothing_happens_for_too_long(tables) -> None:
+    auto, table_id = _open(tables, players=1)
+    model = StandIn(1, picks=lambda key, choices: choices[0])  # never finds, never goes, never fights
+    llm = LocalLLMService(model, enabled=True)
+    for _ in range(80):
+        auto.advance(table_id, llm)
+    now = tables.table(table_id)
+    assert now.done_checks or len(now.visited) > 1
+    assert any("没有进展" in context.get("pace", "") for _, context in model.asked)
+
+
+def test_offers_hold_the_ending_back_until_the_road_ends(tables) -> None:
+    _, table_id = _open(tables)
+    table = tables.table(table_id)
+    assert not words.offers(table).endings

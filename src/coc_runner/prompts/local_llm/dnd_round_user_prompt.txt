@@ -1,0 +1,7 @@
+当前任务：{{task_label}}
+
+heroes 是冒险者和现在的状态，what_happened 按先后排列。
+
+{{context_json}}
+
+只返回 JSON。
