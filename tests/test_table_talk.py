@@ -64,6 +64,7 @@ class Two:
 # --- what is said ----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("written", "said"), [
+    ("那个，我能用图书馆使用查点别的吗", "那个，我能用图书馆使用查点别的吗"), ("我可以过个聆听吗？", "我可以过个聆听吗？"), ("我能进去看看吗？", ""), ("我用侦查看看桌子", ""),
     ("（这里几楼？）", "这里几楼？"), ("(我去接个电话)", "我去接个电话"), ("（好）（等我一下）", "好 等我一下"), ("（悄悄地）我溜进去", ""), ("我看看（小声）", ""), ("", ""),
     # Without any brackets, as people type it.
     ("哈哈哈哈", "哈哈哈哈"), ("？？？", "？？？"), ("233333", "233333"), ("等我一下，我去接个电话", "等我一下，我去接个电话"), ("kp，我们现在在哪？", "kp，我们现在在哪？"), ("KP 我有什么技能", "KP 我有什么技能"), ("kp 我能不能直接黑进他的电脑", "kp 我能不能直接黑进他的电脑"), ("在吗", "在吗"), *((one, one) for one in ("我们现在在哪来着？", "话说现在是什么情况", "刚才说到哪了", "该谁了？", "发生了什么？", "我在哪", "话说那个巨人跟来了没", "对了，我的枪还在吗？")), ("手滑了", "手滑了"),
@@ -279,6 +280,42 @@ def test_leaving_somebody_behind_is_no_reason_to_stay() -> None:
     text = "我让老陈留在饭店盯着博士，我自己去杂货铺"
     assert words.where_to([words.own_way(text)], ["杂货铺", "后山"]) == "杂货铺" and words.agreed_to_go([words.own_way(text)], "杂货铺")
     assert not words.split_up(text) and words.split_up("你去外面望风，我去仓库")
+
+
+def test_come_along_to_the_place_they_are_in() -> None:
+    assert words.already_here("我叫上老陈一起去饭店", "山间大饭店", ["火车站", "后山"])
+    assert not words.already_here("我去火车站", "山间大饭店", ["火车站", "后山"]) and not words.already_here("我看看饭店的菜单", "山间大饭店", ["火车站"])
+
+
+def test_a_way_nobody_has_found_is_said_out_loud() -> None:
+    stays = "有人想去后山洞穴，可是现在还没有人知道那里在哪、怎么进去。"
+    assert words.no_way_yet(stays, "林舟买好了盐。") == "去后山洞穴的路，眼下还没有着落。"
+    assert not words.no_way_yet(stays, "没有人知道洞穴在哪。") and not words.no_way_yet("大家都留在这里。", "")
+
+
+def test_nobody_is_away_from_the_place_where_he_is_met(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    way, npc = auto_table.exits(now)[0], now.scenario.npcs[0]
+    now.canonical_state.npc_runtime[npc.npc_id].active_scene_id = way.scene_id
+    assert words.meets_them(now, f"{npc.name}却不在店里，只留下一张纸条。门开着。", way.title) == "门开着。"
+    now.canonical_state.npc_runtime[npc.npc_id].active_scene_id = None
+    assert words.meets_them(now, f"{npc.name}却不在店里。", way.title) == f"{npc.name}却不在店里。"
+
+
+def test_the_thing_in_the_cave_does_not_walk_into_the_shop_with_an_old_book(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    npc, scene = now.scenario.npcs[0], next(one for one in now.scenario.scenes if one.scene_id == now.current_scene.scene_id)
+    clue = next(one for one in now.scenario.clues if one.clue_id in scene.linked_clue_ids)
+    runtime = now.canonical_state.npc_runtime[npc.npc_id]
+    npc.initial_scene_id = runtime.active_scene_id = None
+    runtime.present_in_scene, clue.text = False, f"旧书上写着{npc.name}的事。"
+    for note, comes in (("想保住这家店。", True), ("不是人。吞吃声音。", False), ("和沈默是同一个人，眼下用沈默这个名字。", False)):
+        npc.keeper_notes = [note]
+        assert (npc in auto_table.may_enter(now)) is comes, note
+    npc.keeper_notes, scene.summary = ["不是人。吞吃声音。"], f"{npc.name}就在屋子中央。"
+    assert npc in auto_table.may_enter(now)
 
 
 def test_shopping_is_done_in_the_shop(app) -> None:

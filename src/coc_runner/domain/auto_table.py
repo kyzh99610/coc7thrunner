@@ -193,12 +193,15 @@ def next_decision(session: SessionState) -> ScenarioBeat | None:
 
 
 _GONE = re.compile("失踪|下落不明|困|遇害|遇难|死去|去世")
+_NO_GUEST = re.compile("不是人|和[^，。]{2,20}是同一个人")  # An old book in the shop speaks of the thing in the cave. That does not bring it into the shop.
 _ELSEWHERE = re.compile("先别|别说|别提|不在|去[^，。]{1,8}找")
 
 
 def _could_walk_in(npc: ScenarioNPC, about: str, place: str) -> bool:
     called = {npc.name, npc.name[-3:] if len(npc.name) > 4 else npc.name}
     told = [part for part in re.split(r"[。！？；\n]", about) if any(name in part for name in called)]
+    if re.match("和[^，。]{2,20}是同一个人", "".join(npc.keeper_notes[:1])):
+        return False  # He is here already, under his other name.
     if _GONE.search("".join([npc.role or "", *npc.keeper_notes[:1]])):
         return any(re.search("这里|这儿", part) and not _ELSEWHERE.search(part) for part in told)  # Whoever is missing is only found where the module says so.
     return any(not _ELSEWHERE.search(part) for part in told) or bool(_pairs(npc.role or "") & _pairs(place))
@@ -218,10 +221,11 @@ def may_enter(session: SessionState) -> list[ScenarioNPC]:
     if scene is None or session.canonical_state is None:
         return []
     clues = [clue for clue in session.scenario.clues if clue.clue_id in scene.linked_clue_ids]
-    about = "\n".join([scene.summary, *scene.keeper_notes, *(part for clue in clues for part in (
+    own = "\n".join([scene.summary, *scene.keeper_notes])
+    about = "\n".join([own, *(part for clue in clues for part in (
         clue.text, clue.fail_forward_text or "", *clue.alternate_paths))])
     free = [npc for npc in session.scenario.npcs
-            if npc.initial_scene_id is None and _could_walk_in(npc, about, scene.title)
+            if npc.initial_scene_id is None and _could_walk_in(npc, own if _NO_GUEST.match("".join(npc.keeper_notes[:1])) else about, scene.title)
             and (runtime := session.canonical_state.npc_runtime.get(npc.npc_id)) is not None
             and not (runtime.present_in_scene and runtime.active_scene_id == here)]
     # In a crowded place not everybody is introduced on arriving. They are still there.

@@ -604,6 +604,8 @@ class AutoTableService:
         near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
         if nobody_knows := words.names_one_of(said, [scene.title for scene in auto_table.shut(session) if scene.title not in offered.ways]):
             goes_to, stays = "", f"有人想去{nobody_knows}，可是现在还没有人知道那里在哪、怎么进去。讲眼下缺什么，不说那里是什么样。谁也没有离开。"
+        elif goes_to and not any(wanted) and any(words.already_here(text, session.current_scene.title, offered.ways) for text in said):
+            goes_to, stays = "", f"大家已经在{session.current_scene.title}了，这一轮就在这里，谁也没有离开。"
         elif goes_to and people and not words.agreed_to_go(said, goes_to) and goes_to not in wanted:
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
@@ -706,9 +708,9 @@ class AutoTableService:
 
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
-            if who and who in text and "“" in text and "不在" not in text:
-                return ""  # Somebody else has answered in his name.
-            return text if ruling.goes_to else words.stays_put(session, text)
+            if who and not one.learns and "不在" not in text:
+                return ""  # Somebody else has answered in his name, or nobody says that he is not there.
+            return words.meets_them(session, text, ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
         said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1]) for one in told}
         if len(session.participants) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
@@ -719,6 +721,7 @@ class AutoTableService:
         if not ruling.goes_to and not ruling.decision:
             after = words.stays_put(session, words.nothing_settled(after))
         after = words.cut(safe(after), 200)
+        after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
         self._publish(session, sources, ruling, told=said, after=after, finds=finds)
         self._rulings.pop(session_id, None)
 

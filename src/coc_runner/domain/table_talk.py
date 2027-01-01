@@ -18,6 +18,9 @@ _NOT_A_DEED = re.compile(
 _TO_THE_KEEPER = re.compile(r"@?(?:kp|dm|gm|主持人?|守秘人|城主)[，, 、]?\s*[^：:\n]{2,60}?(?:[?？]|[吗呢么]|哪(?:里|儿)?|谁|多少|什么(?:技能|东西|意思|线索)?)[。.…~～?？]*", re.I)
 
 _MAY_I = re.compile(r"@?(?:kp|dm|gm|主持人?|守秘人|城主)[，, 、]?\s*(?:请问|问一下)?[^：:，,。\n]{0,6}?(?:能不能|可不可以|能否|可否|要不要|会不会|是不是)[^。！!\n]{2,50}", re.I)
+# “Can I use Library Use for something else?” asks for the rules, not for directions.
+_MY_SKILL = re.compile(r"(?:(?:那个?|话说|请问|呃|诶|哎)[，, ]?)*我(?:能不能|可不可以|能|可以)(?:再)?(?:用|过|投|骰|掷|拿)(?:一?[个次下])?(?:我的)?(?:侦查|聆听|图书馆(?:使用)?|心理学|话术|说服|恐吓|魅惑|潜行|乔装|急救|医学|锁匠|神秘学|追踪|导航|幸运|灵感|知识"
+                       r"|察觉|洞悉|隐匿|巧手|运动|特技|游说|欺瞒|威吓|调查|奥秘|历史|自然|宗教|医药|求生|表演|力量|敏捷|体质|智力|感知|魅力|意志|外貌|教育)[^“”。！!\n]{0,20}(?:吗|么|呢|[？?])[？?。~～…]*")
 # The player has lost the thread. Nobody's hero asks the air “so where are we again?”.
 _LOST = re.compile(r"(?:(?:我们|咱们|大家|我|刚才|现在|这会儿|话说|所以|那|呃|诶|哎)[，, ]?)*(?:(?:现在|到底|是)*在(?:哪(?:里|儿)?|什么地方)|(?:说|讲|玩|进行)到(?:哪(?:里|儿)?|什么地方)|(?:是)?什么情况|(?:该|轮到)谁|该干(?:嘛|什么|啥)|要(?:干(?:嘛|什么|啥))|(?:的)?任务是什么|发生了?什么)(?:来着|了|来了|的|说|行动|说话)*[啊呀呢吧哈]?[。.…~～?？!！]*")
 
@@ -38,7 +41,7 @@ def only_talk(written: str) -> str:
 
     Laughter, “back in a minute” and “KP, where are we?” need no brackets."""
     text = written.strip()
-    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text) or _MAY_I.fullmatch(text) or _LOST.fullmatch(text) or _BY_THE_WAY.fullmatch(text):
+    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text) or _MAY_I.fullmatch(text) or _MY_SKILL.fullmatch(text) or _LOST.fullmatch(text) or _BY_THE_WAY.fullmatch(text):
         return text
     if not text.startswith(("（", "(")):
         return ""

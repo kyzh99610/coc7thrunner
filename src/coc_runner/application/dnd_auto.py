@@ -375,7 +375,9 @@ class DndAutoService:
             now.auto = (now.auto or auto).model_copy(update={"quiet": 0 if moved else auto.quiet + 1, "along": walking})
             play.narrate(text, only=listeners, answers=[deed.deed_id for deed in batch])
             if reward:
-                play.give_reward(reward.reward_id, "")
+                about = runs(reward.where, *reward.items, size=2)
+                finder = max(batch, key=lambda deed: len(runs(deed.text, size=2) & about))
+                play.give_reward(reward.reward_id, "", first=finder.hero_id or "")
             if last_call and not fighting and not scene:
                 play.narrate(LAST_CALL)
             if ending:

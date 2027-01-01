@@ -17,7 +17,8 @@ from coc_runner.dnd import tactics
 from coc_runner.dnd.adventures import built_in
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.cards import ready_made
-from coc_runner.dnd.models import Adventure, Ending, Exit, Scene, SceneCheck, Sitting, Table
+from coc_runner.dnd.models import Adventure, Ending, Exit, Reward, Scene, SceneCheck, Sitting, Table
+from coc_runner.dnd.play import Play
 from coc_runner.dnd.service import DndService
 from coc_runner.main import create_app
 from tests.dnd_party import brawl, fighter, room, wizard
@@ -96,6 +97,18 @@ def test_fights_end_without_anybody_at_the_table(edition) -> None:
             assert tactics.waits_for(play.table, seats, dm=True) is None
             assert tactics.go_on(play, seats, dm=True, kind=seats)
         assert play.table.fight is None and tactics.over(play), [foe.name for foe in play.table.foes]
+
+
+def test_whoever_opens_the_chest_has_the_first_pick(tables) -> None:
+    _, table_id = _open(tables, 0, 3)
+    table = tables.table(table_id)
+    chest = Reward(where="墙角的箱子", items=["铜镜"], gold=10)
+    table.scene.rewards.append(chest)
+    play, last = Play(table, Fair(1)), table.heroes[-1]
+    before = [hero.gold for hero in table.heroes]
+    play.give_reward(chest.reward_id, "", first=last.hero_id)
+    assert [any(item.name == "铜镜" for item in hero.items) for hero in table.heroes] == [False, False, True]
+    assert [hero.gold - had for hero, had in zip(table.heroes, before, strict=True)] == [3, 3, 4]
 
 
 def test_what_lies_in_view_can_be_looked_at_from_here(tables) -> None:

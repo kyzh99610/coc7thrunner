@@ -736,6 +736,25 @@ def missing_here(session: SessionState, text: str, goes_to: str = "") -> tuple[s
     return (gone[1], where) if gone and not (goes_to and where.endswith(f"在{goes_to}")) else ("", "")
 
 
+def already_here(text: str, here: str, ways: Iterable[str]) -> bool:
+    """“Come along to the hotel!”, said in the lobby of the hotel."""
+    return not where_to([text], ways) and any(re.split("去|到|回", part)[-1][:2] in here for part in _bound_for([text]))
+
+
+def no_way_yet(stays: str, told: str) -> str:
+    """They asked for a place nobody has found. If the telling does not say so, the table does."""
+    place = re.match("有人想去(.+?)，可是", stays)
+    return f"去{place[1]}的路，眼下还没有着落。" if place and place[1] not in told and place[1][-2:] not in told else ""
+
+
+def meets_them(session: SessionState, text: str, goes_to: str) -> str:
+    """“She is not in the shop”, and there she stands when everybody walks in."""
+    there = next((scene.scene_id for scene in session.scenario.scenes if scene.title == goes_to), "")
+    runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
+    who = [word for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id == there and there for word in (npc.name, _short_name(npc.name))]
+    return mended(part for part in sentences(text) if not (who and re.search(f"(?:{'|'.join(map(re.escape, who))})[^，。“”]{{0,6}}不在", _unquoted(part)))) if who else text
+
+
 def stays_put(session: SessionState, text: str) -> str:
     """“He hurries off to the shop”, when nobody has gone anywhere: the next round begins right here."""
     here = session.current_scene

@@ -284,7 +284,8 @@ class Play(Resting):
             raise Refusal("先写点什么。")
         self.note("say", text, who=DM, only=list(only) or None)
 
-    def give_reward(self, reward_id: str, hero_id: str) -> None:
+    def give_reward(self, reward_id: str, hero_id: str, *, first: str = "") -> None:
+        """To one hero, or shared out among everybody. ``first``: whoever turned it up has the first pick."""
         reward = next((one for scene in self.table.adventure.scenes for one in scene.rewards if one.reward_id == reward_id), None)
         if reward is None:
             raise Refusal("剧本里没有这一条了。")
@@ -294,7 +295,7 @@ class Play(Resting):
         if hero_id:
             self.give(hero_id, items=reward.items, gold=reward.gold, where=reward.where)
             return
-        heroes = self._standing()
+        heroes = sorted(self._standing(), key=lambda one: one.hero_id != first)
         for place, hero in enumerate(heroes):
             share = reward.gold // len(heroes) + (place < reward.gold % len(heroes))
             mine = reward.items[place::len(heroes)]
