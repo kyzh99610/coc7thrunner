@@ -248,7 +248,8 @@ def whole(text: str) -> str:
     ends = [match.end() for match in re.finditer(r"[。！？!?…]”?", text)]
     if ends:
         return text[:ends[-1]]
-    return "" if _HANGS.search(text) else f"{text}。"
+    kept, comma, _ = text.rpartition("，")
+    return f"{kept}。" if comma else "" if _HANGS.search(text) else f"{text}。"
 
 
 def _finished(text: str) -> str:
