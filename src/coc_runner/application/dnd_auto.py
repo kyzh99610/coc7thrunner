@@ -357,7 +357,7 @@ class DndAutoService:
         asked = {one.name: words.asks_somebody(table, one.does) for one in told}
 
         def evasive(texts: Mapping[str, str]) -> list[str]:
-            return [name for name, lines in says.items() if texts[name] and dodges(texts[name], [*lines, *words.mentioned(table, asked_for[name])])]
+            return [name for name, lines in says.items() if texts.get(name) and dodges(texts[name], [*lines, *words.mentioned(table, asked_for[name])])]
         texts = news(answer)
         context, schema = words.telling_context(table, told, then=then)
         if {"stirs", "along"} & set(then) or any(one.roll for one in told) or not all(texts.values()) or mute(texts) or evasive(texts):

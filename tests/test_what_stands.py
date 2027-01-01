@@ -1,18 +1,21 @@
 """Whoever is asked answers for himself, and nobody tells the opposite of what was told two rounds ago."""
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
 from coc_runner.application.straight_answers import answers_to, not_twice, offers_to_all
+from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
     NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
-from tests.test_dnd_auto import StandIn, _asks, _inn, tables  # noqa: F401
+from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
 
 _PEOPLE = [somebody("秦老板", "旅店老板，五十来岁"), somebody("张嫂", "厨娘"), somebody("罗伯特·哈德", "看守灯塔的人，左撇子"), somebody("第七位房客", "灰雨衣，草帽，从不抬头。\n其实是失踪的船长。")]
 
@@ -226,6 +229,27 @@ def test_the_inn_stays_as_it_was_told(tables) -> None:  # noqa: F811
     assert "都是十三个" in _asks(tables, auto, table_id, hero, "我问伊芙琳：昨晚数人头，数到几个？", model).log[-1].text
     told = _asks(tables, auto, table_id, hero, "我问伊芙琳：裹大衣的客人是什么时候来的？", model).log[-1].text
     assert "今早才进" not in told and told.startswith("伊芙琳") and "数过三遍" in _reminders(model)
+
+
+def test_one_of_two_gets_a_second_answer(tables) -> None:  # noqa: F811
+    """Both ask something, and only what one of them hears does not fit."""
+    auto, table_id = _open(tables, next(at for at, one in enumerate(built_in()) if one.title == "第十三位客人"), 2, people=[0, 1])
+    first, second = tables.table(table_id).heroes
+    told, tries = {first.name: ["伊芙琳说：“他今早才进的门，连行李都没有。”", "伊芙琳说：“他天黑前来的，付的现钱。”"], second.name: ["贝尔纳说：“箱子就在我脚边，锁着的。”"] * 2}, Counter()
+
+    def says(key: str, context: dict[str, Any]) -> str | None:
+        if key not in told:
+            return "" if key == "after" else _SIDES.get(key)
+        tries[key] += 1
+        return told[key][min(tries[key], 2) - 1]
+    chosen = {"finds": "", "roll": "不用掷", "goes_to": "", "fight": "否", "gives": "", "rest": "不休息", "ending": ""}
+    model = StandIn(2, says=says, picks=lambda key, choices: chosen.get(key) if key not in {"clash", "verdict"} else choices[-1] if key == "verdict" else choices[1] if "今早" in model.asked[-1][1]["new"] else NOTHING)
+    for hero, text in ((first, "我问伊芙琳：裹大衣的客人是什么时候来的？"), (second, "我问贝尔纳：你的箱子昨晚放在哪儿？")):
+        tables.change(table_id, lambda play, hero=hero, text=text: play.declare(hero.hero_id, text), label="说话")
+    for _ in range(6):
+        auto.advance(table_id, LocalLLMService(model, enabled=True))
+    heard = tables.table(table_id).log[-1].text
+    assert "天黑前来的" in heard and "锁着的" in heard and "今早" not in heard
 
 
 def test_at_the_inn_the_merchant_lets_her_finish(tables) -> None:  # noqa: F811
