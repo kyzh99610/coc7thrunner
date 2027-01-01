@@ -463,7 +463,7 @@ _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|�
 
 
 _IF_THEY = re.compile(r"(?:如果|若|当|假如)[^，。]{0,4}调查员[^，。]*，")
-_FOR_KEEPERS = re.compile(r"守秘人|主持人|\bKP\b|\d[dD]\d|理智值|\b(?:SAN|[Ss]an ?[Cc]heck)\b|技能(?:值)?[为是]? ?[+＋]? ?\d{2}")
+_FOR_KEEPERS = re.compile(r"守秘人|主持人|需(?:要)?判断是否|玩家(?:们)?(?:有机会|可以?|需|若|如果)|\bKP\b|\d[dD]\d|理智值|\b(?:SAN|[Ss]an ?[Cc]heck)\b|技能(?:值)?[为是]? ?[+＋]? ?\d{2}")
 
 
 _THERE_IS = re.compile(r"([中里上下内旁边])，?调查员们?(?:可以?|能够?|会)?(?:发现|看到|看见|找到)(?:到)?了?(?![，。：])")
@@ -481,6 +481,7 @@ def as_found(text: str) -> str:
     """What is found, the way it can be told at the table: no “a successful Spot Hidden reveals”, nothing about what the Keeper should do if."""
     parts = [part for part in sentences(tidy(text)) if not _FOR_KEEPERS.search(part)]
     made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts)
+    made = "".join(part for part in sentences(re.sub("[，、；：]+(?=[。！？])", "", made)) if len(bare(part)) > 3)  # What is left of “医学检定。”
     return re.sub("(?:所有|全体)?调查员们?", "你们", made).strip(" ，；：")
 
 
