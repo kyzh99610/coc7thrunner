@@ -1,0 +1,289 @@
+"""A finished scenario goes in as a file and comes out as a draft. The book here is made up, and so is the model that reads it."""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from io import BytesIO
+import json
+import re
+from threading import Event
+from time import monotonic, sleep
+from typing import Any
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
+from coc_runner.application.scenario_reading import ScenarioReader, _public, as_found
+from coc_runner.config import Settings
+from coc_runner.main import create_app
+from tests.table import Seat
+
+BOOK = """灯塔的最后一夜
+第一章 渔村
+1983 年秋天，渔村的灯塔连续三晚没有亮。村长请你们来看看守塔人老魏去了哪里。
+渔村里只有十几户人家，晾着的渔网下面摆着空酒瓶。酒馆的老板娘说，老魏上个月买了四十米长的麻绳。
+酒馆的账本上写着：9 月 12 日，老魏，麻绳四十米，赊账。
+
+第二章 灯塔
+灯塔的铁门从里面反锁着。通过侦查检定，调查员可以发现窗台上有一串往外走的湿脚印。
+楼梯下的木箱里有一本航海日志，最后一页写着：它每晚都在敲玻璃，别点灯。
+守秘人须知：老魏把自己绑在灯室里，他怕自己听见敲玻璃的声音会去开窗。
+
+第三章 灯室
+如果调查员割断绳子并且不点灯，老魏得救，天亮以后海面上什么也没有。
+如果灯亮了，窗外的东西就会进来。
+""" + "海风一直没有停，村里的狗也不叫。" * 12
+
+
+def _docx(*lines: str, more: str = "") -> bytes:
+    body = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in lines)
+    made = BytesIO()
+    with zipfile.ZipFile(made, "w") as packed:
+        packed.writestr("word/document.xml", f'<?xml version="1.0"?><w:document><w:body>{body}{more}</w:body></w:document>')
+    return made.getvalue()
+
+
+def _pdf(*pages: list[str]) -> bytes:
+    """A PDF by hand, in English: a Chinese one needs a font."""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Count {len(pages)} /Kids [{' '.join(f'{4 + 2 * n} 0 R' for n in range(len(pages)))}] >>",
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for number, page in enumerate(pages):
+        text = "BT /F1 12 Tf 40 760 Td " + " ".join(f"({line}) Tj 0 -16 Td" for line in page) + " ET"
+        objects += [f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * number} 0 R >>",
+                    f"<< /Length {len(text)} >>\nstream\n{text}\nendstream"]
+    made, places = "%PDF-1.4\n", []
+    for number, item in enumerate(objects, 1):
+        places.append(len(made))
+        made += f"{number} 0 obj\n{item}\nendobj\n"
+    start = len(made)
+    made += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{place:010} 00000 n \n" for place in places)
+    return (made + f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF").encode("latin-1")
+
+
+class Librarian:
+    """Takes the notes a careful model would take of the book above, and fills in the forms it is given."""
+
+    provider_kind, provider_name, model, base_url = "ollama", "librarian", "librarian", "http://127.0.0.1:11434/v1"
+
+    def __init__(self, wait: Event | None = None) -> None:
+        self.asked: list[dict[str, Any]] = []
+        self.wait, self.started = wait, Event()
+
+    def generate_text(self, *, system_prompt: str, user_prompt: str, temperature: float, max_output_tokens: int, answer_schema: dict[str, Any]) -> str:
+        context = json.loads(user_prompt)
+        self.asked.append(context)
+        self.started.set()
+        if self.wait:
+            self.wait.wait(20)
+        return json.dumps(self._answer(context, answer_schema["properties"]), ensure_ascii=False)
+
+    @staticmethod
+    def _answer(context: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
+        if "text" in context:
+            return _notes(context["text"])
+        if "places" in form:
+            return {"places": [{"name": name, "includes": [], "goal": f"在{name}查一查", "opens": "一开始" if name == "渔村" else "查到以后"}
+                               for name in form["places"]["items"]["properties"]["name"]["enum"]]}
+        if "hook" in form:
+            return {"title": "灯塔的最后一夜", "era": form["era"]["enum"][0], "hook": "灯塔三晚没亮，村长请调查员们来看看。如果你们不管，它就会进来。", "truth": "老魏把自己绑在灯室里。"}
+        if "endings" in form:
+            needs = form["endings"]["items"]["properties"]["needs"]["items"]["enum"]
+            place = form["endings"]["items"]["properties"]["place"]["enum"][-1]
+            return {"endings": [
+                {"title": "天亮了", "result": "解决了", "place": place, "deed": "割断绳子，不点灯", "deed_note": "有人说不点灯", "needs": needs[:1], "text": "老魏得救。"},
+                {"title": "灯亮了", "result": "失败了", "place": place, "deed": "把灯点亮", "deed_note": "有人点灯", "needs": [], "text": "窗碎了。"}]}
+        return {"clues": {key: {
+            "found_by": "只有主持人知道" if "绑在" in context["clues"][key]["text"] else "调查员", "same_as": "", "place": context["places"][0],
+            "important": "日志" in context["clues"][key]["title"], "other_place": context["places"][0], "other_way": "问村长", "if_failed": "只看清半句话。",
+        } for key in form["clues"]["properties"]}}
+
+
+def _notes(text: str) -> dict[str, Any]:
+    made: dict[str, Any] = {"truth": "", "opening": "", "places": [], "clues": [], "people": [], "endings": []}
+    for place, seen in (("渔村", "十几户人家，晾着的渔网下面摆着空酒瓶，狗也不叫一声。"), ("灯塔", "铁门从里面反锁着，窗台是湿的。"), ("灯室", "玻璃外面一片黑。")):
+        if place in text:
+            made["places"].append({"name": place, "seen": seen, "notes": ""})
+    if "账本" in text:
+        made["clues"].append({"title": "酒馆的账本", "text": "9 月 12 日，老魏赊了麻绳四十米。", "place": "渔村", "how": "翻账本"})
+        made["clues"].append({"title": "编出来的日期", "text": "1789 年有人来过。", "place": "渔村", "how": "乱猜"})
+    if "脚印" in text:
+        made["clues"].append({"title": "湿脚印", "text": "通过侦查检定，调查员可以发现窗台上有一串往外走的湿脚印。", "place": "灯塔", "how": "看窗台"})
+    if "日志" in text:
+        made["clues"].append({"title": "航海日志", "text": "最后一页写着：它每晚都在敲玻璃，别点灯。", "place": "灯塔", "how": "翻木箱"})
+    if "守秘人须知" in text:
+        made["truth"] = "老魏把自己绑在灯室里。"
+        made["clues"].append({"title": "老魏的安排", "text": "老魏把自己绑在灯室里，怕自己去开窗。", "place": "灯室", "how": ""})
+        made["people"].append({"name": "老魏", "role": "守塔人，其实已经听见了它", "wants": "熬到天亮", "wont": "怕开窗", "place": "灯室"})
+    return made
+
+
+def _read(model: Librarian, text: str = BOOK, **more: Any):
+    return ScenarioReader(LocalLLMService(model, enabled=True), **more).read(parts(paragraphs("灯塔.txt", text.encode())), "灯塔.txt")
+
+
+# --- the words in a file ---------------------------------------------------------------------------------------------
+
+def test_word_text_and_old_encodings_say_the_same() -> None:
+    lines = [line for line in BOOK.splitlines() if line.strip()]
+    assert paragraphs("a.txt", BOOK.encode("utf-8-sig")) == paragraphs("a.txt", BOOK.encode("gb18030")) == paragraphs("a.docx", _docx(*lines)) == lines
+
+
+def test_what_is_not_on_the_page_of_a_word_file_is_left_out() -> None:
+    gone = ('<w:p><w:del w:id="1"><w:r><w:t>删掉的话</w:t></w:r></w:del><w:r><w:t>留下的话</w:t></w:r></w:p>'
+            '<mc:Fallback><w:p><w:r><w:t>第二遍</w:t></w:r></w:p></mc:Fallback><w:p><w:r><w:instrText>PAGE</w:instrText></w:r></w:p>')
+    found = "\n".join(paragraphs("a.docx", _docx(*BOOK.splitlines(), more=gone)))
+    assert "留下的话" in found and not any(word in found for word in ("删掉的话", "第二遍", "PAGE"))
+
+
+def test_a_pdf_gives_whole_paragraphs_without_running_heads_and_only_the_pages_asked_for() -> None:
+    pages = [["The Last Night", f"Page {number} tells of a lighthouse that has been dark for three", f"whole nights, and of old man number {number} who kept it burning.", str(number)] for number in range(1, 7)]
+    found = paragraphs("book.pdf", _pdf(*pages))
+    assert "Page 2 tells of a lighthouse that has been dark for three whole nights, and of old man number 2 who kept it burning." in found
+    assert "The Last Night" not in found and "3" not in found
+    some = "\n".join(paragraphs("book.pdf", _pdf(*pages), first_page=2, last_page=4))
+    assert "Page 2" in some and "Page 4" in some and "Page 1" not in some and "Page 5" not in some
+
+
+@pytest.mark.parametrize(("name", "content", "says"), [
+    ("a.txt", b"", "空的"), ("a.doc", b"\xd0\xcf\x11\xe0abc", ".docx"), ("a.png", b"\x89PNG", "只能读"), ("a.docx", b"PK\x03\x04broken", "打不开"),
+    ("a.pdf", b"%PDF-1.4 broken", "打不开"), ("a.pdf", _pdf([""]), "只有图片"), ("a.txt", "太短了。".encode(), "几乎没有字")])
+def test_a_file_that_cannot_be_read_says_why(name, content, says) -> None:
+    with pytest.raises(CannotRead, match=says):
+        paragraphs(name, content)
+
+
+def test_a_page_that_is_not_there_says_how_many_there_are() -> None:
+    with pytest.raises(CannotRead, match="只有 2 页"):
+        paragraphs("a.pdf", _pdf(["one"], ["two"]), first_page=3)
+
+
+def test_pieces_are_short_lose_nothing_and_break_at_headings() -> None:
+    found = paragraphs("a.txt", (BOOK * 9).encode())
+    pieces = parts(found, 500)
+    assert all(len(piece) <= 500 for piece in pieces) and "".join(pieces).replace("\n", "") == "".join(found)
+    assert sum(piece.startswith("第") for piece in pieces) >= 9
+
+
+# --- what becomes of them --------------------------------------------------------------------------------------------
+
+def test_a_book_becomes_a_draft_that_can_be_played() -> None:
+    reading = _read(Librarian())
+    draft = reading.draft
+    draft.compile("0" * 32)
+    assert draft.title == "灯塔的最后一夜" and [scene.title for scene in draft.scenes] == ["渔村", "灯塔", "灯室"]
+    assert draft.hook == "灯塔三晚没亮，村长请你们来看看。", "what happens if they stay away is not read out to the players"
+    clues = {clue.title: clue for clue in draft.clues}
+    assert set(clues) == {"酒馆的账本", "湿脚印", "航海日志"}, "a year that is not in the book, and what only the Keeper knows, are no clues"
+    assert clues["湿脚印"].text == "窗台上有一串往外走的湿脚印。"
+    assert clues["航海日志"].core_clue_flag and clues["航海日志"].alternate_scene and not clues["湿脚印"].core_clue_flag
+    assert "老魏把自己绑在灯室里" in "".join(scene.keeper_notes for scene in draft.scenes)
+    assert [(one.name, one.role) for one in draft.npcs] == [("老魏", "守塔人")] and "其实已经听见了它" in draft.npcs[0].motive
+    assert [ending.title for ending in draft.endings] == ["天亮了", "灯亮了"] and any("AI 补的" in line for line in reading.remarks)
+
+
+def test_a_model_that_talks_nonsense_leaves_a_plain_answer_and_no_draft() -> None:
+    class Babbling(Librarian):
+        def generate_text(self, **_: Any) -> str:
+            return "当然可以！"
+
+    with pytest.raises(Exception, match="没读出地点和线索"):
+        _read(Babbling())
+
+
+def test_what_is_found_is_written_for_the_table() -> None:
+    assert as_found("通过成功的医学/生物学检定，发现吊着的肉块是鹿肉。") == "吊着的肉块是鹿肉。"
+    assert as_found("若调查员询问，她会交出镜子。") == "她会交出镜子。"
+    assert as_found("纸上写着「别回头」。看完损失 1D3 点理智。如果失败，守秘人可以让他晕倒。") == "纸上写着“别回头”。"
+    assert as_found("三名高分玩家失踪。") == "三名高分玩家失踪。"
+
+
+def test_who_somebody_really_is_stays_with_the_keeper() -> None:
+    assert _public("地下密医，教团幕后推手") == ("地下密医", "教团幕后推手")
+    assert _public("被囚禁并改造的十四岁修女")[0] == "十四岁修女"
+    assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
+
+
+# --- on the page -----------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def app(tmp_path) -> Iterator[TestClient]:
+    with TestClient(create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'read.db').as_posix()}"))) as client:
+        yield client
+
+
+def _send(app: TestClient, name: str = "灯塔.txt", content: bytes = BOOK.encode(), **fields: str):
+    return app.post("/app/scenarios/reading", files={"book": (name, content, "application/octet-stream")}, data=fields, follow_redirects=True)
+
+
+def _until(app: TestClient, done: Callable[[str], bool]) -> str:
+    end = monotonic() + 20
+    while monotonic() < end:
+        if done(page := app.get("/app/scenarios/reading").text):
+            return page
+        sleep(.02)
+    raise AssertionError(page)
+
+
+def test_the_host_hands_over_a_file_and_gets_a_draft_to_look_over(app) -> None:
+    app.app.state.local_llm_service = LocalLLMService(Librarian(), enabled=True)
+    host = Seat(app, "主持人")
+    host.open("/app/scenarios/workcopies")
+    assert "读一份现成的剧本" in host.page.html
+    _send(app)
+    _until(app, lambda page: "整理成草稿了" in page)
+    page = host.open("/app/scenarios/reading")
+    draft = next(link for link, text in page.links if "打开草稿" in text)
+    assert "酒馆的账本" in host.open(draft).html and "灯塔的最后一夜" in host.open("/app/scenarios/workcopies").text
+    host.open("/app/scenarios/reading")
+    host.press("/done")
+    assert "读一份现成的剧本" in host.page.html, "the way in is free again"
+
+
+def test_it_can_be_stopped_and_only_one_is_read_at_a_time(app) -> None:
+    go_on, before = Event(), len(app.get("/app/scenarios/workcopies").text)
+    model = Librarian(go_on)
+    app.app.state.local_llm_service = LocalLLMService(model, enabled=True)
+    assert "正在读《灯塔》" in _send(app).text and model.started.wait(10)
+    version = app.app.state.reading_room.version
+    second = _send(app, "别的.txt")
+    assert second.status_code == 409 and "一次只能读一份" in second.text
+    app.post("/app/scenarios/reading/stop")
+    assert app.get(f"/app/scenarios/reading/changes?since={version}").json()["version"] > version
+    go_on.set()
+    _until(app, lambda page: "已经停下，没有留下草稿" in page)
+    assert len(model.asked) == 1 and before and "灯塔的最后一夜" not in app.get("/app/scenarios/workcopies").text
+
+
+@pytest.mark.parametrize(("name", "content", "fields", "says"), [
+    ("图.png", b"\x89PNG", {}, "只能读 PDF"), ("a.txt", BOOK.encode(), {"first_page": "九"}, "页码要填"),
+    ("a.pdf", b"%PDF-", {"first_page": "9", "last_page": "3"}, "不能比从第几页小")])
+def test_what_cannot_be_read_is_said_on_the_same_page(app, name, content, fields, says) -> None:
+    app.app.state.local_llm_service = LocalLLMService(Librarian(), enabled=True)
+    answer = _send(app, name, content, **fields)
+    assert answer.status_code == 400 and says in answer.text and app.app.state.reading_room.job is None
+
+
+def test_a_broken_file_ends_in_words_and_not_in_a_lost_thread(app) -> None:
+    app.app.state.local_llm_service = LocalLLMService(Librarian(), enabled=True)
+    _send(app, "坏的.docx", b"PK\x03\x04broken")
+    assert "没读成《坏的》" in _until(app, lambda page: "没读成" in page)
+
+
+def test_without_a_model_the_page_shows_where_to_turn_it_on_and_a_far_away_one_is_refused(app) -> None:
+    assert "先打开本地 AI" in app.get("/app/scenarios/workcopies").text
+    assert "本地 AI 没有打开" in _send(app).text
+    far = Librarian()
+    far.base_url = "https://example.com/v1"
+    app.app.state.local_llm_service = LocalLLMService(far, enabled=True)
+    assert "要在这台电脑上" in _send(app).text and not far.asked
+
+
+def test_nothing_of_the_book_is_kept_but_the_draft(app, tmp_path) -> None:
+    app.app.state.local_llm_service = LocalLLMService(Librarian(), enabled=True)
+    _send(app)
+    _until(app, lambda page: "整理成草稿了" in page)
+    saved = b"".join(path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+    assert "航海日志".encode() in saved or re.search(rb"\\u822a\\u6d77", saved)
+    assert "海风一直没有停".encode() not in saved and rb"\u6d77\u98ce\u4e00\u76f4" not in saved

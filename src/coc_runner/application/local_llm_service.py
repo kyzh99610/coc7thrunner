@@ -28,6 +28,7 @@ LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
 LocalLLMWorkspaceKey = Literal[
     "keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply", "auto_player", "auto_ruling", "auto_telling",
     "dnd_player", "dnd_ruling", "dnd_telling", "dnd_round",
+    "scenario_part", "scenario_story", "scenario_places", "scenario_clues", "scenario_endings",
 ]
 PROMPT_FILES = {
     "keeper_player_turn_draft": (
@@ -45,6 +46,8 @@ PROMPT_FILES = {
     "dnd_ruling": ("dnd_ruling_system_prompt.txt", "dnd_ruling_user_prompt.txt"),
     "dnd_telling": ("dnd_telling_system_prompt.txt", "dnd_telling_user_prompt.txt"),
     "dnd_round": ("dnd_round_system_prompt.txt", "dnd_round_user_prompt.txt"),
+    **{f"scenario_{step}": (f"scenario_{step}_system_prompt.txt", f"scenario_{step}_user_prompt.txt")
+       for step in ("part", "story", "places", "clues", "endings")},
 }
 
 

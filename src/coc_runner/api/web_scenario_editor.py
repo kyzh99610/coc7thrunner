@@ -531,7 +531,7 @@ def render_editor(
     return scenario_shell(body, title=title or "新剧本", status=status, source=follow_up_source)
 
 
-def render_library(items: list[SavedScenarioWorkCopy], *, source: SessionState | None, shelf: str, error: str = "", status: int = 200) -> HTMLResponse:
+def render_library(items: list[SavedScenarioWorkCopy], *, source: SessionState | None, shelf: str, error: str = "", status: int = 200, reading: str = "") -> HTMLResponse:
     prefix, suffix = editor_prefix(source), f'?session_id={quote(source.session_id, safe="")}' if source else ""
 
     def when(value: datetime) -> str:
@@ -556,10 +556,10 @@ def render_library(items: list[SavedScenarioWorkCopy], *, source: SessionState |
         f'<div class="toolbar"><a class="button-link" href="{prefix + ("/new" if source is None else "")}">写一个新的</a></div></header>'
         + (f'<section class="detail-error" role="alert"><h2>没有导入</h2><p>{escape(error)}</p></section>' if error else "")
         + '<section class="surface"><h2>你写的</h2><div class="card-list">'
-        + (drafts or '<p class="empty">还没有剧本。开始写之后会自动出现在这里。</p>') + "</div></section>" + samples
-        + '<section class="surface"><h2>从文件导入</h2>'
+        + (drafts or '<p class="empty">还没有剧本。开始写之后会自动出现在这里。</p>') + "</div></section>" + reading + samples
+        + '<section class="surface"><h2>导入剧本文件</h2>'
         f'<form class="form-stack" method="post" action="{prefix}/import" enctype="multipart/form-data">'
-        '<label>剧本文件（.json 或 .cocdraft）<input type="file" name="scenario_file" accept=".json,.cocdraft,application/json" required /></label>'
+        '<label>从这里下载过的剧本（.json 或 .cocdraft）<input type="file" name="scenario_file" accept=".json,.cocdraft,application/json" required /></label>'
         '<button class="button-button secondary" type="submit">导入</button></form>'
         f'<p class="helper">剧本里有真相，别发给玩家。{shelf}</p></section>'
     )

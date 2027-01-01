@@ -6,7 +6,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from coc_runner.api.campaign_setup import list_imported_character_options
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
@@ -14,6 +14,7 @@ from coc_runner.api.routes.scenario_authoring import CANNOT_READ, _cannot_open, 
 from coc_runner.api.routes.scenario_follow_up import _source
 from coc_runner.api.scenario_form import Problem, problems, read_authoring_form
 from coc_runner.api.scenario_writer_access import ensure_writer_cookie, where_drafts_are, writer_token
+from coc_runner.api.web_reading_room import render_reading_choice
 from coc_runner.api.web_scenario_editor import LIBRARY, NO_STORE, render_editor, render_library
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
@@ -32,7 +33,15 @@ def library(request: Request, session_id: str | None = None, service: SessionSer
     except (LookupError, ConflictError) as exc:
         return _cannot_open(str(exc), 404)
     token = writer_token(request) or secrets.token_hex(32)
+    if source is None:
+        return ensure_writer_cookie(request, library_page(request, token=token), token)
     return ensure_writer_cookie(request, render_library(workcopies(request).list(token), source=source, shelf=where_drafts_are(request)), token)
+
+
+def library_page(request: Request, *, token: str = "", error: str = "", status: int = 200) -> HTMLResponse:
+    room = request.app.state.reading_room
+    return render_library(workcopies(request).list(token or writer_token(request) or secrets.token_hex(32)), source=None, shelf=where_drafts_are(request),
+                          error=error, status=status, reading=render_reading_choice(room.job, ready=room.model().enabled))
 
 
 @router.get(LIBRARY + "/{draft_id}")

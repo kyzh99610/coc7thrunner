@@ -25,6 +25,7 @@ from coc_runner.api.web_app_assets import router as web_app_assets_router
 from coc_runner.api.web_problems import explain_in_words
 from coc_runner.api.web_live_table import InPlaceRedirectMiddleware, router as live_table_router
 from coc_runner.api.routes.auto_table import player_router as auto_table_player_router, router as auto_table_router
+from coc_runner.api.routes.reading_room import router as reading_room_router
 from coc_runner.api.routes.health import router as health_router
 from coc_runner.api.routes.host_access import router as host_access_router
 from coc_runner.api.routes.knowledge import router as knowledge_router
@@ -47,6 +48,7 @@ from coc_runner.api.routes.rules import router as rules_router
 from coc_runner.api.routes.rules_page import router as rules_page_router
 from coc_runner.api.routes.sessions import router as sessions_router
 from coc_runner.application.auto_table_runner import AutoTableRunner
+from coc_runner.application.reading_room import ReadingRoom
 from coc_runner.application.dice_execution import (
     DiceStyleExecutionBackend,
     DiceStyleSubprocessClient,
@@ -154,6 +156,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
             app.state.chat = ChatRunner(
                 app.state.session_service, SqlAlchemyChatSettings(database.session_factory), chat_connector, ChatTrouble, CHAT_TROUBLE,
                 explain=explain_in_words)
+            app.state.reading_room = ReadingRoom(lambda: app.state.local_llm_service)
             app.state.chat.start()  # Does nothing until the host has chosen a way in.
         app.state.keeper_turn_draft_service = KeeperTurnDraftService(app.state.session_service)
         app.state.investigator_rolls = InvestigatorRollService(
@@ -169,6 +172,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
         finally:
             if not investigator_guest:
                 app.state.chat.close()
+                app.state.reading_room.close()
             if runner := getattr(app.state, "dnd_auto", None):
                 runner.close()
             if runner := app.state.session_service.auto_tables:
@@ -236,6 +240,7 @@ def create_app(settings: Settings | None = None, *, investigator_guest: LanInves
     app.include_router(auto_table_router)
     app.include_router(local_ai_configuration_router)
     app.include_router(chat_settings_router)
+    app.include_router(reading_room_router)
     app.include_router(scenario_authoring_router)
     app.include_router(scenario_follow_up_router)
     app.include_router(scenario_workcopies_router)
