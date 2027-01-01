@@ -368,8 +368,14 @@ def _without_refrain(text: str, before: Sequence[str]) -> str:
     """Somebody who dabs at the bolt with a handkerchief every single round has a tic, not a character."""
     def parts(of: str) -> list[str]:
         return re.findall("(?:“[^”]*”?|[^，。；])+[，。；]?", of)
-    old = [[part for part in parts(re.sub("“[^”]*”?", "", one)) if len(plain_text(part)) >= 4] for one in before]
-    kept = [part for part in parts(text) if "“" in part or len(plain_text(part)) < 4 or sum(same_again(part, one) for one in old) < 2]
+    def pairs(of: str) -> set[str]:
+        return runs(plain_text(of).removeprefix("我"), size=2)
+    old = [[pairs(part) for part in parts(re.sub("“[^”]*”?", "", one)) if len(plain_text(part)) >= 4] for one in before]
+
+    def worn(part: str) -> bool:
+        mine = pairs(part)
+        return sum(any(len(mine & one) >= .55 * len(mine) for one in each) for each in old) >= 2
+    kept = [part for part in parts(text) if "“" in part or len(plain_text(part)) < 4 or not worn(part)]
     if len(kept) == len(parts(text)):
         return text
     left = "".join(kept).strip("，。； ")
@@ -800,6 +806,22 @@ def together(lines: Sequence[str], who: Iterable[str]) -> list[str]:
     return [f"{'、'.join(filter(None, names))}{rest}" for rest, names in sorted(shared.items(), key=lambda one: one[0] in NO_CHANGE)]
 
 
+_KEPT_QUIET = re.compile("((?:并没有?|并未|没有?|不肯|不愿意?|拒绝|未曾?|绝口不)(?:再|当面|直接|主动)?(?:向|跟|对|和|与)?(?:你们?|大家|众人)?(?:告诉|告知|提起|提到|提及|提|说出|透露|说明|坦白|承认|交代)(?:过|给)?(?:你们?|大家|众人)?[，：]?)([^，。；！？“”「」]{6,})")
+_WENT_UNSEEN = re.compile("((?:并没有?|并未|没有?|未能?|毫无)(?:注意到|留意到|发现|察觉到?|觉察到?|意识到|看出|看到|听出)|(?<=你)们?(?:还|并)?不知道)([^，。；！？“”「」]{6,})")
+_STILL_OPEN = re.compile("什么|为何|为啥|怎么|怎样|如何|哪|谁|多少|几|是否|有没有|是不是|还是|任何|有人|别的|其他|其它|更多|异常|可疑|线索")
+_GOING_ON = re.compile("[^的]{2,}?(?:藏着|躲着|埋着|站着|放着|压着|刻着|写着|跟着|盯着|关着|锁着|正在?|已经|早已|早就|其实|此刻|昨晚|曾经?|就是|是|被)[^的]{2,}")
+
+
+def without_slips(text: str) -> str:
+    """“He does not tell you that the king is locked in his room” has just told them. What was kept quiet stays quiet."""
+    def kept(found: re.Match[str]) -> str:
+        return found[0] if _STILL_OPEN.search(found[2]) or not _GOING_ON.fullmatch(found[2]) else "没有多说"
+
+    def unseen(found: re.Match[str]) -> str:
+        return found[0] if _STILL_OPEN.search(found[2]) or not _GOING_ON.fullmatch(found[2]) else "没有发现什么"
+    return _WENT_UNSEEN.sub(unseen, _KEPT_QUIET.sub(kept, text))
+
+
 def mended(parts: Iterable[str]) -> str:
     """What is left after taking sentences out. “他开口了：” with nothing behind it gets a full stop."""
     return "\n".join(filter(None, (_finished(line.strip()) for line in "".join(parts).split("\n"))))
@@ -817,4 +839,4 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
                   *(note for scene in session.scenario.scenes for note in scene.keeper_notes), size=_TELLTALE) - fair
     open_words = plain_text("".join(allowed))
     titles = [title for clue in hidden if len(title := plain_text(clue.title)) >= 4 and title not in open_words]
-    return mended([part for part in sentences(text) if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))])
+    return mended([part for part in sentences(without_slips(text)) if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))])

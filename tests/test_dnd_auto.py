@@ -98,6 +98,24 @@ def test_fights_end_without_anybody_at_the_table(edition) -> None:
         assert play.table.fight is None and tactics.over(play), [foe.name for foe in play.table.foes]
 
 
+def test_people_hear_the_beast_a_round_before_it_comes(tables) -> None:
+    auto, table_id = _open(tables, 0, 2, people=[0])
+    story = tables.table(table_id).adventure
+    lair = next(scene for scene in story.scenes if scene.foes)
+    tables.change(table_id, lambda play: play.go_to(lair.scene_id, lair.read_aloud), label="去")
+    model = StandIn(3, picks=lambda key, choices: "否" if key == "fight" else "不用掷" if "不用掷" in choices else "" if "" in choices else None)
+    llm, person, heard, urged = LocalLLMService(model, enabled=True), tables.table(table_id).heroes[0], [], []
+    for turn in range(4):
+        tables.change(table_id, lambda play, turn=turn: play.declare(person.hero_id, ("我看看四周。", "我问他们是谁。", "我把火把举高一点。", "我往后退一步。")[turn]), label="说")
+        for _ in range(12):
+            if auto.advance(table_id, llm).kind in WAITING:
+                break
+        asked, model.asked = [context for who, context in model.asked if who == "主持"], []
+        heard.append(any("stirs" in (context.get("then") or {}) for context in asked))
+        urged.append(any("现在就动手" in str(context.get("pace", "")) for context in asked))
+    assert heard[:3] == [False, False, True] and urged[:4] == [False, False, False, True]
+
+
 def test_a_fight_waits_for_the_people_in_it_and_for_nobody_else() -> None:
     play = brawl(fighter(), wizard(), count=1)
     play.dice = Fair(1)

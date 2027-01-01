@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.adventure_reading import AdventureReader, LootNote, _one_of_each, _reward, fitting, plain, told
+from coc_runner.application.adventure_reading import AdventureReader, FoeNote, LootNote, _one_of_each, _reward, at_first_sight, fitting, plain, told
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import paragraphs, parts
 from coc_runner.config import Settings
@@ -43,6 +43,8 @@ class Scribe:
             return {"places": [{"name": name, "includes": [], "next": []} for name in form["places"]["items"]["properties"]["name"]["enum"]]}
         if "hook" in form:
             return {"title": "磨坊下面的洞", "hook": "磨坊主请你们去看看轮子。", "truth": "蟾蜍在地洞里搅动河水。", "from_level": 1, "to_level": 3}
+        if "views" in form:
+            return {"views": {key: {"磨坊": "磨盘自己在转。角落里有一道暗门，面粉在空中飘。角色们会被埋伏。"}.get(one["name"], "") for key, one in context["places"].items()}}
         if "foes" in form:
             return {"foes": {key: {"kind": "巨蟾蜍", "boss": True} for key in context["foes"]}}
         if "endings" in form:
@@ -79,6 +81,7 @@ def test_an_adventure_becomes_scenes_checks_and_fights() -> None:
     gate, mill, cave = story.scenes
     assert [one.title for one in story.scenes] == ["村口", "磨坊", "地洞"] and (story.start_level, story.levels) == (1, "1 到 3 级")
     assert [story.scene(one.to) for one in gate.exits] == [mill] and gate.exits[0].how == "沿着河走" and cave.scene_id in {one.to for one in mill.exits}, "no place is cut off"
+    assert mill.read_aloud == "磨盘自己在转。面粉在空中飘。" and gate.read_aloud.startswith("一块石碑立在路边") and "你们来到了" in cave.read_aloud
     assert (gate.checks[0].dc, gate.checks[0].failed) == (5, gate.checks[0].passed), "what anybody can see is never missed"
     assert (mill.checks[0].what, mill.checks[0].dc, mill.checks[0].failed) == ("investigation", 12, "袋子太多了。")
     assert [(one.items, one.gold) for one in cave.rewards] == [([], 120)], "a sum that is not in the book is not handed out"
@@ -95,6 +98,27 @@ def test_there_are_never_more_foes_than_four_heroes_can_stand_against() -> None:
     groups, grim = fitting([(BESTIARY["成年红龙"], 1)], 1)
     assert grim and groups[0].count(4) == 1, "one dragon stays one dragon, and the Dungeon Master is told"
     assert fitting([(BESTIARY["老鼠"], 2)], 3) == ([groups[0].model_copy(update={"kind": "老鼠", "base": 0, "per_hero": .5})], False)
+
+
+def test_a_hidden_door_is_not_read_out() -> None:
+    for book, told in (
+        ("房间内有五道密门，一头是沾血的祭坛，天花板很高。", "一头是沾血的祭坛，天花板很高。"),
+        ("地上散着被啃过的骨头。队伍中每有一名角色，便有一只食尸鬼埋伏。", "地上散着被啃过的骨头。"),
+        ("洞里散着采矿工具，西南角有变为人类样貌的鼠人。", "洞里散着采矿工具。"),
+        ("特征与西侧壁垒一致，有弩炮和绞车。", ""),
+    ):
+        assert at_first_sight(book) == told
+
+
+def test_the_beast_of_the_first_page_waits_where_the_book_has_it() -> None:
+    reader = AdventureReader(LocalLLMService(None, enabled=False))
+    for name in ("洞口", "厨房", "酒窖"):
+        reader._place(name)
+    homes = {"洞口": "洞口", "厨房": "厨房", "酒窖": "厨房"}
+    reader._foes = [FoeNote(name="食人魔", count=1, place="洞口"), FoeNote(name="巨鼠", count=3, place="洞口"), FoeNote(name="骷髅", count=2, place="厨房", somewhere=True),
+                    FoeNote(name="食人魔", count=1, place="酒窖"), FoeNote(name="巨鼠", count=2, place="酒窖")]
+    fights, _ = reader._sort_foes(homes)
+    assert fights == {"洞口": {"巨鼠": 3}, "厨房": {"骷髅": 2, "食人魔": 1, "巨鼠": 2}}
 
 
 def test_nobody_hears_of_rooms_by_their_number_on_the_map() -> None:

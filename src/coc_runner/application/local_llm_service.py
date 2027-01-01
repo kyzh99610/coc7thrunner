@@ -29,7 +29,7 @@ LocalLLMWorkspaceKey = Literal[
     "keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply", "auto_player", "auto_ruling", "auto_telling", "auto_answer",
     "dnd_player", "dnd_ruling", "dnd_telling", "dnd_round", "dnd_answer",
     "scenario_part", "scenario_story", "scenario_places", "scenario_people", "scenario_views", "scenario_clues", "scenario_endings",
-    "adventure_part", "adventure_places", "adventure_story", "adventure_finds", "adventure_foes", "adventure_endings",
+    "adventure_part", "adventure_places", "adventure_story", "adventure_views", "adventure_finds", "adventure_foes", "adventure_endings",
 ]
 PROMPT_FILES = {
     "keeper_player_turn_draft": (
@@ -51,7 +51,7 @@ PROMPT_FILES = {
     "dnd_answer": ("dnd_answer_system_prompt.txt", "dnd_answer_user_prompt.txt"),
     **{key: (f"{key}_system_prompt.txt", f"{key}_user_prompt.txt") for key in (
         *(f"scenario_{step}" for step in ("part", "story", "places", "people", "views", "clues", "endings")),
-        *(f"adventure_{step}" for step in ("part", "places", "story", "finds", "foes", "endings")))},
+        *(f"adventure_{step}" for step in ("part", "places", "story", "views", "finds", "foes", "endings")))},
 }
 
 

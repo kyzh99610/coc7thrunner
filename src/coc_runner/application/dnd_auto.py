@@ -328,11 +328,11 @@ class DndAutoService:
         last_call = ending is not None and not all_ai(table) and not _last_called(table)
         if last_call:
             ending = None  # People get a word first: somebody always wants to look into the chest.
-        then = {**({"goes_to": scene.title} if scene else {}), **({"stays": ruling.stays} if ruling.stays else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {}),
+        then = {**({"goes_to": scene.title} if scene else {}), **({"stays": ruling.stays} if ruling.stays else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {"stirs": "、".join(words._foes(table, offered))} if _stirring(table, offered) and not scene else {}),
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
-        if any(one.roll for one in told) or not all(_news(table, one, ruling.results) for one in told):
+        if "stirs" in then or any(one.roll for one in told) or not all(_news(table, one, ruling.results) for one in told):
             context, schema = words.telling_context(table, told, then=then)
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
         if not still_on():
@@ -432,7 +432,9 @@ def _patience(table: Table) -> int:
 def _pace(table: Table, offered: Offers) -> str:
     """A nudge for the Dungeon Master when nothing has come of the last few rounds."""
     quiet = table.auto.quiet if table.auto else 0
-    if offered.fight and not any(foe.fights for foe in table.foes) and _rounds_here(table) >= 2:
+    if _stirring(table, offered):
+        return ""
+    if offered.fight and not any(foe.fights for foe in table.foes) and _rounds_here(table) >= (2 if all_ai(table) else 3):
         # A small model likes to describe a raised claw round after round.
         return "foes 已经在旁边看了两轮。keeper_notes 或 fight_note 里写着他们会动手，而且没有人把他们稳住，现在就动手：fight 写“是”。"
     if quiet < _patience(table):
@@ -440,6 +442,11 @@ def _pace(table: Table, offered: Offers) -> str:
     new = words.way_to_something_new(table)
     hints = [*([f"让他们碰上“{next(iter(offered.checks))}”这条路子"] if offered.checks else []), *([f"把他们引向{new}"] if new in offered.ways else []), *(["让敌人现身"] if offered.fight else [])]
     return "已经好几轮没有进展。这一轮要往前走一步：" + "，或者".join(hints or ["让故事收尾"]) + "。"
+
+
+def _stirring(table: Table, offered: Offers) -> bool:
+    """People hear the floor creak one round before the claws come: time to hide, to talk or to run."""
+    return offered.fight and not all_ai(table) and not any(foe.fights for foe in table.foes) and _rounds_here(table) == 2
 
 
 def _rounds_here(table: Table) -> int:

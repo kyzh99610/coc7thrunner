@@ -15,7 +15,7 @@ from pydantic import Field, ValidationError
 from coc_runner.application.auto_table_words import sentences, tidy
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
 )
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -63,10 +63,6 @@ class PartNotes(Notes):
     clues: list[ClueNote] = Field(default_factory=list)
     people: list[PersonNote] = Field(default_factory=list)
     endings: list[EndingNote] = Field(default_factory=list)
-
-
-class Views(Notes):
-    views: dict[str, str] = Field(default_factory=dict)
 
 
 class Story(Notes):

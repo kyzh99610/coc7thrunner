@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable
 from coc_runner.application.reading_room import Stopped
@@ -14,6 +14,10 @@ from coc_runner.application.reading_room import Stopped
 
 class Notes(BaseModel):
     """Whatever the model leaves out is simply not known."""
+
+
+class Views(Notes):
+    views: dict[str, str] = Field(default_factory=dict)
 
 
 # --- forms ---------------------------------------------------------------------------------------------------------

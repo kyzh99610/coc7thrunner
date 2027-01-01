@@ -16,7 +16,7 @@ from pydantic import Field
 from coc_runner.application.auto_table_words import sentences
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, pick, same_name, words, worth_noting,
 )
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.models import Adventure, Ending, Exit, FoeGroup, FoeKind, Person, Reward, Scene, SceneCheck
@@ -56,6 +56,7 @@ class FoeNote(Notes):
     name: str = ""
     count: int = 1
     place: str = ""
+    somewhere: bool = False  # The book did not say where, or said “G8”.
 
 
 class LootNote(Notes):
@@ -178,7 +179,7 @@ class AdventureReader(Reader):
     _remarks: list[str] = field(default_factory=list)
 
     def read(self, pieces: Sequence[str], name: str = "") -> AdventureRead:
-        steps, lost = len(pieces) + 5, 0
+        steps, lost = len(pieces) + 6, 0
         for number, piece in enumerate(pieces):
             self.tell(number, steps, f"在读第 {number + 1} 段，一共 {len(pieces)} 段")
             lost += not self._take_notes(piece)
@@ -194,11 +195,13 @@ class AdventureReader(Reader):
             nearest = homes.setdefault(name, nearest)
         self.tell(len(pieces) + 1, steps, "在写开场")
         story = self._tell_story(pieces[0][:600], name)
-        self.tell(len(pieces) + 2, steps, "在理要查的事")
+        self.tell(len(pieces) + 2, steps, "在写一进门看见什么")
+        self._look_around(places, story)
+        self.tell(len(pieces) + 3, steps, "在理要查的事")
         checks = self._sort_finds(homes, story)
-        self.tell(len(pieces) + 3, steps, "在找怪物的数据")
+        self.tell(len(pieces) + 4, steps, "在找怪物的数据")
         fights, kinds = self._sort_foes(homes)
-        self.tell(len(pieces) + 4, steps, "在理结局")
+        self.tell(len(pieces) + 5, steps, "在理结局")
         endings = self._choose_endings(places[-1].name, story)
         return AdventureRead(self._adventure(story, places, homes, checks, fights, kinds, endings), self._remarks)
 
@@ -225,7 +228,10 @@ class AdventureReader(Reader):
         # Whatever is said to be in “E5” or nowhere at all is in the place this page was about.
         about = next((known for one in reversed(notes.places) if (known := find_name(one.name, self._places))), "") or next(reversed(self._places), "")
         for thing in (*notes.finds, *notes.foes, *notes.loot):
-            thing.place = find_name(_numbered(thing.place), self._places) or about
+            known_place = find_name(_numbered(thing.place), self._places)
+            thing.place = known_place or about
+            if isinstance(thing, FoeNote):
+                thing.somewhere = not known_place
         self._finds += [one for one in notes.finds if one.title.strip() and one.text.strip() and not made_up(one.text, piece)]
         self._foes += [one for one in notes.foes if bare(one.name) and one.count]
         self._loot += [one for one in notes.loot if (one.what.strip() or one.gold) and (not one.gold or str(one.gold) in re.sub(r"[,，\s]", "", piece))]
@@ -299,6 +305,18 @@ class AdventureReader(Reader):
         story.to_level = max(story.from_level, story.to_level)
         return story
 
+    def _look_around(self, places: list[ChosenPlace], story: Story) -> None:
+        """What is read out on entering. The book tells it to the Dungeon Master, secret doors and ambushes and all."""
+        numbered = {str(number): self._places[place.name] for number, place in enumerate(places, 1)}
+        for start in range(0, len(numbered), _AT_ONCE):
+            batch = dict(list(numbered.items())[start:start + _AT_ONCE])
+            answer = self.ask("adventure_views", {
+                "truth": cut_to(story.truth, 300), "places": {key: {"name": one.name, "seen": joined(one.seen[:4], 300), "notes": joined(one.notes[:2], 160)} for key, one in batch.items()},
+            }, form(views=form(**{key: words(180) for key in batch})), Views)
+            for key, one in batch.items():
+                looks = [at_first_sight(text) for text in ((answer.views.get(key, "") if answer else ""), first_look(one.seen))]
+                one.seen = [next((text for text in looks if len(text) >= 12), ""), *one.seen[1:]]
+
     def _sort_finds(self, homes: dict[str, str], story: Story) -> dict[str, list[SceneCheck]]:
         unique: list[FindNote] = []
         for one in self._finds:
@@ -331,8 +349,14 @@ class AdventureReader(Reader):
     def _sort_foes(self, homes: dict[str, str]) -> tuple[dict[str, dict[str, int]], dict[str, FoeKind]]:
         """How many of whom in which place, and whose numbers they borrow."""
         fights: dict[str, dict[str, int]] = {}
+        front = homes.get(next(iter(self._places), ""), "")
+
+        def only_mentioned(one: FoeNote, place: str) -> bool:
+            """The first pages tell of the beast that waits further in. It does not stand on the doorstep as well."""
+            return (one.somewhere or one.count == 1 and place == front) and any(
+                not other.somewhere and other is not one and same_name(one.name, other.name) and homes.get(find_name(other.place, homes), "") not in {"", place} for other in self._foes)
         for one in self._foes:
-            if place := homes.get(find_name(one.place, homes), ""):
+            if (place := homes.get(find_name(one.place, homes), "")) and not only_mentioned(one, place):
                 here = fights.setdefault(place, {})
                 name = find_name(one.name, [known for group in fights.values() for known in group]) or one.name
                 here[name] = max(here.get(name, 0), one.count)
@@ -372,7 +396,7 @@ class AdventureReader(Reader):
             inside = [f"{one.name}：{cut_to(next(filter(None, one.seen), ''), 80)}" for one in known[1:] if any(one.seen)]
             rewards = [_reward(one) for one in self._loot if homes.get(find_name(one.place, homes)) == place.name]
             scenes.append(Scene(
-                scene_id=ids[place.name], title=place.name[:40], read_aloud=cut_to(plain(first_look([text for one in known[:1] for text in one.seen])), 500) or f"你们来到了{place.name}。",
+                scene_id=ids[place.name], title=place.name[:40], read_aloud=cut_to(known[0].seen[0], 500) or f"你们来到了{place.name}。",
                 notes=joined([*(text for one in known for text in one.notes), *inside], 1600), checks=checks.get(place.name, []), foes=group,
                 fight_note="照书上的写法，这一场四个人很难硬打。让他们有机会绕开、谈一谈，或者跑。" if hard else "", meant_for=level if group and story.to_level > story.from_level else 0,
                 rewards=_once(rewards)[:12], exits=[Exit(to=ids[name], how=cut_to(how.get((place.name, name), ""), 60)) for name in place.next if name in ids]))
@@ -406,6 +430,20 @@ def fitting(foes: Sequence[tuple[FoeKind, int]], level: int) -> tuple[list[FoeGr
             break
     return ([FoeGroup(kind=kind.name, base=1, per_hero=0) if count == 1 else FoeGroup(kind=kind.name, base=0, per_hero=round(count / _PARTY, 2)) for kind, count in many],
             danger() == "几乎打不过")
+
+
+_HIDDEN = re.compile("[密暗秘]门|密道|暗道|暗格|陷阱|机关|埋伏|潜伏|伏击|伪装|假扮|冒充|变为人|化作人|躲藏|隐藏|藏着|藏有|隐形")
+_FOR_THE_MASTER = re.compile("角色|队伍|玩家|冒险者|帮手|检定|豁免|难度|困难地形|回合|战斗|DC|如果|特征与|其实|实际上|真正")
+
+
+def at_first_sight(text: str) -> str:
+    """What anybody sees on walking in. A hidden door that is read out is not hidden."""
+    kept = []
+    for sentence in sentences(" ".join(text.split())):
+        if not _FOR_THE_MASTER.search(sentence):
+            parts = [part for part in re.findall("[^，；]+[，；]?", sentence) if not _HIDDEN.search(part)]
+            kept.append(re.sub("[，；]$", "。", "".join(parts)) if sum(map(len, parts)) >= 6 else "")
+    return plain("".join(kept))
 
 
 def _numbered(name: str) -> str:
