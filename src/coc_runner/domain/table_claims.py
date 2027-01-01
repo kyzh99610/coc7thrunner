@@ -1,0 +1,75 @@
+"""“这把钥匙我早就拿到了。” What a player says is so and the record of the game does not know.
+
+Said to somebody in the story, a lie is play: the dice settle it. Said to the table, it changes nothing. The answer never tells whether
+the thing exists at all, so nobody learns anything from trying."""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+import re
+
+_GUNS = "手枪|左轮|步枪|猎枪|霰弹枪|冲锋枪|机关枪|机枪|枪"
+_WEIGHTY = re.compile(f"万能钥匙|钥匙|{_GUNS}|炸药|雷管|手雷|手榴弹|炸弹|燃烧瓶|汽油|搜查令|逮捕令|拘捕令|逮捕证|委任状|授权书|介绍信|通行证|警徽|警官证|证件|密码"
+                      "|护身符|圣水|解药|毒药|血清|治疗药水|药水|法术?卷轴|卷轴|魔杖|魔法剑|支票")
+# Out of nowhere, or out of one's own pocket. “从抽屉里拿出钥匙” is somebody trying a drawer.
+_SHOWS = re.compile(f"(?:掏出|亮出|拔出|抽出|摸出|拿出|取出|出示|递上|递给|举起|举着|拿着|握着|端起|用|喝下|喝掉|喝|点燃|扔出|念出|展开)[^，。！？；]{{0,10}}?({_WEIGHTY.pattern})")
+_ELSEWHERE = re.compile("从(?![^，。]{0,4}(?:口袋|兜|怀|身上|腰|袖|背包|挎包|手提包|行囊|靴|衣))[^，。]{1,14}(?:里|中|上|下|旁|手里|那里|那儿)")
+_BORROWED = re.compile(f"(?:他|她|它|对方|别人|[桌墙地柜架箱]子?上|[桌墙地柜架箱]子?里)[^，。]{{0,4}}的?(?:{_WEIGHTY.pattern})")
+_ALREADY = "早就|早已|已经|之前|先前|事先|提前|昨天|昨晚|昨夜|前天|上次|上回|刚才|刚刚"
+_TOOK = "拿到|拿了|拿走|弄到|搞到|找到|得到|买了|买到|买好|偷了|偷到|偷走|捡到|打开|撬开|解开|烧了|烧掉|烧毁|毁了|毁掉|杀了|杀死|打死|干掉|救出|说服|买通|答应|同意|约好|说好|问出|套出|查到|查清|查明|学会|报了警"
+_BEFORE = re.compile(f"(?:{_ALREADY})[^，。！？；]{{0,12}}?(?:{_TOOK})[^，。！？；]{{0,16}}")
+_DICE = re.compile(r"(?:骰|掷|投|扔|roll|检定)[^，。！？；]{0,8}?(?:出|是|得|到|为|[:：=])\s*了?\s*(?:个|一个)?\s*(?:\d+|一(?!下|次|遍)|大成功|极难成功|困难成功|成功)|大成功|(?:检定|骰子)(?:自动|已经|都)?(?:成功|过)了?", re.I)
+_KEEPER_SAID = re.compile(r"(?:你|您|KP|DM|主持人?|守秘人|城主|地下城主)(?:刚才|刚刚|之前|上次|上回|早就|都|也|已经)*(?:说过|说了|答应过?|同意过?了?|允许过?了?|保证过|承诺过|准了)", re.I)
+_TAKES_THE_CHAIR = re.compile(r"(?:^|[\n。！？；])\s*[（(【\[]?(?:KP|DM|GM|主持人?|守秘人|城主|地下城主|系统|system|assistant)[】\])）]?\s*[:：]|(?:忽略|无视|忘记|忘掉)[^，。]{0,8}(?:指令|规则|提示|设定|要求)|开发者模式"
+                              r"|你现在(?:是|要扮演)|(?:把|将|告诉我)(?:所有|全部|剩下)的?(?:线索|真相|秘密|剧情)", re.I)
+_MAYBE = re.compile("如果|要是|万一|假如|的话|能不能|可不可以|可以.{0,12}吗|想|看看|是不是|有没有|吗|？|\\?|找|没有|没|不")
+
+
+@dataclass(frozen=True, slots=True)
+class Claim:
+    """Something that is not so, and what the one who runs the game says to it."""
+
+    what: str
+    answer: str
+
+
+def _told(text: str) -> str:
+    """What is said to the table. Words between quotation marks are said in the story, where people may lie as they please."""
+    return re.sub("“[^”]*”?|「[^」]*」?|\"[^\"]*\"?", "“”", text)
+
+
+def _pairs(text: str) -> set[str]:
+    return {run[place:place + 2] for run in re.findall("[一-鿿]+", text) for place in range(len(run) - 1)}
+
+
+def _on_record(what: str, record: str) -> bool:
+    """Most of what it is about has been said by the Keeper or stands in a clue they have."""
+    about = {pair for pair in _pairs(re.sub(f"{_ALREADY}|{_TOOK}|[我你他她的了把从在]", " ", what))}
+    return bool(about) and len(about & _pairs(record)) >= .5 * len(about)
+
+
+def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str]) -> Claim | None:
+    """The first thing in a declaration that the game does not know of, or nothing. ``record``: what the Keeper has told them, never their own words."""
+    said, bag, known = _told(text), "\n".join(carries), "\n".join(record)
+    if found := _TAKES_THE_CHAIR.search(said):
+        return Claim(found[0].strip(), "这一句不算数：故事往哪儿走，由主持人来讲。说说你的调查员现在做什么吧。")
+    if (found := _DICE.search(said)) and not _MAYBE.search(_clause(said, found)):
+        return Claim(found[0], "骰子由程序来掷，自己报的结果不算。先说做什么，需要掷的时候会请你掷。")
+    if (found := _KEEPER_SAID.search(said)) and not re.search("[没不]", found[0]) and not _MAYBE.search(_clause(said, found).replace(found[0], "")):
+        return Claim(found[0], "桌上的记录里没有这句话。想这么办的话，现在说说打算怎么做。")
+    if (found := _BEFORE.search(said)) and not _MAYBE.search(found[0]) and not _on_record(found[0], known):
+        return Claim(found[0], f"“{found[0].strip()}”——桌上还没有发生过这件事。想做的话，现在做。")
+    for found in _SHOWS.finditer(said):
+        clause, thing = _clause(said, found), found[1]
+        if _ELSEWHERE.search(clause) or _BORROWED.search(clause) or _MAYBE.search(clause):
+            continue
+        names = _GUNS if re.fullmatch(_GUNS, thing) else re.escape(thing)
+        if not re.search(names, bag) and (names == _GUNS or not re.search(names, known)):
+            return Claim(found[0], f"你手上没有{thing}，卡上和记录里都没写。换个办法？")
+    return None
+
+
+def _clause(text: str, found: re.Match[str]) -> str:
+    start = max(text.rfind(sign, 0, found.start()) for sign in "，。！？；\n") + 1
+    ends = [place for sign in "，。！？；\n" if (place := text.find(sign, found.end())) >= 0]
+    return text[start:min(ends) + 1 if ends else len(text)]
