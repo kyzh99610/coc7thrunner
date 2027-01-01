@@ -182,6 +182,30 @@ def test_where_the_story_has_no_place_for_them() -> None:
     assert not words.agreed_to_go(["我把窗帘点着，看谁跑出来。"], "旅店账房") and words.agreed_to_go(["我跟着他们进去。"], "旅店账房")
 
 
+def test_who_says_you_take_the_hospital_goes_the_other_way() -> None:
+    ways = ["东街书店", "旅馆房间"]
+    for text in ("我们分头行动吧，我去书店，你去医院。", "你去医院，我去书店看看。", "兵分两路，你们去旅馆，我去书店。"):
+        assert words.split_up(text) and words.where_to([words.own_way(text)], ways) == "东街书店" and not words.off_the_map(words.own_way(text), ways), text
+    for text in ("我去书店。", "你去过医院吗？", "我问老板：你去哪儿了？"):
+        assert words.own_way(text) == text and not words.split_up(text), text
+
+
+def test_a_threat_is_rolled_for_and_whoever_hears_it_reacts(app) -> None:
+    table = Two(app)
+    table.until_it_waits()  # The Keeper introduces whoever stands there.
+    now, choices = table.now, {"侦查": "skill:侦查", "话术": "skill:话术", "恐吓": "skill:恐吓"}
+
+    def deed(text: str) -> Any:
+        return type("Deed", (), {"text": text, "actor_id": now.participants[0].actor_id})()
+    npc = next(npc.name for npc in now.scenario.npcs if words.listener(now, f"我威胁{npc.name}。"))
+    threat = deed(f"我威胁{npc}：不说我就报警！")
+    assert words.what_fits(now, threat, choices, words.NO_ROLL) == "恐吓" and words.what_fits(now, threat, choices, "话术") == "话术"
+    assert words.what_fits(now, deed("我翻翻柜台。"), choices, words.NO_ROLL) == words.NO_ROLL
+    hears = words.listener(now, threat.text)
+    assert npc in words.plain_result(words.Told(threat, "林舟"), hears=hears) and npc not in words.plain_result(words.Told(deed("我翻翻柜台。"), "林舟"), hears=hears)
+    assert words.listener(now, "我威胁火星人。") in ("", npc) and not words.listener(now, "我翻翻柜台。")
+
+
 # --- what a small model gets wrong -----------------------------------------------------------------------------------
 
 def _turn(does: str, says: str = "", goes_to: str = "") -> str:
@@ -211,6 +235,7 @@ def test_who_was_talked_round_does_talk(app) -> None:
 def test_a_question_gets_an_answer_and_not_an_echo() -> None:
     asked, said = "我问镇长这趟给多少钱，先付一半行不行", ["老板，来杯麦酒！", "我问镇长这趟给多少钱，先付一半行不行"]
     assert words.fresh("林舟看着镇长：“老板，来杯麦酒！这趟给多少钱，先付一半行不行？”火光映着他的脸。", does=asked, theirs=said) == "火光映着他的脸。"
+    assert words.fresh("林舟分头行动？屋里很静。", does="我们分头行动吧，我去书店，你去医院") == "屋里很静。"
     answer = "镇长摆摆手：“回来再给，一个子儿也不先付。”"
     assert words.fresh(answer, does=asked, theirs=said) == answer
     assert words.left_unanswered(asked, "火光映着他的脸。", ["林舟", "周宁"]) and not words.left_unanswered(asked, answer, ["林舟"])

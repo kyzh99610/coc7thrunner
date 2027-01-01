@@ -223,6 +223,7 @@ def test_what_is_found_is_written_for_the_table() -> None:
     assert as_found("三名高分玩家失踪。") == "三名高分玩家失踪。"
     assert as_found("周先生 — 线索 C2(周先生每晚一点出门剪线),+3。") == "周先生每晚一点出门剪线。"
     assert as_found("小指上多了一根红线。若掷出 1，他袖子里露出一截草。找草人时 +1 奖励骰。") == "小指上多了一根红线。他袖子里露出一截草。"
+    assert as_found("晚上八点多，有可能会听到隔壁传来呻吟。") == "晚上八点多，听到隔壁传来呻吟。"
     assert as_found("线索 L13：你们亲眼看见第十三关。背面写着日期（线索 DT）。") == "你们亲眼看见第十三关。背面写着日期。"
     assert as_found("她送来三顶帽子。需判断是否以恶意对待好意。玩家有机会捡到图纸。") == "她送来三顶帽子。"
     assert as_found("铭文很短，一看就懂，。医学。") == "铭文很短，一看就懂。"
@@ -233,6 +234,7 @@ def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("地下密医，教团幕后推手") == ("地下密医", "教团幕后推手")
     assert _public("被囚禁并改造的十四岁修女")[0] == "十四岁修女"
     assert _public("地下密医，扮成蒙面侠客") == ("地下密医", "扮成蒙面侠客") and _public("矿镇治安官，原劫匪受招安")[0] == "矿镇治安官"
+    assert _public("庄重冷静的女院长，思想受轻微污染")[0] == "庄重冷静的女院长" and _public("图书馆看守人，不敢面对地下的惨叫")[0] == "图书馆看守人"
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
     assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
     assert all(_LONG_GONE.search(role) for role in ("已遇害的冰淇淋贩子", "十四世纪贵族出身的主保圣人", "三年前去世的看守人")) and not _LONG_GONE.search("丈夫去世的老板娘，儿子遇害后不再说话")

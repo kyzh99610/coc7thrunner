@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, RootModel
 from coc_runner.application.npc_voice import plain_text, runs, voices_here
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
-from coc_runner.domain.check_suggestions import lays_hands_on, suggested_checks
+from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionState,
@@ -83,6 +83,7 @@ class Ruling(BaseModel):
     rulings: dict[str, ActionRuling]
     goes_to: str = ""
     stays: str = ""  # Why nobody goes there after all. Never the model's to say.
+    together: str = ""  # Somebody wants to split up, and everybody goes this way first.
     decision: str = ""
     enters: str = ""
     fright: str = "不用"
@@ -565,6 +566,23 @@ _NOT_NOW = re.compile("昨|前[天晚]|之前|先前|当时|那[天晚]|曾经|�
 _OFF_THE_MAP = re.compile("回家|回城|回国|回酒店|回宿舍|(?:去|回|到|上|找|往)[^，。！？；“”我你他她]{0,4}?(警察局|警局|警署|派出所|医院|报社|图书馆|教堂|火车站|车站|码头|机场|大使馆|市政厅|法院|银行|城里|镇上|市区|隔壁镇)")
 
 
+_SPLITS = re.compile("分头|兵分[两二三]路|分开(?:走|行动|查|找)")
+_YOU_GO = re.compile("(?:让|要不)?[你您](?:们)?(?:俩|几个)?(?:就|先|也)*(?:去|到|上|回)(?!过)[^，。！？；“”]{2,14}[，。！？；]?")
+
+
+def own_way(text: str) -> str:
+    """“You take the hospital, I'll take the bookshop”: where the one who speaks is going."""
+    rest = _YOU_GO.sub("", text)
+    return rest if rest != text and re.search("我(?:们)?(?:自己|就|先)*(?:去|到|上|回)", rest) else text
+
+
+def split_up(text: str) -> bool:
+    return bool(_SPLITS.search(text)) or own_way(text) != text
+
+
+TOGETHER = "有人提议分头走。这张桌子的人一直同路：写大家商量了几句，先一起去{}，别处回头再去。"
+
+
 def off_the_map(text: str, places: Iterable[str]) -> str:
     """Where somebody is off to that this story has no place for. ``places``: what is written about here and wherever one can go."""
     text = re.sub("“[^”]*”?|「[^」]*」?", "", text)
@@ -623,11 +641,26 @@ def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offe
     return is_search(offered, name, roll) and bool(_GOES.search(source.text)) and offered.rolls[name][roll] not in suggested_checks(source.text, scores(session, source.actor_id))
 
 
+_PERSUADES = ("skill:恐吓", "skill:话术", "skill:说服", "skill:取悦", "skill:魅惑")
+
+
+def listener(session: SessionState, text: str) -> str:
+    """Whom somebody is speaking to: a person they have met, who is standing right here."""
+    runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
+    here = [npc.name for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.known_to_investigators
+            and one.active_scene_id == session.current_scene.scene_id]
+    if named := [name for name in here if name in text or _short_name(name) in text]:
+        return named[0]
+    return here[0] if len(here) == 1 and re.search("[他她]|对方|“|问|说", text) else ""
+
+
 def what_fits(session: SessionState, source: AuthoritativeAction, choices: Mapping[str, str], roll: str) -> str:
     """Nobody is tied to a chair without a struggle, and a door is smashed with one's arms, not with one's quick feet."""
     if not choices:
         return roll
     fitting = [label for key in suggested_checks(source.text, scores(session, source.actor_id)) for label, one in choices.items() if one == key]
+    if roll == NO_ROLL and leans_on_somebody(source.text) and listener(session, source.text):
+        return next((label for label in [*fitting, *choices] if choices[label] in _PERSUADES), roll)
     if fitting and (roll == NO_ROLL and lays_hands_on(source.text) or roll != NO_ROLL and roll not in fitting and choices[roll].startswith("attribute:") and choices[roll] != "attribute:luck"):
         return fitting[0]
     return roll
@@ -667,15 +700,23 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
     )
 
 
-def plain_result(one: Told, turn: int = 0, *, goes_to: str = "") -> str:
+NO_ANSWER = ("{}看着{}，一时没有接话。", "{}把{}的话听完，只摇了摇头。", "{}没有马上回答{}，手上的事倒是停了下来。")
+
+
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "") -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
     if one.roll and lays_hands_on(one.action.text):
         return f"{one.name}这一下没有得手。" if one.missed else f"{one.name}得手了，对方一时动弹不得。"
+    talks = hears and not lays_hands_on(one.action.text) and (_ASKED.search(one.action.text) or leans_on_somebody(one.action.text))
+    if one.roll and not one.missed and talks:
+        return f"{hears}的口气松动了些，不过这一会儿没说出什么新的来。"
     if one.roll and not one.missed:
         return f"{one.name}做得很利落，不过这里没有带出新的东西。"
     if goes_to and not one.roll:
         return f"{one.name}动身往{goes_to}去。"
+    if talks:
+        return NO_ANSWER[turn % len(NO_ANSWER)].format(hears, one.name)
     return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
 
 
@@ -712,6 +753,8 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "",
             return True  # The same answer word for word, whatever face goes with it this time.
         if any(len(echo := runs(said, size=3)) >= 3 and len(echo & mouths) >= .6 * len(echo) for said in re.findall("[“「]([^“”「」]{5,})[”」]", part)):
             return True
+        if re.search("[？?]$", part) and "“" not in part and len(words) >= 3 and len(words & own) >= .4 * len(words):
+            return True  # “林舟分头行动？” answers nobody.
         if len(words) < 4 or len(words & clue) >= .4 * len(words):
             return False
         return len(words & own) >= .7 * len(words) or len(words & told) >= (.6 if len(words) >= 12 else .8) * len(words)

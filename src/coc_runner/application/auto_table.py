@@ -593,7 +593,7 @@ class AutoTableService:
         goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways else "", ""
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
-        said = ["" if called[source.actor_id] in offered.claims else source.text for source in people]  # Being told that it is not so, nobody has agreed to go.
+        said = ["" if called[source.actor_id] in offered.claims else words.own_way(source.text) for source in people]  # Being told that it is not so, nobody has agreed to go.
         wanted = [words.where_to([text], offered.ways) for text in said]
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
@@ -621,8 +621,9 @@ class AutoTableService:
         if decision:
             goes_to = ""
         other_way = goes_to != ruling.goes_to or decision != ruling.decision  # What was written does not lead there.
-        told = {} if stays or other_way or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
+        told = {} if stays or other_way or any(words.split_up(source.text) for source in people) or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
         return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "decision": decision, "results": told, "claims": dict(offered.claims),
+                                         "together": words.TOGETHER.format(goes_to) if goes_to and any(words.split_up(source.text) for source in people) else "",
                                          "enters": ruling.enters if ruling.enters in offered.entering else "",
                                          "fright": ruling.fright if ruling.fright in offered.frights else "不用"})
 
@@ -648,7 +649,7 @@ class AutoTableService:
                                               "成功" if passed else "失败") if passed or passed is None
                     else "大失败" if (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE else "失败"} if receipt else None
             told.append(Told(source, name, roll, learns, missed=passed is False))
-        then = {key: value for key, value in (("goes_to", ruling.goes_to), ("stays", ruling.stays), ("decision", ruling.decision),
+        then = {key: value for key, value in (("goes_to", ruling.goes_to), ("stays", ruling.stays), ("together", ruling.together), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
         players = [called[person.actor_id] for person in session.participants]
@@ -685,7 +686,7 @@ class AutoTableService:
 
         def safe(text: str) -> str:
             return words.alive(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts)
-        said = {one.name: words.cut(safe(texts.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to) for one in told}
+        said = {one.name: words.cut(safe(texts.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text)) for one in told}
         if len(sources) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}

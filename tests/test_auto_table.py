@@ -617,9 +617,9 @@ def test_what_was_just_said_is_told_another_way(app) -> None:
     assert "架子是自己塌下来的" in first and "答应明早带人下去" in second
 
 
-def _alone(app, **answers: Any) -> tuple[AutoTableService, str, StandIn, LocalLLMService]:
+def _alone(app, module: str = "whispering_guesthouse", **answers: Any) -> tuple[AutoTableService, str, StandIn, LocalLLMService]:
     """One person, a Keeper who picks what the test wants, and nobody else."""
-    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    _, session_id = _open_table(app, module, 1)
     says = answers.pop("says", None)
     model = StandIn(2, says=says, picks=lambda key, choices: answers.get(key, "不用掷" if key == "roll" else ""))
     table, llm = _seat(app, session_id, names=()), LocalLLMService(model, enabled=True)
@@ -665,6 +665,13 @@ def test_somebody_who_goes_home_is_not_led_into_the_yard(app) -> None:
     before = _saved(app, session_id).current_scene.scene_id
     now = _say(app, table, session_id, llm, "我不管了，离开旅店回家。")
     assert now.current_scene.scene_id == before and "那里不在这个故事里" in json.dumps(model.asked[-1][1], ensure_ascii=False)
+
+
+def test_splitting_up_takes_everybody_one_way_first(app) -> None:
+    table, session_id, model, llm = _alone(app, "last_goodnight")
+    way = auto_table.exits(_saved(app, session_id))[0].title
+    now = _say(app, table, session_id, llm, f"我们分头行动，你去警察局，我去{way}。")
+    assert now.current_scene.title == way and "一直同路" in json.dumps(model.asked, ensure_ascii=False)
 
 
 def test_the_second_look_finds_it_though_the_model_names_no_clue(app) -> None:

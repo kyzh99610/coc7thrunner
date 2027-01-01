@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, same_again, together, told_by_keeper, where_to, whole
+from coc_runner.application.auto_table_words import TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, together, told_by_keeper, where_to, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -330,7 +330,7 @@ class DndAutoService:
         last_call = ending is not None and not all_ai(table) and not _last_called(table)
         if last_call:
             ending = None  # People get a word first: somebody always wants to look into the chest.
-        then = {**({"goes_to": scene.title} if scene else {}), **({"stays": ruling.stays} if ruling.stays else {}), **({"fight": "、".join(words._foes(table, offered))} if fighting else {"stirs": "、".join(words._foes(table, offered))} if _stirring(table, offered) and not scene else {}),
+        then = {**({"goes_to": scene.title} if scene else {}), **{key: text for key, text in (("stays", ruling.stays), ("together", ruling.together)) if text}, **({"fight": "、".join(words._foes(table, offered))} if fighting else {"stirs": "、".join(words._foes(table, offered))} if _stirring(table, offered) and not scene else {}),
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
@@ -503,7 +503,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         rulings[name] = HeroRuling() if fighting else HeroRuling(finds=finds, roll=roll, hard=one.hard if one.hard in words.HARD else "中等")
     goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else "", ""
     # Whoever has just been told that it is not so has not agreed to go anywhere.
-    people = ["" if called[deed.hero_id] in claims else deed.text for deed in everybody if table.auto and deed.hero_id not in table.auto.seats]
+    people = ["" if called[deed.hero_id] in claims else own_way(deed.text) for deed in everybody if table.auto and deed.hero_id not in table.auto.seats]
     wanted = [where_to([text], offered.ways) for text in people]
     if not fighting and (wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted):
         goes_to = next(filter(None, wanted))
@@ -511,6 +511,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
     elif not fighting and (off := next(filter(None, (off_the_map(text, [f"{one.title}{one.read_aloud}" for one in [table.scene, *offered.ways.values()]]) for text in people)), "")):
         goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、关上的城门，或者这里的人和事。谁也没有离开。"
+    parted = any(split_up(deed.text) for deed in everybody if table.auto and deed.hero_id not in table.auto.seats)
     ending = ruling.ending if ruling.ending in offered.endings else ""
     if people and offered.endings and not ending and not fighting and not goes_to and _last_called(table):
         ending = _likeliest(table, offered)
@@ -529,7 +530,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         elif offered.endings:
             ending = _likeliest(table, offered)
     rulings |= {name: HeroRuling() for name in claims}
-    return ruling.model_copy(update={"rulings": rulings, "claims": dict(claims), "goes_to": goes_to, "stays": stays, "results": {} if stays else ruling.results, "fight": words.YES if fighting else "否",
+    return ruling.model_copy(update={"rulings": rulings, "claims": dict(claims), "goes_to": goes_to, "stays": stays, "together": TOGETHER.format(goes_to) if goes_to and parted else "", "results": {} if stays or parted else ruling.results, "fight": words.YES if fighting else "否",
                                      "gives": ruling.gives if ruling.gives in offered.rewards else "", "rest": ruling.rest if ruling.rest in offered.rests else "不休息", "ending": ending})
 
 

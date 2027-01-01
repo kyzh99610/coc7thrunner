@@ -433,7 +433,7 @@ class ScenarioReader(Reader):
             about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
-                           "initial_scene": None if about or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(find_name(person.place, homes) if person.place else "")})
+                           "initial_scene": None if about or not seen or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(find_name(person.place, homes) if person.place else "")})
         endings = endings[:MOST_ENDINGS]
         if endings and not any(one.result == "解决了" for one in endings):
             # However dark the module, one of its ends is the best the table can hope for.
@@ -520,6 +520,7 @@ def as_found(text: str) -> str:
     text = re.sub(r"[（(]?(?:线索|资料|附录) ?[A-Z]{1,4}\d{0,3}(?![A-Za-z])[）)]?[：:]?", "", text)  # “Clue L13” is on the Keeper's list and not on the machine.
     text = re.sub(r"(?:若|如果)?掷出 ?\d+[，,：: ]*|[，,]? ?[+＋]\d+(?=[。；]|$)", "", re.sub(r"^[^，。—]{1,12} ?— ?[（(]([^（）()]{6,})[）)]", r"\1", text))
     parts = [_IN_NUMBERS.sub("", part).lstrip("，,；;") for part in sentences(tidy(text)) if not _FOR_KEEPERS.search(part)]
+    parts = [re.sub("(?:你们|调查员们?)?(?:有)?可能(?:会)?(?=听到|听见|看到|看见|发现|闻到)", "", part) for part in parts]
     made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts if len(part) > 1)
     made = "".join(part for part in sentences(re.sub("[，、；：]+(?=[。！？])", "", made)) if len(bare(part)) > 3)  # What is left of “医学检定。”
     return re.sub("(?:所有|全体)?调查员们?", "你们", made).strip(" ，；：")
@@ -548,4 +549,4 @@ def _nobody_finds(text: str) -> bool:
 _MONSTROUS = re.compile("怪物|怪兽|生物|触手|触须|幽灵|鬼魂|亡灵|尸体|神话|已故|死者|溺亡|被吃|机械造物|人形")
 
 
-_SECRET = re.compile("扮成|扮作|异化|招安|炼制|提取|尸体|进化|肢解|活化|曾为|曾经|盲信|憎恨|害死|负罪|罪恶感|幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")
+_SECRET = re.compile("污染|感染|惨叫|不敢面对|暗示|活化|头颅|保持不死|祭品|献祭|扮成|扮作|异化|招安|炼制|提取|尸体|进化|肢解|活化|曾为|曾经|盲信|憎恨|害死|负罪|罪恶感|幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")
