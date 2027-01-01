@@ -309,3 +309,26 @@ def test_people_are_known_by_what_anybody_can_see() -> None:
     old, thing = _read(Librarian()).draft.npcs
     assert (old.name, old.role, thing.initial_scene) == ("老魏", "守塔人", None) and old.initial_scene
     assert "其实已经听见了它" in old.motive and "别点灯" in old.motive and thing.motive.startswith("不是人。")
+
+
+def test_a_stranger_who_gets_a_name_later_is_one_person_and_one_ending_is_the_best_there_is() -> None:
+    class Dark(Librarian):
+        def generate_text(self, **asked: Any) -> str:
+            said = json.loads(super().generate_text(**asked))
+            if "people" in said and isinstance(said["people"], dict):
+                context = json.loads(asked["user_prompt"][asked["user_prompt"].index("{"):asked["user_prompt"].rindex("}") + 1])
+                known = {one["name"]: key for key, one in context["people"].items()}
+                if {"神秘男子", "老魏"} <= known.keys():
+                    first, second = sorted((known["神秘男子"], known["老魏"]), key=int)
+                    said["people"][second]["same_as"] = first
+            elif "people" in said and not any(one["name"] == "神秘男子" for one in said["people"]):
+                said["people"].append({**said["people"][0], "name": "神秘男子"})
+            for one in said.get("endings", []):
+                if one.get("result") == "解决了":
+                    one["result"] = "解决了一半"
+            return json.dumps(said, ensure_ascii=False)
+
+    read = ScenarioReader(LocalLLMService(Dark(), enabled=True)).read([BOOK], "夜航.txt")
+    names = [person.name for person in read.draft.npcs]
+    assert "神秘男子" not in names and any("老魏" in name for name in names)
+    assert [ending.outcome for ending in read.draft.endings].count("resolved") == 1 and any("当作最好的一种" in one for one in read.remarks)

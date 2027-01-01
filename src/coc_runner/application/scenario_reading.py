@@ -289,9 +289,10 @@ class ScenarioReader(Reader):
             for key, one in batch.items():
                 sorted_one = answer.people.get(key) or SortedPerson()
                 twin = numbered.get(sorted_one.same_as)
-                # Two people share a name often enough in a family. Only a name that is part of the other one is the same person.
-                if twin and twin is not one and (bare(one.name) in bare(twin.name) or bare(twin.name) in bare(one.name)) and self._people.get(twin.name) is twin:
-                    twin.name, twin.mentions = max(one.name, twin.name, key=len), twin.mentions + one.mentions
+                # Two people share a name often enough in a family. Only a name that is part of the other one is the same person, or “a stranger” who has one.
+                if twin and twin is not one and self._people.get(twin.name) is twin and (
+                        bare(one.name) in bare(twin.name) or bare(twin.name) in bare(one.name) or bool(_NAMELESS.match(one.name)) != bool(_NAMELESS.match(twin.name))):
+                    twin.name, twin.mentions = max(one.name, twin.name, key=lambda name: (not _NAMELESS.match(name), len(name))), twin.mentions + one.mentions
                     twin.wants, twin.wont, twin.place = [*twin.wants, *one.wants], [*twin.wont, *one.wont], twin.place or one.place
                     self._people = {name: known for name, known in self._people.items() if known is not one}
                     continue
@@ -386,8 +387,15 @@ class ScenarioReader(Reader):
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
                            "initial_scene": None if about or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(find_name(person.place, homes) if person.place else "")})
+        endings = endings[:MOST_ENDINGS]
+        if endings and not any(one.result == "解决了" for one in endings):
+            # However dark the module, one of its ends is the best the table can hope for.
+            best = next((one for one in endings if one.result == "解决了一半"), None)
+            if best:
+                best.result = "解决了"
+                self._remarks.append(f"剧本里没写圆满的结局，先把“{cut_to(best.title, 30)}”当作最好的一种。")
         outcomes, finished = [], []
-        for one in endings[:MOST_ENDINGS]:
+        for one in endings:
             deed = cut_to(one.deed, 60)
             if deed and deed not in {row["title"] for row in outcomes}:
                 outcomes.append({"key": len(outcomes) + 1, "scene": number.get(one.place, len(places)), "title": deed, "keeper_note": cut_to(one.deed_note, 300) or "有人真的动手去做，才算。"})
@@ -416,6 +424,7 @@ class ScenarioReader(Reader):
             return ScenarioAuthoringDraft.model_validate(made)
 
 
+_NAMELESS = re.compile(r"^(?:那|这|一)?(?:个|名|位)?(?:神秘|陌生|无名|可疑|受伤|年轻|年老|黑衣|蒙面)?的?(?:男子|女子|男人|女人|男孩|女孩|小孩|老人|老头|老妇人?|青年|少年|少女|陌生人|人影|怪人|来客|委托人|凶手)$")
 _BY_DICE = re.compile(r"(?:如果|若|假如)?(?:调查员们?)?(?:可以?|能够?)?(?:通过|进行|成功)?(?:一次|一个)?(?:成功的)?[\u4e00-\u9fff/／或、]{0,14}?检定(?:成功)?(?:后|的话|时)?[，,]?(?:则|就)?(?:可以?|能够?|会)?(?:得知|发现|听出|看出|知道|注意到|意识到)?[：:，,]?")
 _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|会|将)?(?:得知|发现|看到|看见|听到|听见|注意到|了解到|知道|意识到)?[：:，]?")
 
