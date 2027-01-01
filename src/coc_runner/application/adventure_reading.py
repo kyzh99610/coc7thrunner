@@ -419,6 +419,7 @@ _ON_THE_MAP = r"(?<![A-Za-z0-9掷投])(?<![掷投] )[A-Z]{1,2}\d{1,3}[a-z]?(?![A
 def plain(text: str) -> str:
     """The players have no map with “B6” on it."""
     text = re.sub(rf" ?{_ON_THE_MAP} ?(?:到|至|和|、|-|–) ?{_ON_THE_MAP} ?的?(?:区域|房间)?", "这一带", text)
+    text = re.sub(rf" ?{_ON_THE_MAP} ?号?区(?!域) ?", "那边", text)
     text = re.sub(rf"在 ?{_ON_THE_MAP} ?号?(?:区域?|房间)?(?=[，。；！？]|$)", "在那里", text)
     return re.sub(rf"[（(]{_ON_THE_MAP}(?: ?号?(?:区域?|房间))?[）)]| ?{_ON_THE_MAP} ?(?:号?(?:区域|房间)的?)? ?", "", text).strip()
 
@@ -433,7 +434,7 @@ def told(text: str) -> str:
             parts += [] if gone else [part]
         if parts:
             kept.append(re.sub("[，；。！？]$", "", "".join(parts)) + (sentence[-1] if sentence[-1] in "。！？" else ""))
-    return plain(re.sub(r"(\d) ?(gp|sp|cp|ep|pp)(?![A-Za-z]) ?", lambda found: f"{found[1]} 枚{_COINS[found[2]][0]}", "".join(kept)))
+    return re.sub("([，；])[，；]+", r"\1", plain(re.sub(r"(\d) ?(gp|sp|cp|ep|pp)(?![A-Za-z]) ?", lambda found: f"{found[1]} 枚{_COINS[found[2]][0]}", "".join(kept))))
 
 
 def _reward(note: LootNote) -> Reward:

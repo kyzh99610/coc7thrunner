@@ -98,7 +98,7 @@ def test_there_are_never_more_foes_than_four_heroes_can_stand_against() -> None:
 
 
 def test_nobody_hears_of_rooms_by_their_number_on_the_map() -> None:
-    for written, told in (("你们闯进了 B6 大艾尔的卧室。", "你们闯进了大艾尔的卧室。"), ("杀死 E5 区域的软泥怪", "杀死软泥怪"), ("它们占着 B1 到 B9 的区域。", "它们占着这一带。"),
+    for written, told in (("你们闯进了 B6 大艾尔的卧室。", "你们闯进了大艾尔的卧室。"), ("杀死 E5 区域的软泥怪", "杀死软泥怪"), ("它们占着 B1 到 B9 的区域。", "它们占着这一带。"), ("你们在 G8 区搜寻，寻找潜伏的怪物。", "你们在那边搜寻，寻找潜伏的怪物。"),
                           ("在 H20 区域，龙睡着。", "在那里，龙睡着。"), ("圣坛（E11）很安静。", "圣坛很安静。"), ("掷 D20 看看。", "掷 D20 看看。")):
         assert plain(written) == told
 
@@ -142,6 +142,7 @@ def test_a_table_needs_players_and_not_too_many(host: TestClient, players: str) 
 def test_the_players_hear_nothing_of_dice_and_handouts() -> None:
     assert told("布袋里有 82sp 和一副夜视镜，鉴定后需将卡片交给玩家。") == "布袋里有 82 枚银币和一副夜视镜。"
     assert told("箱子打开了，无论是用戒指、通过了 DC15 的敏捷检定，还是靠蛮力。") == "箱子打开了。"
+    assert told("它们能移动物品，AC 15，，很结实。") == "它们能移动物品，AC 15，很结实。"
     assert told("石头每块值 10gp。") == "石头每块值 10 枚金币。" and told("进行力量（运动）检定。") == ""
 
 
