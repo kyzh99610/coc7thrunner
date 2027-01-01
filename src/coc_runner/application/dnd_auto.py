@@ -564,7 +564,7 @@ def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
     theirs = [each.text for each in table.log if each.kind == "deed" and each.who in heroes][-8:]
     cast = [each.name for each in table.adventure.people]
     return nobody_speaks_for([hero.name for hero in table.heroes if hero.name != one.name], cast, in_nobodys_mouth(cast, fresh(
-        told_by_keeper(whole(results.get(one.name, "")), one.name), does=one.does, before=before, learns=learns, theirs=theirs), one.name, learns=learns))
+        told_by_keeper(whole(results.get(one.name, "")), one.name, cast), does=one.does, before=before, learns=learns, theirs=theirs), one.name, learns=learns))
 
 
 def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:

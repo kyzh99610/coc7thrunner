@@ -487,7 +487,7 @@ def offers(
     return Offers(
         clues=clues,
         ways={scene.title: scene for scene in [*auto_table.exits(session), *(
-            scene for scene in auto_table.shut(session) if easily_found(spoken, scene.title) or heard_of(session, spoken, scene.title))]} if public else {},
+            scene for scene in auto_table.shut(session) if easily_found(spoken, scene.title) or serves_as(spoken, scene) or heard_of(session, spoken, scene.title))]} if public else {},
         decisions={beat.title: beat.beat_id for beat in auto_table.decisions_here(session, honest) if beat.beat_id not in refused},
         entering={npc.name: npc for npc in auto_table.may_enter(session)} if public else {},
         rolls={called[source.actor_id]: {} if source.action_id in done else roll_choices(session, source, searching=bool(clues)) for source in sources},
@@ -576,7 +576,7 @@ def answer_context(session: SessionState, asked: Sequence[SessionEvent]) -> tupl
     return context, _object({"answer": {"type": "string"}})
 
 
-_GOES = re.compile(r"走(?![神到近过])|(?<![过拿看死失除])去(?![问找看拿帮跟和把敲开翻查摸检按扶给试])|进(?![行展攻])|出去|出门|出发|上楼|下楼|下到|上到"
+_GOES = re.compile(r"走(?![神到近过])|(?<![过拿看死失除])去(?![问找看拿帮跟和把敲开翻查摸检按扶给试哪])|进(?![行展攻])|出去|出门|出发|上楼|下楼|下到|上到"
                    r"|跟(?:[上着去]|过)|离开|换个?地方|别处|别的地方|回到|回去|追|过去(?!的)|赶[去过到]|逃|跑|动身|^[“（]?(?:好|行|可以|同意|那就|嗯+[，。！,.!]*$|[oO][kK])")
 _STAYS = re.compile(r"(?<!要)不(?:想|要|能|愿意?|肯|打算|准备)?(?:过|一起|再)?(?:去|走|跟|进|离开|动)|别(?:去|走|进|动|急)|先(?:别|不)|留(?:下|在)|待在|等(?:一下|等|会)|原地|拦住|拉住")
 
@@ -585,7 +585,7 @@ _STAYS = re.compile(r"(?<!要)不(?:想|要|能|愿意?|肯|打算|准备)?(?:�
 _NOT_NOW = re.compile("昨|前[天晚]|之前|先前|当时|那[天晚]|曾经|看[见到]|听[见到说]|据说|[埋藏放丢扔落躲住]在|去过|来过|谁|(?<![跟随和同找带着])[他她它](?!们?[^，。]{0,4}[一]起)[^，。]{0,4}(?:跑|逃|走|追|进|出去|离开)")
 
 
-_OFF_THE_MAP = re.compile("回家|回城|回国|回酒店|回宿舍|(?:去|回|到|上|找|往)[^，。！？；“”我你他她]{0,4}?(警察局|警局|警署|派出所|医院|报社|图书馆|教堂|火车站|车站|码头|机场|大使馆|市政厅|法院|银行|城里|镇上|市区|隔壁镇)")
+_OFF_THE_MAP = re.compile("回家|回城|回国|回酒店|回宿舍|(?:去|回|到|上|找|往)[^，。！？；“”我你他她]{0,4}?(警察局|警局|警署|派出所|医院|报社|图书馆|教堂|火车站|车站|码头|机场|大使馆|市政厅|法院|银行|酒吧|酒馆|咖啡馆|餐厅|书店|商店|药店|市场|集市|公园|博物馆|邮局|城里|镇上|市区|隔壁镇)")
 
 
 # A room has a name of its own. “Inside”, “over there” and “the door” could be anywhere.
@@ -680,15 +680,21 @@ def easily_found(said: Iterable[str], place: str) -> bool:
     return bool(there) and any(word in part for part in _bound_for(said) for word in there)
 
 
+def serves_as(said: Iterable[str], place: ScenarioScene) -> bool:
+    """“Is there a bar?”: in the city there is."""
+    there = _ANYBODY_FINDS.findall(place.summary) if not re.search("废|秘密|地下|荒|旧|据点", place.title) else []
+    return any(word in part for part in _bound_for(said) for word in there)
+
+
 def _place_words(said: Iterable[str]) -> list[str]:
     """“去八云家把他打一顿”: “八云家”."""
-    return [words for part in _bound_for(said) if len(words := re.split("把|找|问|看|搜|查|拿|打|抓|救|睡|吃|买|见|等|吧|了|一[趟下]|的时候", re.split("去|到|回", part)[-1])[0]) >= 2]
+    return [words for part in _bound_for(said) if len(words := re.split("把|找|问|看|搜|查|拿|打|抓|救|睡|吃|买|见|等|吧|了|一[趟下]|的时候|那[边里儿]", re.split("去|到|回", part)[-1])[0]) >= 2]
 
 
 def names_one_of(said: Iterable[str], places: Iterable[str], *, here: str = "") -> str:
     """A place of the module that nobody at the table has found yet, in the words they used for it. Its real name may say too much."""
     places = list(places)
-    return next((words for words in _place_words(said) if words[:2] not in here and any(words in place or words[:2] == place[:2] or place in words for place in places)), "")
+    return next((words for words in _place_words(said) if words not in here and any(words in place or words[:2] == place[:2] or place in words for place in places)), "")
 
 
 def heard_of(session: SessionState, said: Iterable[str], place: str) -> bool:
@@ -702,13 +708,20 @@ def heard_of(session: SessionState, said: Iterable[str], place: str) -> bool:
     return any(words in told for words in wanted)
 
 
-_TO_BED = re.compile("回(?:旅馆|旅店|酒店|宾馆|客栈|住处|房间|公寓|宿舍|家)|(?:回去|去|想|先)(?:好好)?(?:睡觉|睡一觉|休息|歇一?晚)")
+_TO_BED = re.compile("回(?:旅馆|旅店|酒店|宾馆|客栈|住处|房间|公寓|宿舍)|回家(?=[^，。]{0,3}(?:睡|休息|歇))|(?:回去|去|想|先)(?:好好)?(?:睡觉|睡一觉|休息|歇一?晚)")
+
+
+NIGHT = "大家想歇一夜。讲他们回去睡了一觉，夜里没有出事，第二天一早又回到{}，接着查。"  # Where the story has no inn, they still sleep.
+
+
+def wants_a_bed(text: str) -> bool:
+    return bool(_TO_BED.search(_from_here_on(_unquoted(text))))
 
 
 def to_bed(text: str, ways: Iterable[str]) -> str:
     """“That's enough for today, back to the inn”: to wherever this story has given them a bed."""
     beds = [way for way in ways if re.search("住处|旅馆|旅店|酒店|宾馆|客栈|客房|宿舍", way)]
-    return beds[0] if len(beds) == 1 and _TO_BED.search(_from_here_on(_unquoted(text))) else ""
+    return beds[0] if len(beds) == 1 and wants_a_bed(text) else ""
 
 
 def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offers, name: str, roll: str) -> bool:
@@ -765,7 +778,7 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
 
     def sought(npc: ScenarioNPC) -> str:
         word = re.escape(called_by(npc, told))
-        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫住?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸))|^{word}[，,：:]", told) else ""
+        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着]|约上?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸))|^{word}[，,：:]", told) else ""
     wanted = [(npc, word) for npc in session.scenario.npcs if (word := sought(npc))]
     return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
 
@@ -911,7 +924,7 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
 NO_ANSWER = ("{}看着{}，一时没有接话。", "{}把{}的话听完，只摇了摇头。", "{}没有马上回答{}，手上的事倒是停了下来。")
 
 
-def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", gone: str = "") -> str:
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", gone: str = "", stays: str = "") -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
     if gone:
@@ -925,6 +938,12 @@ def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = ""
         return f"{one.name}做得很利落，不过这里没有带出新的东西。"
     if goes_to and not one.roll:
         return f"{one.name}动身往{goes_to}去。"
+    if stays.startswith(NIGHT[:6]) and wants_a_bed(one.action.text):
+        return f"{one.name}回去睡了一觉，第二天一早又到了这里。"
+    if stays.startswith("有人想") and (place := next((words for words in _place_words([one.action.text]) if _A_PLACE.match(words)), "")):
+        return f"{one.name}想去{place}，这一会儿还走不成。"
+    if not hears and not goes_to and re.search("(?:去|要|想|先)找(?!找|一找|出|到|线索)|^(?:我)?找(?:人|个人)", one.action.text):
+        return f"{one.name}四下找了找，没见着要找的人。"
     if re.search("揣|顺走|拿走|塞进|装进|偷|搜刮|值钱", one.action.text) and not hears:
         return f"{one.name}找了一圈，没有什么值得带走的。"
     if talks:
@@ -1059,8 +1078,11 @@ _DICE_TALK = re.compile(
     "|(?:力量|敏捷|体质|意志|智力|教育|感知|魅力|调查|运动|历史|自然)检定)(?:的)?(?:大|困难|极难)?(?:失败|成功|不佳|没过|通过)(?:了|后)?[，,]?")
 
 
-def told_by_keeper(text: str, name: str) -> str:
-    """No “林舟：” in front as if it were a play, and no “I” from somebody who is not in the story."""
+def told_by_keeper(text: str, name: str, cast: Iterable[str] = ()) -> str:
+    """No “林舟：” in front as if it were a play, and no “I” from somebody who is not in the story. ``cast``: some are called 久我, and keep their names."""
+    held = {word: f"\ue000{at}\ue001" for at, word in enumerate(sorted({part for one in cast if "我" in one for part in (one, one[:one.index("我") + 1]) if len(part) > 1}, key=len, reverse=True))}
+    for word, mark in held.items():
+        text = text.replace(word, mark)
     text = re.sub(rf"(?m)^{re.escape(name)}[：:](?!“)", "", text)
 
     def third(part: str) -> str:
@@ -1069,7 +1091,10 @@ def told_by_keeper(text: str, name: str) -> str:
             pieces[index] = _DICE_TALK.sub("", pieces[index])  # Somebody steps on a twig. Nobody in the story fails a Stealth roll.
             pieces[index] = re.sub("我(?!们)", "自己", re.sub("我(?!们)", name, pieces[index].replace("我们", "大家"), count=1))
         return "".join(pieces)
-    return "".join(map(third, sentences(text)))
+    text = "".join(map(third, sentences(text)))
+    for word, mark in held.items():
+        text = text.replace(mark, word)
+    return text
 
 
 _REFUSES = re.compile("别(?:再|来|想)*(?:[跟向找从][我他她这][^，。]{0,3}?)?(?:问|打听|打探|烦|管|套)|无可奉告|(?:与|跟|和)你们?无关|不关你|没(?:有)?什么(?:好|可)说|滚|少管|不(?:能|方便|便|想)(?:多)?说")
@@ -1142,7 +1167,8 @@ def without_slips(text: str) -> str:
 
 def mended(parts: Iterable[str]) -> str:
     """What is left after taking sentences out. “他开口了：” with nothing behind it gets a full stop."""
-    return "\n".join(filter(None, (_finished(line.strip()) for line in "".join(parts).split("\n"))))
+    lines = (_finished(line.strip()) for line in "".join(parts).replace("“”", "").split("\n"))
+    return "\n".join(line for line in lines if re.search(r"\w", line))
 
 
 _CONFESSES = re.compile("承认了?(?:这)?一切|(?:全都?|一五一十)[^，。]{0,4}(?:招|承认|交代|说了出来)|我就是(?:真?凶|幕后|那个人)|(?:人)?是我(?:干|杀|做|害)的|(?:摘下|扯下|撕下|卸下)了?[^，。]{0,6}(?:面具|伪装)|(?:我是|也是|就是)[^，。]{1,10}，?(?:也是|就是)[^，。]{2,10}[！!]")

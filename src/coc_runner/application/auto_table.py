@@ -611,7 +611,9 @@ class AutoTableService:
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
         elif astray := words.led_astray(said, goes_to, offered.ways[goes_to].summary) if goes_to and not any(wanted) else "":
-            goes_to, stays = "", f"有人想去{astray}，可是眼下还没有找到去那里的路。讲差在哪里：门锁着、有人守着，或者得先问出来在哪。谁也没有离开。"
+            goes_to, stays = "", f"有人想去{astray}，可是眼下还没有找到去那里的路。编一个具体的缘由来讲，只说缺什么。谁也没有离开。"
+        elif said and not goes_to and all(words.wants_a_bed(text) for text in said):
+            stays = words.NIGHT.format(session.current_scene.title)
         elif off := next(filter(None, (words.off_the_map(text, near) for text in said)), ""):
             goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、末班车，或者这里的人和事。谁也没有离开。"
         everyone = words.all_ai(session)
@@ -675,7 +677,7 @@ class AutoTableService:
 
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
             return {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
-                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns))
+                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name, cast), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns))
                     for one in told} if answer else {}
 
         def silent(texts: Mapping[str, str], after: str) -> list[str]:
@@ -715,7 +717,7 @@ class AutoTableService:
             if who and not one.learns and "不在" not in text:
                 return ""  # Somebody else has answered in his name, or nobody says that he is not there.
             return words.meets_them(session, text, ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
-        said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1]) for one in told}
+        said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays) for one in told}
         if len(session.participants) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}

@@ -195,13 +195,20 @@ def next_decision(session: SessionState) -> ScenarioBeat | None:
 _GONE = re.compile("失踪|下落不明|困|遇害|遇难|死去|去世")
 _NO_GUEST = re.compile("不是人|和[^，。]{2,20}是同一个人")  # An old book in the shop speaks of the thing in the cave. That does not bring it into the shop.
 _ELSEWHERE = re.compile("先别|别说|别提|不在|去[^，。]{1,8}找")
+_LIES_THERE = "(?:先生|夫人|太太|小姐)?的?(?:墓|坟|棺|尸|遗体|遗像|遗物|画像|照片|葬)"
+
+
+def _never_comes(npc: ScenarioNPC) -> bool:
+    """He is here already, under his other name. Or she lies there, and is not introduced."""
+    return bool(re.match("和[^，。]{2,20}是同一个人|故事开始前就死了", "".join(npc.keeper_notes[:1])))
 
 
 def _could_walk_in(npc: ScenarioNPC, about: str, place: str) -> bool:
     called = {npc.name, npc.name[-3:] if len(npc.name) > 4 else npc.name}
     told = [part for part in re.split(r"[。！？；\n]", about) if any(name in part for name in called)]
-    if re.match("和[^，。]{2,20}是同一个人|故事开始前就死了", "".join(npc.keeper_notes[:1])):
-        return False  # He is here already, under his other name. Or she lies there, and is not introduced.
+    told = [part for part in told if not any(re.search(f"{re.escape(name)}{_LIES_THERE}", part) for name in called)]
+    if _never_comes(npc):
+        return False
     if _GONE.search("".join([npc.role or "", *npc.keeper_notes[:1]])):
         return any(re.search("这里|这儿", part) and not _ELSEWHERE.search(part) for part in told)  # Whoever is missing is only found where the module says so.
     return any(not _ELSEWHERE.search(part) for part in told) or bool(_pairs(npc.role or "") & _pairs(place))
@@ -210,7 +217,7 @@ def _could_walk_in(npc: ScenarioNPC, about: str, place: str) -> bool:
 def in_plain_sight(session: SessionState) -> list[ScenarioNPC]:
     """People the players can already read about on arriving, though the module never says where they are kept."""
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
-    return [npc for npc in session.scenario.npcs if npc.initial_scene_id is None and npc.name in session.current_scene.summary
+    return [npc for npc in session.scenario.npcs if npc.initial_scene_id is None and re.search(f"{re.escape(npc.name)}(?!{_LIES_THERE})", session.current_scene.summary) and not _never_comes(npc)
             and (runtime := runtimes.get(npc.npc_id)) and runtime.active_scene_id is None]
 
 

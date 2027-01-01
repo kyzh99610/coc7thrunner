@@ -64,6 +64,7 @@ class Two:
 # --- what is said ----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("written", "said"), [
+    ("完了完了，我是不是要死了", "完了完了，我是不是要死了"), ("完了，门锁上了", ""), ("救命！", "救命！"),
     ("那个，我能用图书馆使用查点别的吗", "那个，我能用图书馆使用查点别的吗"), ("我可以过个聆听吗？", "我可以过个聆听吗？"), ("我能进去看看吗？", ""), ("我用侦查看看桌子", ""),
     ("（这里几楼？）", "这里几楼？"), ("(我去接个电话)", "我去接个电话"), ("（好）（等我一下）", "好 等我一下"), ("（悄悄地）我溜进去", ""), ("我看看（小声）", ""), ("", ""),
     # Without any brackets, as people type it.
@@ -284,6 +285,7 @@ def test_leaving_somebody_behind_is_no_reason_to_stay() -> None:
 
 def test_a_question_about_two_places_is_not_a_departure() -> None:
     assert not words.agreed_to_go(["等下，旧街和车站是两个地方？"], "旧街") and words.agreed_to_go(["旧街！"], "旧街") and words.agreed_to_go(["要不去旧街？"], "旧街")
+    assert not words.agreed_to_go(["我问阿婆：隔壁老板去哪了？"], "旧街")
 
 
 def test_a_place_nobody_has_found_is_called_what_they_call_it() -> None:
@@ -327,6 +329,45 @@ def test_to_the_bar_and_to_the_fortune_teller(app) -> None:
     runtime = now.canonical_state.npc_runtime[npc.npc_id]
     runtime.present_in_scene, runtime.active_scene_id = True, way.scene_id
     assert words.heads_for(now, f"我去找{npc.name}问清楚", ways) == way.title and not words.heads_for(now, f"我想问{npc.name}的下落", ways)
+
+
+def test_a_surname_with_an_i_in_it_stays_whole() -> None:
+    assert words.told_by_keeper("久我莲看了我一眼，久我没说话。", "林舟", ["久我莲", "老陈"]) == "久我莲看了林舟一眼，久我没说话。"
+    assert words.mended(["“”", "。"]) == "" and words.mended(["他愣住了。", "“”"]) == "他愣住了。"
+
+
+def test_a_night_passes_even_where_there_is_no_inn(app) -> None:
+    table = Two(app, module="last_goodnight")
+    table.until_it_waits()
+    for number in (0, 1):
+        table.seat(number).press("/action", action_text="算了，回旅馆睡觉，明天再说。")
+    table.until_it_waits()
+    assert any(context.get("then", {}).get("stays", "").startswith(words.NIGHT[:6]) for _, context in table.model.asked)
+    assert words.wants_a_bed("先回去休息吧") and not words.wants_a_bed("我问他旅馆几点关门")
+
+
+def test_who_is_buried_here_is_not_introduced(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    npc, scene = now.scenario.npcs[0], next(one for one in now.scenario.scenes if one.scene_id == now.current_scene.scene_id)
+    runtime = now.canonical_state.npc_runtime[npc.npc_id]
+    npc.initial_scene_id = runtime.active_scene_id = None
+    runtime.present_in_scene, npc.keeper_notes = False, ["想保住这家店。"]
+    now.current_scene.summary = scene.summary = f"{npc.name}的墓被挖开了。"
+    assert npc not in auto_table.in_plain_sight(now) and npc not in auto_table.may_enter(now)
+    now.current_scene.summary = scene.summary = f"{npc.name}站在墓边。"
+    assert npc in auto_table.in_plain_sight(now) and npc in auto_table.may_enter(now)
+    npc.keeper_notes = ["故事开始前就死了。"]
+    assert npc not in auto_table.in_plain_sight(now) and npc not in auto_table.may_enter(now)
+
+
+def test_in_the_city_there_is_a_bar(app) -> None:
+    table = Two(app, module="last_goodnight")
+    place = table.now.scenario.scenes[-1]
+    place.title, place.summary = "城市", "深夜的酒吧里人声嘈杂。"
+    assert words.serves_as(["我去酒吧找人打听"], place) and not words.serves_as(["我问他酒吧在哪"], place)
+    place.title = "废弃据点"
+    assert not words.serves_as(["我去酒吧找人打听"], place)
 
 
 def test_the_statue_of_somebody_is_not_somebody(app) -> None:
