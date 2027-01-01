@@ -192,7 +192,7 @@ def test_who_says_you_take_the_hospital_goes_the_other_way() -> None:
 
 @pytest.mark.parametrize(("text", "place", "astray"), [
     ("我半夜偷偷溜去地下室看看", "院长家", "地下室"), ("我去地下室", "地下屠宰室", ""), ("我去医院", "诊所", ""), ("走，进去看看", "院长家", ""),
-    ("我回到酒吧", "石岭酒馆", ""), ("好，走", "院长家", ""), ("我去教堂", "圣母礼拜堂", "")])
+    ("我回到酒吧", "石岭酒馆", ""), ("好，走", "院长家", ""), ("我去教堂", "圣母礼拜堂", ""), ("我出去看看船上有没有吃的", "旅馆大厅", "")])
 def test_to_the_cellar_does_not_end_in_the_parlour(text, place, astray) -> None:
     assert words.led_astray([text], place) == astray
 
@@ -251,6 +251,7 @@ def test_a_threat_is_rolled_for_and_whoever_hears_it_reacts(app) -> None:
     threat = deed(f"我威胁{npc}：不说我就报警！")
     assert words.what_fits(now, threat, choices, words.NO_ROLL) == "恐吓" and words.what_fits(now, threat, choices, "话术") == "话术"
     assert words.what_fits(now, deed("我翻翻柜台。"), choices, words.NO_ROLL) == words.NO_ROLL
+    assert words.what_fits(now, deed(f"我对{npc}摊开手，示意自己没有威胁。"), choices, words.NO_ROLL) == words.NO_ROLL
     hears = words.listener(now, threat.text)
     assert npc in words.plain_result(words.Told(threat, "林舟"), hears=hears) and npc not in words.plain_result(words.Told(deed("我翻翻柜台。"), "林舟"), hears=hears)
     assert words.listener(now, "我威胁火星人。") in ("", npc) and not words.listener(now, "我翻翻柜台。")
