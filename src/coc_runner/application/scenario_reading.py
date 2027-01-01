@@ -313,6 +313,8 @@ class ScenarioReader(Reader):
                     self._people = {name: known for name, known in self._people.items() if known is not one}
                     continue
                 one.looks, one.what = sorted_one.looks, _DEAD if sorted_one.what not in (_DEAD, _PLAYED) and _LONG_GONE.search(one.role) else sorted_one.what
+                if one.what == _THING and _WORKS_FOR_A_LIVING.search(one.role) and not _MONSTROUS.search(one.name + one.role):
+                    one.what = _ALIVE
                 if one.what in (_ALIVE, _DEAD) and (gone := dead_in_the_book(one.name, self._book)) is not None:
                     one.what = _DEAD if gone else _ALIVE
                     if not gone:
@@ -451,6 +453,7 @@ class ScenarioReader(Reader):
 
 
 _LONG_GONE = re.compile(r"(?:^|[，,])(?:早?已|[一二三四五六七八九十百两几\d]+年前)?(?:遇害|遇难|去世|死去|身亡)|已故|死者|尸体|死于|世纪(?:的|前|贵族)")  # Not “whose husband died”.
+_WORKS_FOR_A_LIVING = re.compile("保镖|学生|刑警|警[员察探官]|记者|医生|护士|老板|店主|店员|工人|员工|人员|秘书|司机|教授|职员|经理|侍者|服务[员生]|[管厨]家?[家师]|商人|村民|房东|军官|士兵")
 _NAMELESS = re.compile(r"^(?:那|这|一)?(?:个|名|位)?(?:神秘|陌生|无名|可疑|受伤|年轻|年老|黑衣|蒙面)?的?(?:男子|女子|男人|女人|男孩|女孩|小孩|老人|老头|老妇人?|青年|少年|少女|陌生人|人影|怪人|来客|委托人|凶手)$")
 _TITLE = re.compile("(?<=..)(?:总管|医生|大夫|博士|教授|警探|警官|探长|局长|巡官|神父|牧师|修女|院长|馆长|船长|先生|太太|夫人|小姐|女士|老板|经理|会长|编辑|律师|上尉|少校|中士)$")
 
@@ -493,6 +496,7 @@ def in_plain_sight(text: str, never: Sequence[str] = ()) -> str:
 
 def as_found(text: str) -> str:
     """What is found, the way it can be told at the table: no “a successful Spot Hidden reveals”, nothing about what the Keeper should do if."""
+    text = re.sub(r"[（(]?(?:线索|资料|附录) ?[A-Z]{1,4}\d{0,3}(?![A-Za-z])[）)]?[：:]?", "", text)  # “Clue L13” is on the Keeper's list and not on the machine.
     parts = [_IN_NUMBERS.sub("", part).lstrip("，,；;") for part in sentences(tidy(text)) if not _FOR_KEEPERS.search(part)]
     made = "".join(_THEY_SEE.sub("", _THERE_IS.sub(r"\1有", _BY_DICE.sub("", _IF_THEY.sub("", part)))) for part in parts if len(part) > 1)
     made = "".join(part for part in sentences(re.sub("[，、；：]+(?=[。！？])", "", made)) if len(bare(part)) > 3)  # What is left of “医学检定。”
