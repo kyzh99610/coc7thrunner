@@ -439,7 +439,7 @@ class ScenarioReader(Reader):
             about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
-                           "initial_scene": None if about or not seen or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(find_name(person.place, homes) if person.place else "")})
+                           "initial_scene": None if about or not seen or not person.what and _MONSTROUS.search(person.name + person.role) else seen_at(person.name, [(scene["key"], scene["summary"]) for scene in scenes]) or homes.get(find_name(person.place, homes) if person.place else "")})
         endings = endings[:MOST_ENDINGS]
         if endings and not any(one.result == "解决了" for one in endings):
             # However dark the module, one of its ends is the best the table can hope for.
@@ -511,6 +511,14 @@ def lost_in_the_book(name: str, book: str) -> bool:
     called = re.escape(_untitled(re.split("[·•・]", name)[0]))
     return len(called) >= 2 and len(re.findall(
         f"{called}(?:[·•・][^，。；\n]{{1,8}}?)?(?:已经?|突然|神秘|离奇|为什么|怎么|也|就|是[^，。]{{0,6}})*失踪|失踪(?!案|后|前|当|那|了|时)[^，。；！？\n]{{0,8}}{called}", book)) >= 3
+
+
+def seen_at(name: str, scenes: Iterable[tuple[int, str]]) -> int | None:
+    """Where the players read on arriving that this very person sits or stands. Notes about somebody often name some other place of theirs."""
+    called = re.escape(re.split("[·•・]", name)[0])
+    there = [key for key, seen in scenes if re.search(f"{called}(?:医生|先生|太太|小姐)?(?:正|坐|站|低头|守|紧|跪|靠|蹲|忙|握|迎|拿|端|抱|倒|躺|在)", seen)
+             and not re.search(f"(?:远处|听说|传来|谈论|照片|画像|写着|告示|名叫)[^。]{{0,16}}{called}", seen)]
+    return there[0] if len(called) >= 2 and len(there) == 1 else None
 
 
 def goes_by(name: str, other: str, about: Iterable[str], about_other: Iterable[str], book: str) -> bool:

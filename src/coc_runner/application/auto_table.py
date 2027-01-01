@@ -598,11 +598,12 @@ class AutoTableService:
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
         said = ["" if called[source.actor_id] in offered.claims else words.own_way(source.text) for source in people]  # Being told that it is not so, nobody has agreed to go.
-        wanted = [words.where_to([text], offered.ways) or words.works_on(text, offered.ways) or words.shop_for(text, offered.ways, here=session.current_scene.summary) for text in said]
+        wanted = [words.where_to([text], offered.ways) or words.works_on(text, offered.ways) or words.to_bed(text, offered.ways) or words.shop_for(text, offered.ways, here=session.current_scene.summary) for text in said]
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
         near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
-        if nobody_knows := words.names_one_of(said, [scene.title for scene in auto_table.shut(session) if scene.title not in offered.ways]):
+        if not any(wanted) and (nobody_knows := words.names_one_of(
+                said, [scene.title for scene in auto_table.shut(session) if scene.title not in offered.ways], here=f"{session.current_scene.title}{session.current_scene.summary}")):
             goes_to, stays = "", f"有人想去{nobody_knows}，可是现在还没有人知道那里在哪、怎么进去。讲眼下缺什么，不说那里是什么样。谁也没有离开。"
         elif goes_to and not any(wanted) and any(words.already_here(text, session.current_scene.title, offered.ways) for text in said):
             goes_to, stays = "", f"大家已经在{session.current_scene.title}了，这一轮就在这里，谁也没有离开。"
@@ -669,9 +670,11 @@ class AutoTableService:
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
         players = [called[person.actor_id] for person in session.participants]
 
+        cast = [npc.name for npc in session.scenario.npcs]
+
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
-            return {one.name: words.in_nobodys_mouth([npc.name for npc in session.scenario.npcs], words.fresh(
-                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns)
+            return {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
+                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns))
                     for one in told} if answer else {}
 
         def silent(texts: Mapping[str, str], after: str) -> list[str]:
@@ -715,7 +718,7 @@ class AutoTableService:
         if len(session.participants) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
-        after = words.fresh(words.whole(after), does="".join(one.action.text for one in told), before=[*before, *said.values()])
+        after = words.fresh(words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         if len(session.participants) > 1:
             after = words.to_all(after)
         if not ruling.goes_to and not ruling.decision:

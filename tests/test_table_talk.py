@@ -282,6 +282,40 @@ def test_leaving_somebody_behind_is_no_reason_to_stay() -> None:
     assert not words.split_up(text) and words.split_up("你去外面望风，我去仓库")
 
 
+def test_a_question_about_two_places_is_not_a_departure() -> None:
+    assert not words.agreed_to_go(["等下，旧街和车站是两个地方？"], "旧街") and words.agreed_to_go(["旧街！"], "旧街") and words.agreed_to_go(["要不去旧街？"], "旧街")
+
+
+def test_a_place_nobody_has_found_is_called_what_they_call_it() -> None:
+    shut = ["灰石木器工坊", "沈家的别墅", "废弃校舍"]
+    assert words.names_one_of(["我们分头行动，我去木器工坊"], shut) == "木器工坊" and words.names_one_of(["那我直接去沈家把他打一顿"], shut) == "沈家"
+    for said in ("我走到柜台后面看看", "我回到桌边坐下", "我去后面看看有没有人", "我问他木器工坊在哪"):
+        assert not words.names_one_of([said], shut), said
+    assert not words.names_one_of(["我去废弃的柜子那边"], shut, here="墙边有个废弃的柜子")
+
+
+def test_whoever_has_been_told_of_a_place_may_go_there(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    place = now.scenario.scenes[-1]
+    place.title = "灰石木器工坊"
+    assert not words.heard_of(now, ["我去木器工坊"], place.title)
+    now.scenario.scenes[0].revealed, now.scenario.scenes[0].summary = True, "墙上的招工启事是木器工坊贴的。"
+    assert words.heard_of(now, ["我去木器工坊"], place.title) and not words.heard_of(now, ["我去地窖"], place.title)
+    assert not words.heard_of(now, ["我去木器工坊"], "木器工坊的地下密室")
+
+
+def test_back_to_the_inn_is_where_their_beds_are() -> None:
+    ways = ["诊所", "调查员住处"]
+    assert words.to_bed("算了，我累了，回旅馆睡觉", ways) == "调查员住处" == words.to_bed("先回去休息吧", ways)
+    assert not words.to_bed("我问他旅馆在哪", ways) and not words.to_bed("回旅馆睡觉", ["诊所"]) and not words.to_bed("我躺下休息一会儿", ways)
+
+
+def test_nobody_speaks_for_a_player() -> None:
+    told = "阿婆不说话。\n林舟盯着卷帘门，喃喃自语：“那是去神社的路吧。”\n老陈说：“快走。”"
+    assert words.nobody_speaks_for(["林舟", "江宁"], ["老陈"], told) == "阿婆不说话。\n老陈说：“快走。”"
+
+
 def test_come_along_to_the_place_they_are_in() -> None:
     assert words.already_here("我叫上老陈一起去饭店", "山间大饭店", ["火车站", "后山"])
     assert not words.already_here("我去火车站", "山间大饭店", ["火车站", "后山"]) and not words.already_here("我看看饭店的菜单", "山间大饭店", ["火车站"])
@@ -333,6 +367,7 @@ def test_nobody_has_gone_anywhere_until_the_table_goes(app) -> None:
     now = table.now
     way = auto_table.exits(now)[0]
     assert words.stays_put(now, f"林舟转身去{way.title}，脚步匆匆。风很冷。") == "风很冷。"
+    assert words.stays_put(now, "林舟摇摇头，转身往旅馆走去。灯灭了。") == "灯灭了。"
     for fine in (f"林舟想去{way.title}看看。", f"老板说：“他去了{way.title}。”", f"去{way.title}的路上全是雪。"):
         assert words.stays_put(now, fine) == fine
 

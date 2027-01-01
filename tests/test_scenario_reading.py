@@ -18,7 +18,7 @@ from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
 from coc_runner.application.reading_notes import opening
 from coc_runner.application.reading_notes import opening
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, anywhere, as_found, dead_in_the_book, goes_by, in_plain_sight, lost_in_the_book, without_name
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, anywhere, as_found, dead_in_the_book, goes_by, in_plain_sight, seen_at, lost_in_the_book, without_name
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -400,6 +400,12 @@ def test_a_false_name_and_the_man_behind_it_are_not_two_people_in_one_room() -> 
     assert goes_by("顾远山·林", "沈默", [], ["顾远山·林的化名，写作老师"], "")
     assert goes_by("顾远山", "沈默", ["化名沈默，混进了报社"], [], "") and goes_by("顾远山", "沈默", [], [], "原来沈默就是顾远山的假名。")
     assert not goes_by("沈默", "顾远山", [], ["写作老师"], "沈默用化名给顾远山写信。顾远山的笔名没人知道。")
+
+
+def test_people_are_where_the_players_see_them() -> None:
+    scenes = [(1, "你们站在站台上。"), (2, "推开诊所门，沈莲正低头登记。"), (3, "远处传来顾远山的歌声。墙上的照片里顾远山站在河边。")]
+    assert seen_at("沈莲", scenes) == 2 and seen_at("顾远山", scenes) is None and seen_at("老陈", scenes) is None
+    assert seen_at("沈莲", [*scenes, (4, "沈莲坐在床边。")]) is None, "in two places at once, the notes decide"
 
 
 def test_a_clue_reads_well_wherever_it_turns_up() -> None:
