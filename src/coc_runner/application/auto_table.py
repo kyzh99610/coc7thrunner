@@ -35,6 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
+from coc_runner.application.what_stands import NOTHING, OUT_OF_TURN, STEADY, Steady, in_his_own_words, steady_context, without_bystanders, worth_checking
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -69,6 +70,7 @@ CROWD = 4  # So many people are introduced on arriving. The others step forward 
 PATIENCE = 3  # Rounds without a step forward before the Keeper brings the next clue or the next place to the table.
 _LIVELY = 0.6
 _FAIR = 0.2
+_SURE = 0.0
 _ANSWER_ROOM = 1500  # Four people with something to say each; a sentence cut short is no answer at all.
 _PUSH_PRICE = "再失手就会惊动别人，也要多耗掉一段时间。"
 _ROLL_WORDS = {RollOutcome.CRITICAL_SUCCESS: "大成功", RollOutcome.EXTREME_SUCCESS: "极难成功", RollOutcome.HARD_SUCCESS: "困难成功",
@@ -679,39 +681,56 @@ class AutoTableService:
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
         players = [called[person.actor_id] for person in session.participants]
 
-        cast = [npc.name for npc in session.scenario.npcs]
+        cast, people = [npc.name for npc in session.scenario.npcs], words.cast(session)
+        asked = {one.name: words.asks_somebody(session, one.action.text) for one in told}
+        out_of_turn: set[str] = set()  # Whoever asked one person and was answered by another.
 
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
-            return {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
+            found = {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
                 words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name, cast), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns))
-                    for one in told} if answer else {}
+                     for one in told} if answer else {}
+            own = {one.name: in_his_own_words(text, asked[one.name], people, players, keep=one.learns) for one in told if (text := found.get(one.name)) is not None}
+            out_of_turn.clear()
+            out_of_turn.update(name for name, text in own.items() if found[name] and not text)
+            return own
 
         def silent(texts: Mapping[str, str], after: str) -> list[str]:
             return [one.name for one in told if texts.get(one.name) and words.left_unanswered(
                 one.action.text, f"{texts[one.name]}{after}", players, hears=words.listener(session, one.action.text))]
         # A question deserves an answer. Whoever has just failed to talk somebody round may be sent away.
-        says = {one.name: words.can_say(session, one.action.text, name) for one in told if not one.missed and not one.learns and (name := words.asks_somebody(session, one.action.text))}
+        says = {one.name: words.can_say(session, one.action.text, name) for one in told if not one.missed and not one.learns and (name := asked[one.name])}
 
         asked_for = {one.name: one.action.text for one in told}
 
         def evasive(texts: Mapping[str, str]) -> list[str]:
             return [name for name, lines in says.items() if texts.get(name) and dodges(texts[name], [*lines, *words.mentioned(session, asked_for[name])])]
         texts, after = news(ruling), ruling.after
+        context, schema = words.telling_context(session, told, then=then) if told else ({}, {})
         if "along" in then or not all(texts.get(one.name) for one in told) or silent(texts, after) or evasive(texts):
-            context, schema = words.telling_context(session, told, then=then)
             telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
             texts, after = news(telling), telling.after if telling else ""
-            stale = [one.name for one in told if telling and telling.results.get(one.name) and not texts.get(one.name)]
+            jumped = {name: asked[name] for name in out_of_turn}
+            stale = [one.name for one in told if telling and telling.results.get(one.name) and not texts.get(one.name) and one.name not in jumped]
             wrong = [one.name for one in told if words.takes_it_back(one, texts.get(one.name, ""))]
             mute = silent(texts, after)
             vague = [name for name in evasive(texts) if name not in mute]
-            if (stale or wrong or mute or vague) and still_on():
+            if (stale or wrong or mute or vague or jumped) and still_on():
                 # Nothing but what was said a round ago, or a good roll told as a failure: once more, and told so.
                 reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (NOT_ANSWERED, mute), (SAID_NOTHING, vague)) if names]
+                reminders += [OUT_OF_TURN.format(name, who) for name, who in jumped.items()]
                 again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, Telling, _LIVELY))
-                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute, *vague}}
+                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute, *vague, *jumped}}
                 texts |= {one.name: "" for one in told if one.name in wrong and words.takes_it_back(one, texts[one.name])}
             texts |= dict.fromkeys(evasive(texts), "")  # Twice nothing: then the module speaks for them.
+
+        def unsteady(texts: Mapping[str, str]) -> dict[str, str]:
+            """By player: the line of the record that this cannot be true along with. Whoever has been talked round may change his story."""
+            return {one.name: line for one in told if texts.get(one.name) and not one.learns and not (one.roll and not one.missed and words.talks_round(one.action.text))
+                    and (line := self._clashes(llm, session, sources, texts[one.name], one.action.text, asked[one.name]))}
+        if still_on() and (odd := unsteady(texts)):
+            again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, Telling, _LIVELY))
+            better = {name: again.get(name, "") for name in odd}
+            texts |= better | dict.fromkeys([*unsteady(better), *evasive(better)], "")
         if not still_on():
             return
         audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to
@@ -748,9 +767,21 @@ class AutoTableService:
             after = words.stays_put(session, words.nothing_settled(after))
         painted = lately([*before, *said.values()])
         after = words.cut(without_old_pictures(no_shrugs(safe(after)), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=everybody, keep=ruling.stays + ruling.decision, told=before), 200)
+        if any(asked.values()) and not then:
+            after = without_bystanders(after, people, players)
+        if after and self._clashes(llm, session, sources, after, "".join(one.action.text for one in told)):
+            after = ""
         after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
         self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
         self._rulings.pop(session_id, None)
+
+    def _clashes(self, llm: LocalLLMService, session: SessionState, sources: Sequence[AuthoritativeAction], text: str, does: str, who: str = "") -> str:
+        """What the players have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
+        if not worth_checking(text) or not (stands := [*words.own_lines(session, text, who), *words.stands(session, sources, f"{does}{text}", who)]):
+            return ""
+        context, schema = steady_context(text, does, stands, [npc.name for npc in words.voices_here(session, sources[0].actor_id) if npc.name not in words.lost(session)])
+        answer = self._ask(llm, "steady", "核对一句话", context, schema, Steady, _SURE)
+        return context["stands"].get(answer.clash, "") if answer and answer.clash != NOTHING else ""
 
     def _publish(
         self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,

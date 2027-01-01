@@ -28,7 +28,7 @@ OLLAMA_MAX_OUTPUT_TOKENS_CAP = 700
 LocalLLMProviderKind = Literal["openai_compatible", "ollama", "llamacpp"]
 LocalLLMWorkspaceKey = Literal[
     "keeper_player_turn_draft", "npc_reply", "table_ideas", "dnd_ideas", "dnd_reply", "auto_player", "auto_ruling", "auto_telling", "auto_answer",
-    "dnd_player", "dnd_ruling", "dnd_telling", "dnd_round", "dnd_answer",
+    "dnd_player", "dnd_ruling", "dnd_telling", "dnd_round", "dnd_answer", "steady",
     "scenario_part", "scenario_story", "scenario_places", "scenario_people", "scenario_views", "scenario_clues", "scenario_endings",
     "adventure_part", "adventure_places", "adventure_story", "adventure_views", "adventure_finds", "adventure_foes", "adventure_endings", "people_talk",
 ]
@@ -51,6 +51,7 @@ PROMPT_FILES = {
     "dnd_telling": ("dnd_telling_system_prompt.txt", "dnd_telling_user_prompt.txt"),
     "dnd_round": ("dnd_round_system_prompt.txt", "dnd_round_user_prompt.txt"),
     "dnd_answer": ("dnd_answer_system_prompt.txt", "dnd_answer_user_prompt.txt"),
+    "steady": ("steady_system_prompt.txt", "steady_user_prompt.txt"),
     **{key: (f"{key}_system_prompt.txt", f"{key}_user_prompt.txt") for key in (
         *(f"scenario_{step}" for step in ("part", "story", "places", "people", "views", "clues", "endings")),
         *(f"adventure_{step}" for step in ("part", "places", "story", "views", "finds", "foes", "endings")), "people_talk")},

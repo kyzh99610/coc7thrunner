@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, offer, plain_facts, spoken_of, straight
+from coc_runner.application.what_stands import Somebody, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -326,6 +327,33 @@ def _people(table: Table, said: str, says: Mapping[str, Mapping[str, Any]] = Map
     return [{"name": one.name, "about": cut(one.about, 260), **({"walks_with_them": "是"} if one.name in along else {}), **says.get(one.name, {})} for one in near[:4]]
 
 
+def cast(table: Table) -> list[Somebody]:
+    return [somebody(one.name, one.about) for one in table.adventure.people]
+
+
+def here(table: Table) -> list[str]:
+    return [one.name for one in table.adventure.people if _is_here(table, one)]
+
+
+def stands(table: Table, heard_by: Sequence[str], text: str, who: str = "") -> list[str]:
+    """What these heroes have been told that bears on this, by anybody."""
+    people = cast(table)
+    told = [one.text for one in table.log if one.kind in {"say", "scene"} and (one.only is None or set(heard_by) <= set(one.only))]
+    return bearing_on(text, statements(told[-90:], people, [hero.name for hero in table.heroes]), who=who, cast=people)
+
+
+def own_lines(table: Table, text: str, who: str) -> list[str]:
+    """What the adventure lets this person say about it: that is true before anybody has heard it."""
+    lines = next((one.tells for one in table.adventure.people if one.name == who), [])
+    return bearing_on(text, [(who, f"{who}说：「{line}」") for line in lines], cast=cast(table), most=2)
+
+
+def _on_record(table: Table, heard_by: Sequence[str], asked: Iterable[str]) -> dict[str, list[str]]:
+    """For whoever is asked now: what has been said about it, so that the answer fits."""
+    lines = [line for text in asked if (name := asks_somebody(table, text)) for line in stands(table, heard_by, text, name)]
+    return {"stands": list(dict.fromkeys(lines))[:7]} if lines else {}
+
+
 def mentioned(table: Table, *said: str) -> dict[str, str]:
     """Only for whoever asks: a daughter who is hiding is not put in the picture unasked."""
     return spoken_of("".join(text for text in said if asks_somebody(table, text)), ((one.name, one.about) for one in table.adventure.people))
@@ -391,7 +419,8 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
         "foes": _foes(table, offered), **({"fight_note": cut(table.scene.fight_note, 300)} if offered.fight and table.scene.fight_note else {}),
         "rewards": list(offered.rewards), "party": [f"{hero.name}，{health(hero)}" for hero in table.heroes],
         "recently": plain_facts(_recently(table, [deed.hero_id for deed in deeds], 7)),
-        "actions": [{"who": called[deed.hero_id], "does": for_model(cut(deed.text, 300))} for deed in deeds],
+        "actions": [{"who": called[deed.hero_id], "does": for_model(cut(deed.text, 300)), **({"speaks_to": name} if (name := asks_somebody(table, deed.text)) else {})} for deed in deeds],
+        **_on_record(table, [deed.hero_id for deed in deeds], [deed.text for deed in deeds]),
         **({"endings": [{"title": one.title, "about": cut(one.text, 160)} for one in table.adventure.endings]} if offered.endings else {}),
         **({"pace": pace} if pace else {}),
     }
@@ -436,7 +465,8 @@ def telling_context(table: Table, told: Sequence[Told], *, then: Mapping[str, st
     context = {
         "place": _place(table), "people": _people(table, "".join(one.does for one in told), says), **({"spoken_of": found} if (found := mentioned(table, *(one.does for one in told))) else {}), "ways": _ways(table, offers(table)), "recently": plain_facts(_recently(table, [one.hero_id for one in told], 5)),
         "actions": [{"who": one.name, "does": for_model(cut(one.does, 300)), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),
-                     **({"goes_wrong": cut(one.missed, 200)} if one.missed else {})} for one in told],
+                     **({"speaks_to": name} if (name := asks_somebody(table, one.does)) else {}), **({"goes_wrong": cut(one.missed, 200)} if one.missed else {})} for one in told],
+        **_on_record(table, [one.hero_id for one in told], [one.does for one in told]),
         **({"then": dict(then)} if then else {}),
     }
     return context, _object({"results": _object({one.name: {"type": "string"} for one in told}), "after": {"type": "string"}})

@@ -49,7 +49,7 @@ class StandIn:
             return {name: self._fill(part, name, context) for name, part in schema["properties"].items()}
         if "enum" in schema:
             wanted = self.picks(key, schema["enum"]) if self.picks else None
-            return wanted if wanted is not None else "否" if key == "wraps_up" else self.random.choice(schema["enum"])
+            return wanted if wanted is not None else "否" if key == "wraps_up" else "没有" if key == "clash" and self.picks else self.random.choice(schema["enum"])
         return self.says(key, context) if self.says else f"{self.random.choice(_LINES)}{self.random.randrange(999)}"
 
     def generate_text(self, *, system_prompt: str, user_prompt: str, temperature: float, max_output_tokens: int,

@@ -429,7 +429,7 @@ def test_a_lock_that_will_not_open_does_not_hold_the_story(tables) -> None:
     assert 1 <= len(set(asked)) <= 2
     for who, what in asked:
         assert _knack(table.hero(who), what) == max(_knack(hero, what) for hero in table.heroes)
-    assert any(one.get("tries") for who, context in model.asked if who == "主持" for one in context["actions"])
+    assert any(one.get("tries") for who, context in model.asked if who == "主持" for one in context.get("actions", []))
 
 
 def _inn(tables) -> tuple[DndAutoService, str, str]:

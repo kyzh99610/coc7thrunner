@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
+from coc_runner.application.what_stands import Somebody, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
@@ -499,6 +500,31 @@ def _scene(session: SessionState, actor_id: str) -> dict[str, Any]:
             "keeper_notes": [cut(note, 260) for note in (authored.keeper_notes if authored else [])[:3]]}
 
 
+def cast(session: SessionState) -> list[Somebody]:
+    return [somebody(npc.name, npc.role or "", _short_name(npc.name), *_also_called(npc.name)) for npc in session.scenario.npcs]
+
+
+def stands(session: SessionState, sources: Sequence[AuthoritativeAction], text: str, who: str = "") -> list[str]:
+    """What these players have been told that bears on this, by anybody."""
+    now = {source.canonical_event_id for source in sources}
+    told = [event.text for event in session.timeline if event.event_id not in now and event.actor_type != ActorType.INVESTIGATOR and event.is_authoritative
+            and event.structured_payload.get("type") not in BUSINESS and all(event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
+    people = cast(session)
+    return bearing_on(text, statements(told[-90:], people, list(names(session).values())), who=who, cast=people)
+
+
+def own_lines(session: SessionState, text: str, who: str) -> list[str]:
+    """What the module lets this person say about it: that is true before anybody has heard it."""
+    lines = next((one.tells for one in session.scenario.npcs if one.name == who), [])
+    return bearing_on(text, [(who, f"{who}说：「{line}」") for line in lines], cast=cast(session), most=2)
+
+
+def _on_record(session: SessionState, sources: Sequence[AuthoritativeAction]) -> dict[str, list[str]]:
+    """For whoever is asked now: what has been said about it, so that the answer fits."""
+    lines = [line for source in sources if (name := asks_somebody(session, source.text)) for line in stands(session, sources, source.text, name)]
+    return {"stands": list(dict.fromkeys(lines))[:7]} if lines else {}
+
+
 def _settled(session: SessionState) -> dict[str, list[str]]:
     return {"settled": done} if (done := auto_table.settled(session)) else {}
 
@@ -570,9 +596,10 @@ def ruling_context(
         "known": [{"title": clue.title, "text": cut(clue.text, 120)} for clue in _known(session, sources)][-8:],
         "recently": plain_facts(told_lately(session, sources, 6)),
         "actions": [{"who": called[source.actor_id], "does": for_model(cut(source.text, 300)),
-                     "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()}}
+                     "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()},
+                     **({"speaks_to": name} if (name := asks_somebody(session, source.text)) else {})}
                     for source in sources],
-        **_settled(session), **({"reminders": [cut(text, 160) for text in reminders]} if reminders else {}),
+        **_on_record(session, sources), **_settled(session), **({"reminders": [cut(text, 160) for text in reminders]} if reminders else {}),
         **({"pace": pace} if pace else {}),
     }
     people = [called[source.actor_id] for source in sources]
@@ -605,7 +632,7 @@ def telling_context(
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
                      "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
                      **({"not_here": gone} if one.name not in hears and (gone := missing_here(session, one.action.text, then.get("goes_to", ""))[1]) else {})} for one in told],
-        **_settled(session), **({"then": dict(then)} if then else {}),
+        **_on_record(session, sources), **_settled(session), **({"then": dict(then)} if then else {}),
     }
     return context, _object({"results": _object({one.name: {"type": "string"} for one in told}), "after": {"type": "string"}})
 
