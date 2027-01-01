@@ -32,6 +32,7 @@ from coc_runner.api.web_join import leave_seat, render_access_page, rotate_join_
 from coc_runner.api.web_live_table import wait_for_change
 from coc_runner.api.web_navigation import render_table_sidebar, seen_by_keeper
 from coc_runner.api.web_problems import explain_in_words
+from coc_runner.api.web_reading_room import render_reading_choice
 from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
 from coc_runner.application.auto_table_runner import MOST_ROUNDS
 from coc_runner.application.character_sheet_upload import validate_character_sheet_upload
@@ -89,15 +90,17 @@ def _own_table(request: Request, table_id: str | None) -> Table | None:
         return None
 
 
-def _new_page(request: Request, form: Form, *, problem: str = "") -> HTMLResponse:
+def new_table_page(request: Request, form: Form, *, problem: str = "") -> HTMLResponse:
+    room = request.app.state.reading_room
     body = render_new_table(built_in(), again=_own_table(request, form.get("again")), after=_own_table(request, form.get("after")), form=form,
-                            problem=problem, request_id=uuid4().hex)
+                            problem=problem, request_id=uuid4().hex,
+                            reading=render_reading_choice(room.job, ready=room.model().enabled, dnd=True))
     return _shell("开新团", render_table_sidebar(active_section="setup"), body, status_code=422 if problem else 200)
 
 
 @router.get("/new", response_class=HTMLResponse)
 def new_table(request: Request, again: str = "", after: str = "") -> HTMLResponse:
-    return _new_page(request, {"again": again, "after": after})
+    return new_table_page(request, {"again": again, "after": after})
 
 
 @router.post("/new", response_class=HTMLResponse)
@@ -106,7 +109,7 @@ async def open_table(request: Request) -> Response:
     try:
         table = await run_in_threadpool(_open, request, form)
     except Refusal as exc:
-        return _new_page(request, form, problem=str(exc))
+        return new_table_page(request, form, problem=str(exc))
     return _to_new_table(request, table)
 
 
@@ -119,7 +122,7 @@ async def open_table_from_file(request: Request) -> Response:
         form |= {f"player_{place}": name[:40] for place, name in enumerate(players[:MAX_HEROES], start=1)}
         table = await run_in_threadpool(_open, request, form, from_file(upload.content))
     except ValueError as exc:
-        return _new_page(request, {}, problem=explain_in_words(exc))
+        return new_table_page(request, {}, problem=explain_in_words(exc))
     return _to_new_table(request, table)
 
 

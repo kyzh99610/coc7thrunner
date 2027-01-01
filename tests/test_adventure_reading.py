@@ -1,0 +1,139 @@
+"""A D&D adventure goes in as a file and comes out as a table. The adventure is made up, and so is the model that reads it."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+import json
+from time import monotonic, sleep
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.application.adventure_reading import AdventureReader, fitting, plain
+from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.application.scenario_files import paragraphs, parts
+from coc_runner.config import Settings
+from coc_runner.dnd.bestiary import BESTIARY
+from coc_runner.dnd.models import Adventure
+from coc_runner.dnd.rules import how_hard
+from coc_runner.main import create_app
+
+BOOK = """磨坊下面的洞
+适合 1 到 3 级的角色。
+一、村口
+磨坊主请你们去看看：磨坊的轮子自己倒着转。村口的石碑上刻着磨坊的旧名字。
+二、磨坊
+十二个哥布林守在磨盘旁边。搜查面粉袋（DC 12 智力〔调查〕）能找到一把铜钥匙。
+三、地洞
+洞主是一只会说话的大蟾蜍，坐在 120 枚金币上。
+""" + "河水一直在响，水车吱呀吱呀地转。" * 14
+
+
+class Scribe:
+    provider_kind, provider_name, model, base_url = "ollama", "scribe", "scribe", "http://127.0.0.1:11434/v1"
+
+    def generate_text(self, *, system_prompt: str, user_prompt: str, temperature: float, max_output_tokens: int, answer_schema: dict[str, Any]) -> str:
+        return json.dumps(self._answer(json.loads(user_prompt), answer_schema["properties"]), ensure_ascii=False)
+
+    @staticmethod
+    def _answer(context: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
+        if "text" in context:
+            return _notes(context["text"])
+        if "places" in form:
+            return {"places": [{"name": name, "includes": [], "next": []} for name in form["places"]["items"]["properties"]["name"]["enum"]]}
+        if "hook" in form:
+            return {"title": "磨坊下面的洞", "hook": "磨坊主请你们去看看轮子。", "truth": "蟾蜍在地洞里搅动河水。", "from_level": 1, "to_level": 3}
+        if "foes" in form:
+            return {"foes": {key: {"kind": "巨蟾蜍", "boss": True} for key in context["foes"]}}
+        if "endings" in form:
+            return {"endings": [{"title": "轮子停了", "text": "角色们走出磨坊，河水安静了。"}, {"title": "谁也没回来", "text": "轮子还在转。"}]}
+        return {"finds": {key: {"same_as": "", "when": one["how"], "skill": one["skill"], "how_hard": "普通", "passed": one["text"], "failed": "袋子太多了。"}
+                          for key, one in context["finds"].items()}}
+
+
+def _notes(text: str) -> dict[str, Any]:
+    made: dict[str, Any] = {"truth": "", "opening": "", "levels": "1-3" if "适合" in text else "", "endings": [],
+                            **{key: [] for key in ("places", "finds", "people", "foes", "loot", "ways")}}
+    if "村口" in text:
+        made["places"].append({"name": "村口", "seen": "一块石碑立在路边，上面长满了青苔，字还看得清。", "notes": ""})
+        made["finds"].append({"title": "旧名字", "text": "石碑上刻着磨坊的旧名字。", "place": "村口", "how": "看石碑", "skill": "不用掷", "dc": 0})
+        made["ways"].append({"from": "村口", "to": "磨坊", "how": "沿着河走"})
+    if "面粉袋" in text:
+        made["places"].append({"name": "磨坊", "seen": "磨盘自己在转，面粉在空中飘。", "notes": "哥布林怕水。"})
+        made["finds"].append({"title": "铜钥匙", "text": "面粉袋里有一把铜钥匙。", "place": "磨坊", "how": "搜面粉袋", "skill": "调查", "dc": 12})
+        made["foes"].append({"name": "哥布林", "count": 12, "place": "磨坊"})
+    if "洞主" in text:
+        made["places"].append({"name": "地洞", "seen": "水从洞顶滴下来。", "notes": ""})
+        made["foes"].append({"name": "洞主蟾蜍", "count": 1, "place": "地洞"})
+        made["loot"] += [{"what": "金币", "gold": 120, "place": "地洞", "where": "蟾蜍屁股下面"}, {"what": "金币", "gold": 999, "place": "地洞", "where": "编出来的"}]
+    return made
+
+
+def _read() -> tuple[Adventure, list[str]]:
+    got = AdventureReader(LocalLLMService(Scribe(), enabled=True)).read(parts(paragraphs("磨坊.txt", BOOK.encode())), "磨坊.txt")
+    return got.adventure, got.remarks
+
+
+def test_an_adventure_becomes_scenes_checks_and_fights() -> None:
+    story, remarks = _read()
+    gate, mill, cave = story.scenes
+    assert [one.title for one in story.scenes] == ["村口", "磨坊", "地洞"] and (story.start_level, story.levels) == (1, "1 到 3 级")
+    assert [story.scene(one.to) for one in gate.exits] == [mill] and gate.exits[0].how == "沿着河走" and cave.scene_id in {one.to for one in mill.exits}, "no place is cut off"
+    assert (gate.checks[0].dc, gate.checks[0].failed) == (5, gate.checks[0].passed), "what anybody can see is never missed"
+    assert (mill.checks[0].what, mill.checks[0].dc, mill.checks[0].failed) == ("investigation", 12, "袋子太多了。")
+    assert [(one.items, one.gold) for one in cave.rewards] == [(["金币"], 120)], "a sum that is not in the book is not handed out"
+    assert story.endings[0].text == "你们走出磨坊，河水安静了。" and (mill.meant_for, cave.meant_for) == (2, 3)
+    boss = next(one for one in story.foe_kinds if one.name == "洞主蟾蜍")
+    assert boss.hp == BESTIARY["巨蟾蜍"].hp and "巨蟾蜍" in boss.note and any("洞主蟾蜍（巨蟾蜍）" in one for one in remarks)
+
+
+def test_there_are_never_more_foes_than_four_heroes_can_stand_against() -> None:
+    mill = _read()[0].scenes[1]
+    assert mill.foes[0].count(4) == 8, "two for each of them at most"
+    (ogres,), grim = fitting([(BESTIARY["食人魔"], 5)], 2)
+    assert not grim and how_hard(BESTIARY["食人魔"].xp * ogres.count(4), [2] * 4) in ("正好", "吃力", "很危险") and ogres.count(4) < 5
+    groups, grim = fitting([(BESTIARY["成年红龙"], 1)], 1)
+    assert grim and groups[0].count(4) == 1, "one dragon stays one dragon, and the Dungeon Master is told"
+    assert fitting([(BESTIARY["老鼠"], 2)], 3) == ([groups[0].model_copy(update={"kind": "老鼠", "base": 0, "per_hero": .5})], False)
+
+
+def test_nobody_hears_of_rooms_by_their_number_on_the_map() -> None:
+    for written, told in (("你们闯进了 B6 大艾尔的卧室。", "你们闯进了大艾尔的卧室。"), ("杀死 E5 区域的软泥怪", "杀死软泥怪"), ("它们占着 B1 到 B9 的区域。", "它们占着这一带。"),
+                          ("在 H20 区域，龙睡着。", "在那里，龙睡着。"), ("圣坛（E11）很安静。", "圣坛很安静。"), ("掷 D20 看看。", "掷 D20 看看。")):
+        assert plain(written) == told
+
+
+@pytest.fixture
+def host(tmp_path) -> Iterator[TestClient]:
+    app = create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'reading.db').as_posix()}"))
+    with TestClient(app) as client:
+        app.state.local_llm_service = LocalLLMService(Scribe(), enabled=True)
+        yield client
+
+
+def _hand_over(host: TestClient, **more: str):
+    return host.post("/app/scenarios/reading", data={"rules": "dnd5", "players": "阿青、小北", **more}, files={"book": ("磨坊.txt", BOOK.encode(), "text/plain")})
+
+
+def test_the_host_hands_over_an_adventure_and_gets_a_table(host: TestClient) -> None:
+    assert "读一份现成的剧本" in host.get("/app/dnd/new").text
+    _hand_over(host)
+    room, until = host.app.state.reading_room, monotonic() + 20
+    while room.job.state == "reading" and monotonic() < until:
+        sleep(.02)
+    assert room.job.state == "done", room.job.doing
+    page = host.get("/app/scenarios/reading").text
+    assert "去这张桌子" in page and room.job.href in page
+    stranger = TestClient(host.app)
+    assert "磨坊下面的洞" not in stranger.get(room.job.href).text, "only whoever handed it over sits down behind the screen"
+    desk = host.get(room.job.href)
+    assert "磨坊下面的洞" in desk.text and "阿青" in desk.text and "小北" in desk.text
+    assert "地洞" in host.get(f"{desk.url.path}/adventure").text
+    host.post("/app/scenarios/reading/done")
+    assert room.job is None
+
+
+@pytest.mark.parametrize("players", ["", "一、二、三、四、五、六、七"])
+def test_a_table_needs_players_and_not_too_many(host: TestClient, players: str) -> None:
+    answer = _hand_over(host, players=players)
+    assert "用顿号隔开" in answer.text and host.app.state.reading_room.job is None

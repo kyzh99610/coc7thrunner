@@ -296,6 +296,10 @@
     const response = await fetch(url, { headers: { Accept: "text/html" }, credentials: "same-origin", cache: "no-store" });
     if (lost(response.status)) { leave(); return false; }
     if (!response.ok) throw new Error(String(response.status));
+    const now = new URL(response.url || url, location.href);
+    if (response.redirected && now.origin === location.origin && now.pathname !== location.pathname) {  // This page is over; go where it sends us.
+      drafts.pause(); location.assign(now); return false;
+    }
     const html = await response.text();
     if (ticket === turn) show(html, options);
     return true;

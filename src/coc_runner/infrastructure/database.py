@@ -53,7 +53,7 @@ class Base(DeclarativeBase):
 
 
 class Database:
-    SQLITE_BUSY_TIMEOUT_SECONDS = 1.0
+    SQLITE_BUSY_TIMEOUT_SECONDS = 5.0  # A busy computer keeps a file longer than one would think; waiting beats an error page.
 
     def __init__(self, db_url: str) -> None:
         if _targets_protected_production_db(db_url):

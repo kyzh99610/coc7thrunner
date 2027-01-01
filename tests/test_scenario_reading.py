@@ -15,7 +15,8 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
-from coc_runner.application.scenario_reading import ScenarioReader, _nobody_finds, _public, _said, as_found
+from coc_runner.application.reading_notes import worth_noting
+from coc_runner.application.scenario_reading import ScenarioReader, _nobody_finds, _public, as_found
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -211,7 +212,7 @@ def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
     assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
     assert _public("矿镇治安官，曾是拦路劫匪，被大亨招安") == ("矿镇治安官", "曾是拦路劫匪，被大亨招安")
-    assert not any(map(_said, ("暂无具体信息。", "无明确信息", "文中未提及", "无"))) and _said("想要回那枚戒指")
+    assert not any(map(worth_noting, ("暂无具体信息。", "无明确信息", "文中未提及", "无"))) and worth_noting("想要回那枚戒指")
 
 
 # --- on the page -----------------------------------------------------------------------------------------------------
@@ -243,6 +244,7 @@ def test_the_host_hands_over_a_file_and_gets_a_draft_to_look_over(app) -> None:
     _send(app)
     _until(app, lambda page: "整理成草稿了" in page)
     page = host.open("/app/scenarios/reading")
+    assert "data-watch" in page.html, "a page that stops being watched looks like a lost connection"
     draft = next(link for link, text in page.links if "打开草稿" in text)
     assert "酒馆的账本" in host.open(draft).html and "灯塔的最后一夜" in host.open("/app/scenarios/workcopies").text
     host.open("/app/scenarios/reading")

@@ -526,6 +526,7 @@ button[aria-busy="true"]::after {
 .card-facts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .point-bar { display: grid; grid-template-columns: 3.4em minmax(0, 1fr); gap: 0 8px; align-items: center; margin: 6px 0; font-size: 13px; }
 .point-bar progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.read-bar progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .point-bar span:last-child { grid-column: 2; color: var(--muted); font-variant-numeric: tabular-nums; }
 .point-bar.over progress { accent-color: var(--danger); }
 .point-bar.over span:last-child { color: var(--danger); font-weight: 600; }

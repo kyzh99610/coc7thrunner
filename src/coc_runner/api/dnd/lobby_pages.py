@@ -28,7 +28,7 @@ def game_switch(current: str) -> str:
 
 def render_new_table(
     adventures: Sequence[Adventure], *, again: Table | None = None, after: Table | None = None, form: Mapping[str, str], problem: str = "",
-    request_id: str = "",
+    request_id: str = "", reading: str = "",
 ) -> str:
     """``again``: play the adventure of that table once more. ``after``: its heroes go on to the next adventure."""
     played = after.adventure.adventure_id if after else ""
@@ -63,7 +63,7 @@ def render_new_table(
           <label>怎么称呼你<input name="dm_name" maxlength="40" value="{e(form.get("dm_name") or "主持人")}" required autocomplete="off" /></label>
           {pick("edition", "用哪一版规则", EDITIONS, form.get("edition", "2014"))}</div></section>
         <div class="toolbar"><button class="button-button large" type="submit">开团</button></div>
-      </form>{"" if after else _from_file(request_id)}
+      </form>{"" if after else _from_file(request_id) + reading}
       <details class="surface"><summary>规则出处</summary><p>规则里的数字来自《龙与地下城》的公开规则文档，文字是重新写的。</p>{"".join(f'<p class="helper" lang="en">{e(one)}</p>' for one in CREDITS)}</details>"""
 
 

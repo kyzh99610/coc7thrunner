@@ -317,7 +317,7 @@ def test_short_cross_process_lock_fails_closed_without_business_retry(
                 expected_version=expected_version,
             )
         elapsed = time.monotonic() - started_at
-        assert elapsed < 4.0
+        assert elapsed < Database.SQLITE_BUSY_TIMEOUT_SECONDS + 3, "it waits once, and does not try again"
     finally:
         release_event.set()
         holder.join(timeout=10)
@@ -385,6 +385,6 @@ def test_database_connections_enable_foreign_keys_and_bounded_busy_timeout(
         database.create_all()
         with database.engine.connect() as connection:
             assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
-            assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 1000
+            assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 5000
     finally:
         database.engine.dispose()

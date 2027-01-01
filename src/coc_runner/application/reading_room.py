@@ -99,7 +99,9 @@ class ReadingRoom:
             del chosen
             if stop.is_set():
                 raise Stopped
-            href, remarks = reads(parts(found), name, tell, lambda: not stop.is_set())
+            # Rooms of a dungeon are described in a few lines each, with a lot to do in them.
+            pieces = parts(found, 1200) if job.rules == "dnd5" else parts(found)
+            href, remarks = reads(pieces, name, tell, lambda: not stop.is_set())
             self._now(replace(job, state="done", doing="读好了", done=1, of=1, href=href, remarks=tuple(remarks)))
         except Stopped:
             self._now(replace(job, state="stopped", doing="已经停下，没有留下草稿。"))
