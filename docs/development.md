@@ -177,7 +177,7 @@ AI 玩家的脾气写在 `prompts/local_llm/auto_player_tempers.json`，存在 `
 - `mcp.py`：MCP 协议，没有用别的库。新版（2026-07-28）每次请求自带版本，旧版先握手，两种都接。
 - `api/routes/mcp.py`：`/mcp` 和 `/mcp/<名字>`。只有这台电脑上的程序能叫，给玩家设备用的入口没有它。
 
-`.claude-plugin/` 和 `toolbox/.claude-plugin/` 让这个仓库能直接当 Claude Code 的插件装，改完用 `claude plugin validate .` 查一遍。用法在[让别的 AI 软件用跑团桌的规则](ai-tools.md)。
+`.claude-plugin/marketplace.json` 让这个仓库能直接当 Claude Code 的插件装，改完用 `claude plugin validate .` 查一遍。用法在[让别的 AI 软件用跑团桌的规则](ai-tools.md)。
 
 ## QQ 群
 

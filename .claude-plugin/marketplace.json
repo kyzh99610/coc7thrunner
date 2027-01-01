@@ -5,8 +5,11 @@
   "plugins": [
     {
       "name": "paotuan",
+      "version": "1.0.0",
       "source": "./src/coc_runner/toolbox",
-      "description": "主持或扮演时用的四页规则，和跑团桌里的检定、法术、怪物、骰子工具"
+      "strict": false,
+      "description": "主持或扮演时用的四页规则，加上检定、法术、怪物和骰子工具（工具要跑团桌开着）",
+      "mcpServers": { "table": { "type": "http", "url": "http://127.0.0.1:8000/mcp" } }
     }
   ]
 }
