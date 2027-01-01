@@ -97,6 +97,8 @@ thead th { color: var(--muted); font-size: 13px; font-weight: 600; white-space: 
 .status-pill.danger, .tag.danger { background: var(--danger-soft); color: var(--danger); }
 .status-pill.success, .tag.success { background: var(--success-soft); color: var(--success); }
 code { padding: 1px 5px; border-radius: 4px; background: var(--surface-muted); font-size: 13px; overflow-wrap: anywhere; }
+pre { overflow-x: auto; padding: 10px 12px; border-radius: 6px; background: var(--surface-muted); }
+pre code { padding: 0; background: none; overflow-wrap: normal; }
 
 /* ---- buttons and forms ---- */
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
