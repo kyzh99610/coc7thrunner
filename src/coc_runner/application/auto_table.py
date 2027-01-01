@@ -20,7 +20,7 @@ from coc_runner.application.check_call import answer_check_call, check_call_bloc
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.application.combined_skill_check_workflow import pending_combined_skill_check_prompts
-from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, no_shrugs, without_old_pictures
+from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, no_shrugs, not_twice, without_old_pictures
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer,
 )
@@ -775,6 +775,8 @@ class AutoTableService:
             after = words.stays_put(session, words.nothing_settled(after))
         painted = lately([*before, *said.values()])
         after = words.cut(without_old_pictures(no_shrugs(safe(after)), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=everybody, keep=ruling.stays + ruling.decision, told=before), 200)
+        if not then:
+            after = not_twice(after, said.values())
         if any(meant.values()) and not then:
             after = without_bystanders(after, people, players)
         if after and self._clashes(llm, session, sources, after, "".join(one.action.text for one in told)):

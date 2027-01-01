@@ -18,7 +18,7 @@ from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGET
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
-from coc_runner.application.straight_answers import AMBIENCE, answers_to, dodges, lately, no_shrugs, without_old_pictures
+from coc_runner.application.straight_answers import AMBIENCE, answers_to, dodges, lately, no_shrugs, not_twice, without_old_pictures
 from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
@@ -655,7 +655,7 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
         after = without_bystanders(after, words.cast(table), [hero.name for hero in table.heroes])
     painted = lately([*earlier, *lines])
     after = without_old_pictures(no_shrugs(words.withhold(table, after, allowed=open_words)), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=names, keep="".join(then.values()), told=earlier)
-    after = cut(after, 160)
+    after = cut(after if then else not_twice(after, lines), 160)
     return "\n".join([*together(lines, [one.name for one in told]), *([after] if after else [])])
 
 

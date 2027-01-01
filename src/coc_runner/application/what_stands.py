@@ -37,7 +37,7 @@ class Somebody:
 def somebody(name: str, about: str, *also: str) -> Somebody:
     first = re.split("[。\n]", about)[0]
     trades = [found[0] for part in re.split("[，、]", first)[:2] if (found := _TRADE.search(part)) and "的" not in part]
-    return Somebody(name, tuple(dict.fromkeys(word for word in (name, name.split("·")[0], *also, *trades) if len(word) > 1)), first[:40])
+    return Somebody(name, tuple(dict.fromkeys(word for word in (name, name.split("·")[0], *also, *trades) if len(word) > 1)) or (name,), first[:40])
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +115,7 @@ def without_bystanders(text: str, cast: Sequence[Somebody], players: Sequence[st
     return "".join(one.sentence for one in speeches(text, cast, players) if not one.words or one.who in fine).strip()
 
 
-_ADDRESSED = re.compile("(?:问|请教|告诉|打听|喊住?|劝|骗|求|对|向|跟|和)(?:了|着|一下|一?声)?(?:那个|这个|那位|这位)?([^，。：:“”「」？?！!、；\\s]{1,14}?)(?:说道?|道|问道?|喊道?)?[，：:“「]")
+_ADDRESSED = re.compile("(?:问|请教|告诉|打听|喊住?|劝|骗|求|对|向|跟|和)(?:了|着|一下|一?声)?(?:那个|这个|那位|这位)?([^，。：:“”「」？?！!、；\\s]{1,14}?)(?:说道?|道|问道?|喊道?|搭话|搭腔|打招呼|开口)?[，：:“「]")
 _NO_NAME = re.compile("^(?:[他她它你您我咱]们?|对方|自己|大家|大伙儿?|所有人|别人|人|谁|一下|一句|清楚|明白|话|起|题|候|路)$")
 
 

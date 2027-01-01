@@ -41,6 +41,16 @@ def answers_to(asked: str, log: Iterable[tuple[str, str, bool]], names: Iterable
     return found
 
 
+def not_twice(text: str, said: Iterable[str]) -> str:
+    """“The office is not here”, and then, for everybody, “his office is not in this place”. Once is enough."""
+    told = [runs(one, size=2) for one in said]
+
+    def again(sentence: str) -> bool:
+        mine = runs(sentence, size=2)
+        return len(mine) >= 6 and any(len(mine & one) >= .5 * len(mine) for one in told)
+    return "".join(one for one in sentences(text) if not again(one)).strip()
+
+
 def told_already(line: str, told: Iterable[str]) -> bool:
     mine = runs(line, size=2)
     return any(len(mine & runs(one, size=2)) >= .5 * len(mine) for one in told)

@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
-from coc_runner.application.straight_answers import answers_to
+from coc_runner.application.straight_answers import answers_to, not_twice
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
     NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
@@ -247,6 +247,16 @@ def test_two_people_may_give_the_same_answer(app) -> None:  # noqa: F811
     assert "四位客人" in say("我问秦老板：楼上住着几位客人？").timeline[-1].text
     say("我看看头顶的灯泡。")
     assert "四位客人" in say("我再问秦老板：楼上住着几位客人？").timeline[-1].text
+
+
+def test_even_a_dog_may_be_asked() -> None:
+    assert somebody("狗", "").called == ("狗",) and in_his_own_words("狗叫了两声。门房说：“走开。”", "狗", [somebody("狗", ""), somebody("门房", "")]) == "狗叫了两声。"
+    assert addressed("我跟秦老板搭话：“生意好吗？”") == "秦老板"
+
+
+def test_everybody_hears_it_once() -> None:
+    assert not_twice("后院通道尽头只有死路，科克的办公室不在此处。灯灭了。", ["通道尽头是堵砖墙，科克的办公室不在这里。"]) == "灯灭了。"
+    assert not_twice("楼上有人喊了一声。", ["通道尽头是堵砖墙。"]) == "楼上有人喊了一声。"
 
 
 def test_which_answers_belong_to_the_same_question() -> None:
