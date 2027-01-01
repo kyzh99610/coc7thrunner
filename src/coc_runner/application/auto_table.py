@@ -603,6 +603,8 @@ class AutoTableService:
         elif goes_to and people and not words.agreed_to_go(said, goes_to):
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
+        elif astray := words.led_astray(said, goes_to, offered.ways[goes_to].summary) if goes_to and not any(wanted) else "":
+            goes_to, stays = "", f"有人想去{astray}，可是眼下还没有找到去那里的路。讲差在哪里：门锁着、有人守着，或者得先问出来在哪。谁也没有离开。"
         elif off := next(filter(None, (words.off_the_map(text, near) for text in said)), ""):
             goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、末班车，或者这里的人和事。谁也没有离开。"
         everyone = words.all_ai(session)
@@ -651,6 +653,8 @@ class AutoTableService:
             told.append(Told(source, name, roll, learns, missed=passed is False))
         then = {key: value for key, value in (("goes_to", ruling.goes_to), ("stays", ruling.stays), ("together", ruling.together), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
+        if ruling.goes_to and (slipped := [one.name for one in told if one.missed]):
+            then["cost"] = words.AT_A_COST.format("、".join(slipped), ruling.goes_to)
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
         players = [called[person.actor_id] for person in session.participants]
 
@@ -660,7 +664,8 @@ class AutoTableService:
                     for one in told} if answer else {}
 
         def silent(texts: Mapping[str, str], after: str) -> list[str]:
-            return [one.name for one in told if texts.get(one.name) and words.left_unanswered(one.action.text, f"{texts[one.name]}{after}", players)]
+            return [one.name for one in told if texts.get(one.name) and words.left_unanswered(
+                one.action.text, f"{texts[one.name]}{after}", players, hears=words.listener(session, one.action.text))]
         texts, after = news(ruling), ruling.after
         if not all(texts.get(one.name) for one in told) or silent(texts, after):
             context, schema = words.telling_context(session, told, then=then)

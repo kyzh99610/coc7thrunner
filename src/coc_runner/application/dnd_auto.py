@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, together, told_by_keeper, where_to, whole
+from coc_runner.application.auto_table_words import AT_A_COST, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, led_astray, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, together, told_by_keeper, where_to, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -333,6 +333,8 @@ class DndAutoService:
         then = {**({"goes_to": scene.title} if scene else {}), **{key: text for key, text in (("stays", ruling.stays), ("together", ruling.together)) if text}, **({"fight": "、".join(words._foes(table, offered))} if fighting else {"stirs": "、".join(words._foes(table, offered))} if _stirring(table, offered) and not scene else {}),
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
+        if scene and (slipped := [one.name for one in told if one.missed is not None]):
+            then["cost"] = AT_A_COST.format("、".join(slipped), scene.title)
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
         players = [hero.name for hero in table.heroes]
 
@@ -509,6 +511,8 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
         goes_to = next(filter(None, wanted))
     if goes_to and people and not agreed_to_go(people, goes_to):
         goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
+    elif goes_to and not any(wanted) and (astray := led_astray(people, goes_to, offered.ways[goes_to].read_aloud)):
+        goes_to, stays = "", f"有人想去{astray}，可是眼下还没有找到去那里的路。讲差在哪里：门锁着、有人守着，或者得先问出来在哪。谁也没有离开。"
     elif not fighting and (off := next(filter(None, (off_the_map(text, [f"{one.title}{one.read_aloud}" for one in [table.scene, *offered.ways.values()]]) for text in people)), "")):
         goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、关上的城门，或者这里的人和事。谁也没有离开。"
     parted = any(split_up(deed.text) for deed in everybody if table.auto and deed.hero_id not in table.auto.seats)

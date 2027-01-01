@@ -136,7 +136,7 @@ def _read(model: Librarian, text: str = BOOK, **more: Any):
 # --- the words in a file ---------------------------------------------------------------------------------------------
 
 def test_who_is_missing_does_not_sit_in_the_first_room() -> None:
-    assert all(_MISSING.search(role) for role in ("失踪的程序员，游戏的作者", "程序员，离奇失踪", "早稻田学生，下落不明"))
+    assert all(_MISSING.search(role) for role in ("失踪的程序员，游戏的作者", "程序员，离奇失踪", "年轻妇人，后牺牲自己", "早稻田学生，下落不明"))
     assert not any(_MISSING.search(role) for role in ("失踪的程序员的妹妹", "调查五起失踪案的刑警", "寻找失踪哥哥的画家", "失踪者的房东"))
 
 
@@ -235,6 +235,7 @@ def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("被囚禁并改造的十四岁修女")[0] == "十四岁修女"
     assert _public("地下密医，扮成蒙面侠客") == ("地下密医", "扮成蒙面侠客") and _public("矿镇治安官，原劫匪受招安")[0] == "矿镇治安官"
     assert _public("庄重冷静的女院长，思想受轻微污染")[0] == "庄重冷静的女院长" and _public("图书馆看守人，不敢面对地下的惨叫")[0] == "图书馆看守人"
+    assert _public("美国灵媒，连名字都是编的") == ("美国灵媒", "连名字都是编的")
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
     assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
     assert all(_LONG_GONE.search(role) for role in ("已遇害的冰淇淋贩子", "十四世纪贵族出身的主保圣人", "三年前去世的看守人")) and not _LONG_GONE.search("丈夫去世的老板娘，儿子遇害后不再说话")

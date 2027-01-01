@@ -190,6 +190,31 @@ def test_who_says_you_take_the_hospital_goes_the_other_way() -> None:
         assert words.own_way(text) == text and not words.split_up(text), text
 
 
+@pytest.mark.parametrize(("text", "place", "astray"), [
+    ("我半夜偷偷溜去地下室看看", "院长家", "地下室"), ("我去地下室", "地下屠宰室", ""), ("我去医院", "诊所", ""), ("走，进去看看", "院长家", ""),
+    ("我回到酒吧", "石岭酒馆", ""), ("好，走", "院长家", ""), ("我去教堂", "圣母礼拜堂", "")])
+def test_to_the_cellar_does_not_end_in_the_parlour(text, place, astray) -> None:
+    assert words.led_astray([text], place) == astray
+
+
+def test_whoever_is_spoken_to_is_the_one_who_answers(app) -> None:
+    table = Two(app)
+    table.until_it_waits()
+    now = table.now
+    npc = next(npc for npc in now.scenario.npcs if words.listener(now, f"我问{npc.name}：昨晚谁来过？"))
+    npc.role = "旅店老板，不爱说话"
+    assert words.listener(now, "老板，昨晚谁来过？") == npc.name
+    source = type("Deed", (), {"text": "老板，昨晚谁来过？", "actor_id": now.participants[0].actor_id, "canonical_event_id": "", "visibility_scope": "public"})()
+    told, _ = words.telling_context(now, [words.Told(source, "林舟")], then={})
+    assert told["actions"][0]["speaks_to"] == npc.name == told["people_here"][0]["name"]
+    assert words.left_unanswered(source.text, "火光里有个伙计说：“没人来过。”", ["林舟"], hears=npc.name)
+    assert not words.left_unanswered(source.text, "老板放下抹布：“没人来过。”", ["林舟"], hears=npc.name)
+
+
+def test_nobody_in_the_story_fails_a_stealth_roll() -> None:
+    assert words.told_by_keeper("林舟想溜下楼，却因潜行失败踩响了楼板。老板说：“你的调查失败了。”", "林舟") == "林舟想溜下楼，却踩响了楼板。老板说：“你的调查失败了。”"
+
+
 def test_a_threat_is_rolled_for_and_whoever_hears_it_reacts(app) -> None:
     table = Two(app)
     table.until_it_waits()  # The Keeper introduces whoever stands there.

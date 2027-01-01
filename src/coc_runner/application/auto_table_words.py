@@ -516,13 +516,14 @@ def telling_context(
     session: SessionState, told: Sequence[Told], *, then: Mapping[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sources = [one.action for one in told]
+    hears = {one.name: name for one in told if (name := listener(session, one.action.text)) and (_ASKED.search(one.action.text) or leans_on_somebody(one.action.text))}
     context = {
         "place": _scene(session, sources[0].actor_id),
-        "people_here": [_person(session, npc) for npc in voices_here(session, sources[0].actor_id)[:4]],
+        "people_here": [_person(session, npc) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in hears.values())[:4]],
         "known": [clue.title for clue in _known(session, sources)][-8:],
         "recently": told_lately(session, sources, 5),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
-                     "learns": cut(one.learns, 300)} for one in told],
+                     "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {})} for one in told],
         **_settled(session), **({"then": dict(then)} if then else {}),
     }
     return context, _object({"results": _object({one.name: {"type": "string"} for one in told}), "after": {"type": "string"}})
@@ -566,6 +567,20 @@ _NOT_NOW = re.compile("昨|前[天晚]|之前|先前|当时|那[天晚]|曾经|�
 _OFF_THE_MAP = re.compile("回家|回城|回国|回酒店|回宿舍|(?:去|回|到|上|找|往)[^，。！？；“”我你他她]{0,4}?(警察局|警局|警署|派出所|医院|报社|图书馆|教堂|火车站|车站|码头|机场|大使馆|市政厅|法院|银行|城里|镇上|市区|隔壁镇)")
 
 
+# A room has a name of its own. “Inside”, “over there” and “the door” could be anywhere.
+_A_PLACE = re.compile("^[^，。！？；“”的我你他她]{1,5}?(?:室|房|楼|院|馆|店|库|窖|塔|堂|园|洞|舍|厅|台|站|街|桥|林|河|湖|岸|船|村|镇|城|墓|井|矿|所|局|家)")
+_ALIKE = ("医院诊所卫生院病房", "警察局派出所警局治安所", "墓地坟场墓园公墓", "公寓住处宿舍别墅家宅", "旅馆旅店酒店客栈", "酒馆酒吧酒店", "书店书屋书铺")
+
+
+def led_astray(said: Iterable[str], place: str, about: str = "") -> str:
+    """Where they said they are going, when ``place`` is somewhere else altogether. “To the cellar” does not end in the abbess's parlour."""
+    meant = [found[0] for part in _bound_for(said) if (found := _A_PLACE.match(part))]
+
+    def alike(one: str) -> bool:
+        return bool(set(one) & set(place) - {*"大小中里上下老旧"}) or one[:2] in about or any(one[-2:] in group and any(place[at:at + 2] in group for at in range(len(place) - 1)) for group in _ALIKE)
+    return "" if not meant or any(map(alike, meant)) else meant[0]
+
+
 _SPLITS = re.compile("分头|兵分[两二三]路|分开(?:走|行动|查|找)")
 _YOU_GO = re.compile("(?:让|要不)?[你您](?:们)?(?:俩|几个)?(?:就|先|也)*(?:去|到|上|回)(?!过)[^，。！？；“”]{2,14}[，。！？；]?")
 
@@ -580,6 +595,7 @@ def split_up(text: str) -> bool:
     return bool(_SPLITS.search(text)) or own_way(text) != text
 
 
+AT_A_COST = "{}这一下没做好，可人还是到了{}：写出代价，被人看见、弄出了声响或者耽误了工夫，别写他被拦住。"
 TOGETHER = "有人提议分头走。这张桌子的人一直同路：写大家商量了几句，先一起去{}，别处回头再去。"
 
 
@@ -644,14 +660,23 @@ def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offe
 _PERSUADES = ("skill:恐吓", "skill:话术", "skill:说服", "skill:取悦", "skill:魅惑")
 
 
+_TRADES = re.compile("[院校馆社所局镇村族船队警店]长|老板娘?|店主|掌柜|医生|大夫|护士|神父|牧师|修女|管家|司机|警[察官探]|房东|服务员|酒保|教授|老师|守卫|门卫")
+
+
+def called_by(npc: Any, text: str) -> str:
+    """What this person is called in what somebody says: their name, or their trade."""
+    role = npc.role or ""
+    return next((word for word in (npc.name, _short_name(npc.name), *_TRADES.findall(text)) if word in text and word in f"{npc.name}，{role}"), "")
+
+
 def listener(session: SessionState, text: str) -> str:
     """Whom somebody is speaking to: a person they have met, who is standing right here."""
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
-    here = [npc.name for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.known_to_investigators
+    here = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.known_to_investigators
             and one.active_scene_id == session.current_scene.scene_id]
-    if named := [name for name in here if name in text or _short_name(name) in text]:
-        return named[0]
-    return here[0] if len(here) == 1 and re.search("[他她]|对方|“|问|说", text) else ""
+    if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, text))]:
+        return min(named)[1]
+    return here[0].name if len(here) == 1 and re.search("[他她]|对方|“|问|说", text) else ""
 
 
 def what_fits(session: SessionState, source: AuthoritativeAction, choices: Mapping[str, str], roll: str) -> str:
@@ -833,6 +858,11 @@ def _unquoted(text: str) -> str:
     return re.sub("“[^”]*”?", "“”", text)
 
 
+_DICE_TALK = re.compile(
+    "(?:因为?|由于|凭借?|靠着)?(?:这次)?(?:(?:潜行|侦查|聆听|心理学|话术|说服|取悦|恐吓|图书馆使用|锁匠|急救|医学|神秘学|攀爬|跳跃|投掷|闪避|幸运|察觉|隐匿|巧手|洞悉|欺瞒|威吓)(?:技能)?(?:检定)?"
+    "|(?:力量|敏捷|体质|意志|智力|教育|感知|魅力|调查|运动|历史|自然)检定)(?:的)?(?:大|困难|极难)?(?:失败|成功|不佳|没过|通过)(?:了|后)?[，,]?")
+
+
 def told_by_keeper(text: str, name: str) -> str:
     """No “林舟：” in front as if it were a play, and no “I” from somebody who is not in the story."""
     text = re.sub(rf"(?m)^{re.escape(name)}[：:](?!“)", "", text)
@@ -840,6 +870,7 @@ def told_by_keeper(text: str, name: str) -> str:
     def third(part: str) -> str:
         pieces = re.split("(“[^”]*”?)", part)
         for index in range(0, len(pieces), 2):
+            pieces[index] = _DICE_TALK.sub("", pieces[index])  # Somebody steps on a twig. Nobody in the story fails a Stealth roll.
             pieces[index] = re.sub("我(?!们)", "自己", re.sub("我(?!们)", name, pieces[index].replace("我们", "大家"), count=1))
         return "".join(pieces)
     return "".join(map(third, sentences(text)))
@@ -853,9 +884,11 @@ _ASKED = re.compile("问(?!题|号|候|心)|打听|请教|行不行|好不好|(?
 _ANSWERS = re.compile("[“「]|[回应]答|答[道应]|回应|应声|告诉|说|开口|[摇点]了?[摇点]?头|耸|沉默|不语|没有?理|不理|不肯|不愿|拒绝|没有?人|无人|空无一|不在")
 
 
-def left_unanswered(does: str, text: str, players: Iterable[str]) -> bool:
-    """Somebody in the story was asked something, and all the table hears is how the light falls."""
+def left_unanswered(does: str, text: str, players: Iterable[str], *, hears: str = "") -> bool:
+    """Somebody in the story was asked something, and all the table hears is how the light falls. Or somebody else answers."""
     asked = _ASKED.search(does)
+    if text and hears and (asked or leans_on_somebody(does)) and not any(word in text for word in (_short_name(hears), *_TRADES.findall(does))):
+        return True
     return bool(text and asked and not _ANSWERS.search(text)) and not any(len(name) > 1 and name[:2] in does for name in players)
 
 
