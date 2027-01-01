@@ -15,6 +15,7 @@ from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, 
 from coc_runner.dnd.rules import SKILLS
 from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED
 from coc_runner.dnd.view import PlayerView, health, view_for
+from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.table_claims import only_tried, unfounded, without_claims
 from coc_runner.domain.table_talk import wants_an_answer
 from coc_runner.toolbox.finding import find
@@ -241,10 +242,25 @@ def way_to_something_new(table: Table) -> str:
     return ""
 
 
+def company(table: Table, said: Iterable[str]) -> list[str]:
+    """Who walks with the heroes from here on."""
+    text, before = "\n".join(said), table.auto.along if table.auto else []
+    near = {one["name"] for one in _people(table, "")}
+
+    def comes(person: Person) -> bool:
+        word = next((one for one in (person.name, person.name.split("·")[0]) if one and one in text), "")
+        if word and sent_away(text, word):
+            return False
+        return person.name in before or person.name in near and bool(word) and asked_along(text, word)
+    return [one.name for one in table.adventure.people if comes(one)][:8]
+
+
 def _people(table: Table, said: str) -> list[dict[str, str]]:
     words = " ".join((table.scene.title, table.scene.read_aloud, table.scene.notes, said, *(one.text for one in table.log[-10:] if one.kind in {"say", "deed"})))
-    near = [one for one in table.adventure.people if any(part and part in words for part in (one.name, one.name.split("·")[0]))]
-    return [{"name": one.name, "about": cut(one.about, 260)} for one in near[:4]]
+    along = table.auto.along if table.auto else []
+    near = sorted((one for one in table.adventure.people if one.name in along or any(part and part in words for part in (one.name, one.name.split("·")[0]))),
+                  key=lambda one: one.name not in along)
+    return [{"name": one.name, "about": cut(one.about, 260), **({"walks_with_them": "是"} if one.name in along else {})} for one in near[:4]]
 
 
 def _place(table: Table) -> dict[str, Any]:

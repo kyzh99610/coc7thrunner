@@ -17,6 +17,7 @@ from coc_runner.config import Settings
 from coc_runner.dnd.models import Sitting
 from coc_runner.dnd.play import Refusal
 from coc_runner.domain import auto_table
+from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import ActorType
 from coc_runner.domain.table_talk import only_talk, talk, wants_an_answer
@@ -223,6 +224,54 @@ def test_nobody_else_plays_whoever_is_not_here(app) -> None:
         gone = words.not_here(now, text)
         assert gone and gone[0].npc_id == away.npc_id and words.where_to_find(now, *gone) == f"{away.name}不在这里，多半在{way.title}", text
     assert not words.not_here(now, "我翻翻抽屉。") and not words.not_here(now, f"我在本子上写：{away.name}可疑。")
+
+
+@pytest.mark.parametrize(("text", "comes", "stays"), [
+    ("我叫上老陈一起去仓库", True, False), ("我请老陈给我们带路", True, False), ("我对老陈说：“老陈，跟我们走。”", True, False),
+    ("带老陈回旅馆", True, False), ("我和老陈一起去码头", True, False), ("我把老陈押回警局", True, False), ("我扶着老陈往外走", True, False),
+    ("我不想带上老陈", False, False), ("别叫上老陈", False, False), ("我和老陈聊聊", False, False), ("我叫老陈把门打开", False, False),
+    ("老陈，跟我说说那天的事", False, False), ("我跟着老陈的脚印走", False, False), ("我让老陈留在这里等我们", False, True), ("“老陈，你别跟来。”", False, True),
+    ("我带着阿宁和老陈往前走", True, False), ("我看了看老陈，回去拿包", False, False)])
+def test_somebody_is_asked_along_or_told_to_stay(text, comes, stays) -> None:
+    assert (asked_along(text, "老陈"), sent_away(text, "老陈")) == (comes, stays)
+
+
+def test_whoever_is_taken_along_walks_with_them_until_told_to_stay(app) -> None:
+    table = Two(app, module="last_goodnight")
+    table.until_it_waits()
+    now = table.now
+    npc = next(npc for npc in now.scenario.npcs if npc.npc_id in now.canonical_state.npc_runtime)
+    runtime = now.canonical_state.npc_runtime[npc.npc_id]
+    runtime.present_in_scene, runtime.active_scene_id, runtime.known_to_investigators, runtime.stance = True, now.current_scene.scene_id, True, "平静"
+    table.auto._save(now, "test")
+
+    def round_(first: str, goes_to: str = "") -> Any:
+        table.answers["goes_to"] = goes_to
+        for number, text in enumerate((first, "我跟在后面看着四周。")):
+            table.seat(number).press("/action", action_text=text)
+        table.until_it_waits()
+        return table.now
+    way = auto_table.exits(table.now)[0]
+    now = round_(f"我叫上{npc.name}一起去{way.title}。", way.title)
+    there = now.canonical_state.npc_runtime[npc.npc_id]
+    assert now.current_scene.scene_id == way.scene_id == there.active_scene_id and there.present_in_scene
+    assert now.auto_table.along == [npc.npc_id] and words._person(now, npc)["walks_with_them"] == "是"
+    now = round_(f"我让{npc.name}留在这里等我们。")
+    assert not now.auto_table.along
+    back = auto_table.exits(now)[0]
+    now = round_(f"我去{back.title}。", back.title)
+    assert now.current_scene.scene_id == back.scene_id and now.canonical_state.npc_runtime[npc.npc_id].active_scene_id == way.scene_id
+
+
+def test_an_enemy_does_not_come_along_for_the_asking(app) -> None:
+    table = Two(app)
+    table.until_it_waits()
+    now = table.now
+    runtime = next(one for one in now.canonical_state.npc_runtime.values() if one.known_to_investigators and one.present_in_scene)
+    name = next(npc.name for npc in now.scenario.npcs if npc.npc_id == runtime.npc_id)
+    runtime.stance = "敌对"
+    assert words.company(now, [f"我叫上{name}一起走。"]) == []
+    assert words.company(now, [f"我把{name}的手绑上。我把{name}押去警局。"]) == [runtime.npc_id]
 
 
 def test_lighting_the_lighthouse_takes_going_there_first() -> None:

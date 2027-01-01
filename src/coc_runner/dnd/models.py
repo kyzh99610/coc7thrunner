@@ -605,6 +605,7 @@ class Sitting(Part):
     told: str = ""  # the last line of the record that has been put into words
     quiet: int = Field(default=0, ge=0)  # rounds without a step forward
     heard: str = ""  # the last question across the table that has been dealt with
+    along: list[str] = Field(default_factory=list, max_length=8)  # who from the story walks with the heroes
 
     @property
     def on(self) -> bool:

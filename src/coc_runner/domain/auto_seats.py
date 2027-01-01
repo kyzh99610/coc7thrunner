@@ -20,6 +20,7 @@ class AutoTable(BaseModel):
     settled: list[str] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
     # What was said across the table and has been answered, or needed no answer.
     heard: list[str] = Field(default_factory=list, max_length=64, exclude_if=lambda value: not value)
+    along: list[str] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)  # who from the story walks with the players
 
     @property
     def on(self) -> bool:

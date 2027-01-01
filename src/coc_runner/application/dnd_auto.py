@@ -26,6 +26,7 @@ from coc_runner.dnd.play import Play
 from coc_runner.dnd.rules import SKILLS, Refusal, level_for_xp
 from coc_runner.dnd.service import DndService
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, give_tempers
+from coc_runner.domain.company import ALONG
 
 PATIENCE = 3  # rounds without a step forward before the Dungeon Master moves the story on
 _TRIES = 2  # how often the story then hangs on one roll before it goes on without it
@@ -337,6 +338,9 @@ class DndAutoService:
             then["first"] = ON_THE_WAY.format(scene.title)
         if scene and (slipped := [one.name for one in told if one.missed is not None]):
             then["cost"] = AT_A_COST.format("、".join(slipped), scene.title)
+        walking = words.company(table, [one.does for one in told])
+        if newly := [name for name in walking if name not in auto.along]:
+            then["along"] = ALONG.format("、".join(newly))
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
         players = [hero.name for hero in table.heroes]
 
@@ -346,7 +350,7 @@ class DndAutoService:
         def mute(texts: Mapping[str, str]) -> list[str]:
             return [one.name for one in told if texts[one.name] and left_unanswered(one.does, f"{texts[one.name]}{answer.after if answer else ''}", players)]
         texts = news(answer)
-        if "stirs" in then or any(one.roll for one in told) or not all(texts.values()) or mute(texts):
+        if {"stirs", "along"} & set(then) or any(one.roll for one in told) or not all(texts.values()) or mute(texts):
             context, schema = words.telling_context(table, told, then=then)
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
             texts = news(answer)
@@ -368,7 +372,7 @@ class DndAutoService:
             if not {deed.deed_id for deed in batch} <= {deed.deed_id for deed in now.deeds}:
                 raise Refusal("刚才说的话变了。")
             now.done_checks += [one.check_id for one in found if one.check_id not in now.done_checks]
-            now.auto = (now.auto or auto).model_copy(update={"quiet": 0 if moved else auto.quiet + 1})
+            now.auto = (now.auto or auto).model_copy(update={"quiet": 0 if moved else auto.quiet + 1, "along": walking})
             play.narrate(text, only=listeners, answers=[deed.deed_id for deed in batch])
             if reward:
                 play.give_reward(reward.reward_id, "")

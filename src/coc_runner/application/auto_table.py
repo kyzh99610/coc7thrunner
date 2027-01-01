@@ -38,6 +38,7 @@ from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, ClueDiscoveryOutcomeKind
+from coc_runner.domain.company import ALONG
 from coc_runner.domain.companion_check import task_resolution_payload
 from coc_runner.domain.dice import RollOutcome
 from coc_runner.domain.errors import ConflictError
@@ -311,7 +312,7 @@ class AutoTableService:
         if set(tempers.values()) - {*TEMPERS, ANY_TEMPER}:
             raise ValueError("没有这种性格，请重新选。")
         before, taken = session.auto_table or AutoTable(), [actor for actor in people if actor in set(seats)]
-        table = AutoTable(keeper=keeper, seats=taken, settled=before.settled, tempers=give_tempers(taken, tempers, before.tempers),
+        table = AutoTable(keeper=keeper, seats=taken, settled=before.settled, along=before.along, tempers=give_tempers(taken, tempers, before.tempers),
                           heard=before.heard if before.keeper else [event.event_id for event in talk(session)][-64:])
         session.auto_table = table if table.on else None
         self._save(session, "auto_table_seats")
@@ -660,6 +661,9 @@ class AutoTableService:
             then["first"] = words.ON_THE_WAY.format(ruling.goes_to)
         if ruling.goes_to and (slipped := [one.name for one in told if one.missed]):
             then["cost"] = words.AT_A_COST.format("、".join(slipped), ruling.goes_to)
+        walking, called_npc = words.company(session, [source.text for source in sources]), {npc.npc_id: npc.name for npc in session.scenario.npcs}
+        if newly := [called_npc[one] for one in walking if one not in (session.auto_table.along if session.auto_table else [])]:
+            then["along"] = ALONG.format("、".join(newly))
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
         players = [called[person.actor_id] for person in session.participants]
 
@@ -672,7 +676,7 @@ class AutoTableService:
             return [one.name for one in told if texts.get(one.name) and words.left_unanswered(
                 one.action.text, f"{texts[one.name]}{after}", players, hears=words.listener(session, one.action.text))]
         texts, after = news(ruling), ruling.after
-        if not all(texts.get(one.name) for one in told) or silent(texts, after):
+        if "along" in then or not all(texts.get(one.name) for one in told) or silent(texts, after):
             context, schema = words.telling_context(session, told, then=then)
             telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
             texts, after = news(telling), telling.after if telling else ""
@@ -740,6 +744,7 @@ class AutoTableService:
         elif body and not (comes_back and self._quietly(
                 lambda: self._narrate(session_id, body, ids, npc_outcome=comes_back, **scope))):
             self._narrate(session_id, body, ids, **scope)
+        self._walk_with(self._load(session_id), words.company(session, [source.text for source in sources]))
         if ruling.goes_to:
             self._quietly(lambda: self._go(self._load(session_id), ruling.goes_to))
         if losses := words.FRIGHTS[ruling.fright]:
@@ -804,13 +809,19 @@ class AutoTableService:
         if others:
             self._narrate(session_id, "\n".join(words.together([text for _, text in others], words.names(session).values())), [source.action_id for source, _ in others], **scope)
 
+    def _walk_with(self, session: SessionState, along: list[str]) -> None:
+        if session.auto_table and session.auto_table.along != along:
+            session.auto_table = session.auto_table.model_copy(update={"along": along})
+            self._save(session, "auto_table_company")
+
     def _go(self, session: SessionState, title: str) -> None:
         scene = next(scene for scene in [*auto_table.exits(session), *auto_table.shut(session)] if scene.title == title)
         runtime = session.canonical_state.scene_runtime.get(scene.scene_id) if session.canonical_state else None
         been = runtime is not None and runtime.entry_count > 0
+        along = words.company(session, [])
         self.sessions.transition_keeper_scene(session.session_id, KeeperSceneTransitionRequest(
             operator_id=session.keeper_id, expected_state_version=session.state_version, target_scene_id=scene.scene_id,
-            reason="大家又回到这里。" if been or not scene.summary.strip() else words.cut(scene.summary, 190), transition_confirmed=True, keeper_override_confirmed=not auto_table.is_open(session, scene)))
+            reason="大家又回到这里。" if been or not scene.summary.strip() else words.cut(scene.summary, 190), transition_confirmed=True, accompanying_npc_ids=along, npc_travel_confirmed=bool(along), keeper_override_confirmed=not auto_table.is_open(session, scene)))
         self._refused.pop(session.session_id, None)
 
     def _frighten(self, session: SessionState, actor: str, losses: tuple[str, str]) -> None:

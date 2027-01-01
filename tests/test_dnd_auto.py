@@ -373,6 +373,29 @@ def test_the_beaten_stay_beaten(tables) -> None:
     assert "beaten" in words.telling_context(table, [], then={})[0]["place"]
 
 
+def test_somebody_taken_along_stays_with_the_heroes(tables) -> None:
+    auto, table_id = _open(tables, 0, 1, people=[0])
+    table = tables.table(table_id)
+    hero, person = table.heroes[0].hero_id, table.adventure.people[0]
+    tables.change(table_id, lambda play: play.narrate(f"{person.name}站在路边。"), label="讲")
+    model = StandIn(5, picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "goes_to": "", "fight": "否", "gives": "", "rest": "不休息"}.get(key))
+
+    def round_(text: str) -> Table:
+        for _ in range(9):
+            if auto.advance(table_id, LocalLLMService(model, enabled=True)).kind in WAITING:
+                break
+        tables.change(table_id, lambda play: play.declare(hero, text), label="说")
+        for _ in range(9):
+            if auto.advance(table_id, LocalLLMService(model, enabled=True)).kind in WAITING:
+                break
+        return tables.table(table_id)
+    assert round_(f"我叫上{person.name}一起走。").auto.along == [person.name]
+    for _ in range(12):
+        tables.change(table_id, lambda play: play.narrate("风吹过路面。"), label="讲")
+    assert words._people(tables.table(table_id), "")[0] == {"name": person.name, "about": words.cut(person.about, 260), "walks_with_them": "是"}
+    assert round_(f"我让{person.name}留在这里。").auto.along == []
+
+
 def test_a_lock_that_will_not_open_does_not_hold_the_story(tables) -> None:
     auto, table_id = _open(tables, 0, 3)
     place = next(scene for scene in built_in()[0].scenes if scene.checks and not scene.foes)

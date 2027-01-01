@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, RootModel
 from coc_runner.application.npc_voice import plain_text, runs, voices_here
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
+from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
@@ -417,6 +418,7 @@ def _person(session: SessionState, npc: ScenarioNPC) -> dict[str, Any]:
     if how := lost(session).get(npc.name):
         return {"name": npc.name, "role": npc.role or "", "state": f"已经不在了，不会再说话和走动：{how}"}
     return {"name": npc.name, "role": npc.role or "", "attitude": runtime.stance if runtime else npc.initial_attitude,
+            **({"walks_with_them": "是"} if session.auto_table and npc.npc_id in session.auto_table.along else {}),
             "notes": [cut(note, 160) for note in npc.keeper_notes[:3]]}
 
 
@@ -680,6 +682,26 @@ def listener(session: SessionState, text: str) -> str:
     if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, text))]:
         return min(named)[1]
     return here[0].name if len(here) == 1 and re.search("[他她]|对方|“|问|说", text) else ""
+
+
+_WONT_COME = re.compile("敌对|敌视|仇|憎恨|hostile")
+_HELD = re.compile("绑|捆|铐|制服|昏[迷倒过]|打晕|五花大绑")
+
+
+def company(session: SessionState, said: Iterable[str]) -> list[str]:
+    """Who walks with the players from here on: whoever was with them, whoever they ask along, and nobody they tell to stay."""
+    text, gone = "\n".join(said), lost(session)
+    runtimes, before = session.canonical_state.npc_runtime if session.canonical_state else {}, session.auto_table.along if session.auto_table else []
+    held = bool(_HELD.search(text + "".join(event.text for event in session.timeline[-12:])))
+
+    def comes(npc: ScenarioNPC) -> bool:
+        one, word = runtimes.get(npc.npc_id), called_by(npc, text)
+        if not one or not (one.present_in_scene and one.known_to_investigators and one.active_scene_id == session.current_scene.scene_id) or npc.name in gone:
+            return False
+        if word and sent_away(text, word):
+            return False
+        return npc.npc_id in before or bool(word) and asked_along(text, word) and (held or not _WONT_COME.search(one.stance))
+    return [npc.npc_id for npc in session.scenario.npcs if comes(npc)][:8]
 
 
 def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None:
