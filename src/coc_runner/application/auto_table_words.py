@@ -630,15 +630,20 @@ def _short_name(name: str) -> str:
 
 def in_nobodys_mouth(session: SessionState, text: str, name: str, *, learns: str) -> str:
     """The Keeper does not speak for the investigators. What one of them has just found out is told, not recited by them."""
-    others = "|".join(map(re.escape, {called for npc in session.scenario.npcs for called in (npc.name, _short_name(npc.name))} | {"对方", "他", "她", "人"}))
-    speaks = re.compile(rf"^{re.escape(name)}(?![^“”]*(?:{others})[^“”]*“)[^“”。！？]{{0,24}}[：:，]“([^”]+)”。?$")
-
-    def told(part: str) -> str:
-        if not (said := speaks.match(part.strip())):
-            return part
-        return f"{name}弄明白了一件事：{said[1]}" if learns and runs(said[1], size=3) & runs(learns, size=3) else ""
-
-    return "".join(map(told, sentences(text))).strip()
+    people = "|".join(map(re.escape, {called for npc in session.scenario.npcs for called in (npc.name, _short_name(npc.name))} | {"对方"}))
+    speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:{people}|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
+    goes_on = re.compile("^([他她])([^“”。！？]{0,40})[：:，]“(.+)”。?$")  # “林舟凑近照片。她指着照片道：“……””
+    kept: list[str] = []
+    for part in sentences(text):
+        so_far = "".join(kept)
+        said = speaks.match(part.strip()) or (goes_on.match(part.strip()) if name in so_far and not re.search(people, so_far) else None)
+        if not said:
+            kept.append(part)
+        elif learns and runs(said[3], size=3) & runs(learns, size=3):
+            kept.append(f"{name}弄明白了一件事：{said[3]}")
+        elif len(before := said[1].rstrip("，")) >= len(name) + 6:  # What they did may stay, what they say about it is theirs.
+            kept.append(f"{before}。")
+    return "".join(kept).strip()
 
 
 _QUOTED = re.compile("“([^“”]{8,})”")
