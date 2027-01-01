@@ -420,7 +420,7 @@ class SceneCheck(Part):
     @property
     def sure(self) -> bool:
         """Nobody can miss it: the book asks for no roll, and it says the same either way."""
-        return self.dc <= 5 and bool(self.passed) and self.failed == self.passed
+        return bool(self.passed) and self.failed == self.passed
 
 
 class FoeGroup(Part):
