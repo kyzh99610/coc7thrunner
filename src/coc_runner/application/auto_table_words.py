@@ -324,6 +324,7 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
 
     ``asks``: there are people at the table, so wanting to go somewhere is a proposal and not yet a fact."""
     text = cut(tidy(re.sub(r"\s+", " ", turn.does)), 200)
+    text = re.sub("(?<=.)[，；。][^，；。“”：]*让(?:你|人)(?!们?(?:看|去|来|说|走))[^，；。“”：]*(?=[，；。：]|$)", "", text)  # The Keeper's own sentence, copied into what they do.
     text = re.sub("(?:，|。)?(?:然后|说完)就?去[^，。]{1,16}[。.]?$", "", text) if turn.goes_to.strip() and turn.goes_to.strip() not in text else text  # One place at a time.
     speech = cut(re.sub(r"\s+", " ", re.sub(r"[“”\"「」『』]", "", turn.says)).strip(), 120)
     often = {plain_text(part) for old in before for part in sentences("".join(re.findall("“([^”]+)”?", old)))}
