@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
-from coc_runner.application.straight_answers import answers_to, not_twice
+from coc_runner.application.straight_answers import answers_to, not_twice, offers_to_all
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
     NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
@@ -252,6 +252,11 @@ def test_two_people_may_give_the_same_answer(app) -> None:  # noqa: F811
 def test_even_a_dog_may_be_asked() -> None:
     assert somebody("狗", "").called == ("狗",) and in_his_own_words("狗叫了两声。门房说：“走开。”", "狗", [somebody("狗", ""), somebody("门房", "")]) == "狗叫了两声。"
     assert addressed("我跟秦老板搭话：“生意好吗？”") == "秦老板"
+
+
+def test_two_questions_for_one_man() -> None:
+    both = offers_to_all([("老秦", {"everyday": "照他的身份编"}), ("张嫂", {"by_the_way": "天冷。"}), ("老秦", {"can_say": ["煤是夜里送的。"]}), ("张嫂", {"can_say": ["我没出门。"]})])
+    assert both == {"老秦": {"everyday": "照他的身份编", "can_say": ["煤是夜里送的。"]}, "张嫂": {"can_say": ["我没出门。"]}}
 
 
 def test_everybody_hears_it_once() -> None:

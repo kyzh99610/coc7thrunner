@@ -78,6 +78,18 @@ def offer(lines: Sequence[str], asked: str, name: str) -> dict[str, Any]:
     return {} if not lines else {"can_say": list(lines)} if fits or lines[0].startswith(LEAD[:5]) else {"by_the_way": lines[0]}
 
 
+def offers_to_all(asked: Iterable[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """By name. Two players ask the same person at once: one wants to know how old he is, the other what he has seen. He needs the words for both."""
+    found: dict[str, dict[str, Any]] = {}
+    for name, one in asked:
+        mine = found.setdefault(name, {})
+        lines = list(dict.fromkeys([*mine.get("can_say", []), *one.get("can_say", [])]))
+        mine.update({**one, **({"can_say": lines} if lines else {})})
+        if lines:
+            mine.pop("by_the_way", None)
+    return found
+
+
 EVERYDAY = "问的是剧本没写的寻常小事，他自己当然知道：照他的身份编一个平常的答案，说出具体的数、地方或者名字。"
 _EVERYDAY = re.compile("几年|多少年|多久|多大(?:年纪|岁数|了|？|$)|几岁|年纪|哪里人|哪儿人|什么地方人|老家|姓什么|贵姓|结婚|成家|几个孩子|几口人|睡得|睡好|吃[的过了]|哪一?行|(?:做|干|靠)什么(?:的|活|营生|过)|忙什么|生意|买卖|累不累|身体|爱[吃喝看听]|喜欢|天气|平时|平常")
 

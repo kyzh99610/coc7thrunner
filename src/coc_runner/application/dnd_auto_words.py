@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
-from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, offer, plain_facts, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, offer, offers_to_all, plain_facts, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
@@ -422,7 +422,7 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
     called = {hero.hero_id: hero.name for hero in table.heroes}
     names = list(dict.fromkeys(called[deed.hero_id] for deed in deeds))
     public = not any(deed.private for deed in deeds)
-    says = {name: offer(can_say(table, deed.text, name), deed.text, name) for deed in deeds if (name := asks_somebody(table, deed.text))}
+    says = offers_to_all((name, offer(can_say(table, deed.text, name), deed.text, name)) for deed in deeds if (name := asks_somebody(table, deed.text)))
     context = {
         "place": _place(table), "people": _people(table, "".join(deed.text for deed in deeds), says), **({"spoken_of": found} if (found := mentioned(table, *(deed.text for deed in deeds))) else {}),
         "can_be_found": [{"title": title, "roll": "不用掷" if one.sure else check_name(one.what), "text": cut(one.passed, 200)} for title, one in offered.checks.items()][:8],
@@ -472,7 +472,7 @@ def answers(table: Table, told: Sequence[Told]) -> dict[str, list[str]]:
 
 def telling_context(table: Table, told: Sequence[Told], *, then: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     mine = answers(table, told)
-    says = {name: offer(mine[one.name], one.does, name) for one in told if one.name in mine and (name := asks_somebody(table, one.does))}
+    says = offers_to_all((name, offer(mine[one.name], one.does, name)) for one in told if one.name in mine and (name := asks_somebody(table, one.does)))
     context = {
         "place": _place(table), "people": _people(table, "".join(one.does for one in told), says), **({"spoken_of": found} if (found := mentioned(table, *(one.does for one in told))) else {}), "ways": _ways(table, offers(table)), "recently": plain_facts(_recently(table, [one.hero_id for one in told], 5)),
         "actions": [{"who": one.name, "does": for_model(cut(one.does, 300)), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),

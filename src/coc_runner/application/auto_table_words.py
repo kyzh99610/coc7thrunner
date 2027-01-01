@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
-from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, offer, plain_facts, said_before, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
@@ -527,7 +527,7 @@ def talks_to(session: SessionState, text: str) -> str:
 def stands(session: SessionState, sources: Sequence[AuthoritativeAction], text: str, who: str = "") -> list[str]:
     """What these players have been told that bears on this, by anybody."""
     now = {source.canonical_event_id for source in sources}
-    told = [event.text for event in session.timeline if event.event_id not in now and event.actor_type != ActorType.INVESTIGATOR and event.is_authoritative
+    told = [event.text for event in session.timeline if event.event_id not in now and event.actor_type == ActorType.KEEPER and event.is_authoritative
             and event.structured_payload.get("type") not in BUSINESS and all(event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
     people = cast(session)
     return bearing_on(text, statements(told[-90:], people, list(names(session).values())), who=who, cast=people)
@@ -606,7 +606,7 @@ def ruling_context(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     called = names(session)
     own = {source.actor_id: scores(session, source.actor_id) for source in sources}
-    says = {name: offer(can_say(session, source.text, name), source.text, name) for source in sources if (name := asks_somebody(session, source.text))}
+    says = offers_to_all((name, offer(can_say(session, source.text, name), source.text, name)) for source in sources if (name := asks_somebody(session, source.text)))
     context = {
         "place": _scene(session, sources[0].actor_id),
         "people_here": [_person(session, npc, says.get(npc.name, {})) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in says)[:4]], **({"spoken_of": found} if (found := mentioned(session, *(source.text for source in sources))) else {}),
@@ -645,7 +645,7 @@ def telling_context(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sources = [one.action for one in told]
     hears = {one.name: name for one in told if (name := asks_somebody(session, one.action.text))}
-    says = {name: offer(can_say(session, one.action.text, name), one.action.text, name) for one in told if (name := hears.get(one.name)) and not one.missed}
+    says = offers_to_all((name, offer(can_say(session, one.action.text, name), one.action.text, name)) for one in told if (name := hears.get(one.name)) and not one.missed)
     context = {
         "place": _scene(session, sources[0].actor_id),
         "people_here": [_person(session, npc, says.get(npc.name, {})) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in hears.values())[:4]], **({"spoken_of": found} if (found := mentioned(session, *(source.text for source in sources))) else {}),
