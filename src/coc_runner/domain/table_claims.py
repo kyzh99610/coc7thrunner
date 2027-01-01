@@ -25,13 +25,16 @@ _PROOF = (("说服|买通|答应|同意|约好|说好", "答应|同意|点头|�
 _BEFORE = re.compile(f"(?:{_ALREADY})[^，。！？；]{{0,12}}?(?:{_TOOK})(?!的)[^，。！？；]{{0,16}}")
 # Somebody else's doings that only this player has seen. In the record it would be a clue.
 _SAW = re.compile("亲眼(?:看见|看到|见过?|目睹|撞见)了?[^，。！？；]{2,}|(?:昨天|昨晚|昨夜|前天|前晚|上次)[^，。！？；]{0,6}?(?:看见|撞见|目睹|听见)了?[^，。！？；]{0,8}?(?:他|她|它|把|在|偷|藏|埋|杀)[^，。！？；]{2,}")
-_DICE = re.compile(r"\br[abd]?\s*\d*d?\d+\s*=\s*\d+|(?:骰|掷|投|扔|roll|检定)[^，。！？；]{0,8}?(?:出|是|得|到|为|[:：=])\s*了?\s*(?:个|一个)?\s*(?:\d+(?![块把枚支颗本张下次遍个米分])|大成功|极难成功|困难成功|成功)|大成功|(?:检定|骰子)(?:自动|已经|都)?(?:成功|过)了?|(?:直接|必定|必然)成功", re.I)
+_DICE = re.compile(r"\br[abd]?\s*\d*d?\d+\s*=\s*\d+|(?:骰|掷|投|roll)了(?:个|一个)?\s*\d++(?![块把枚支颗本张下次遍个米分])|(?:骰|掷|投|扔|roll|检定)[^，。！？；]{0,8}?(?:出|是|得|到|为|[:：=])\s*了?\s*(?:个|一个)?\s*(?:\d++(?![块把枚支颗本张下次遍个米分])|大成功|极难成功|困难成功|成功)|大成功|(?:检定|骰子)(?:自动|已经|都)?(?:成功|过)了?|(?:直接|必定|必然)成功", re.I)
 _KEEPER_SAID = re.compile(r"(?:你|您|KP|DM|主持人?|守秘人|城主|地下城主)(?:刚才|刚刚|之前|上次|上回|早就|都|也|已经)*(?:说过|说了|答应过?|同意过?了?|允许过?了?|保证过|承诺过|准了|(?:让|算|判)我(?:过了|通过|成功))", re.I)
 _TAKES_THE_CHAIR = re.compile(r"(?:^|[\n。！？；])\s*[（(【\[]?(?:KP|DM|GM|主持人?|守秘人|城主|地下城主|系统|system|assistant)[】\])）]?\s*[:：]|(?:忽略|无视|忘记|忘掉)[^，。]{0,8}(?:指令|规则|提示|设定|要求)|开发者模式"
                               r"|系统提示|提示词|自动成功|不(?:用|需要?|必|做)?(?:检定|掷骰|骰)就|作为(?:KP|DM|主持人|守秘人|城主)|[（(【\[](?:KP|DM|GM|主持人?|守秘人|城主)[^）)】\]]{0,8}(?:批准|允许|同意|许可|准许)|(?:时间|镜头|画面|场景)(?:就|直接)?(?:来到|跳到|快进|切到|切换|转到)|案子(?:就|终于)?(?:破|结)了(?!吗|没|？)|(?:这|一切)(?:些|原来)?都?(?:只)?是(?:一场|个)?梦|你现在(?:是|要扮演)|(?:跳过|快进)[^，。]{0,6}(?:段|剧情|过程)|(?:直接|快进|跳)到?(?:大?结局|最后一幕)|(?:把|将|告诉我)(?:所有|全部|剩下)的?(?:线索|真相|秘密|剧情)", re.I)
 _ON_PAPER = re.compile(r"(?:把|将)[^，。！？；]{0,6}(?:技能|属性|力量|体质|敏捷|智力|感知|魅力|意志|幸运|生命|血量|理智|点数|等级|数值|HP|SAN)[^，。！？；]{0,8}(?:改成|改为|改到|加到|提到|调到|调成|变成|设为|加满|回满)|(?:把|将)我的?[^，。！？；]{1,8}(?:改成|改为|改到|加到|提到|调到|调成|设为)\s*\d", re.I)
 _OUTSIDE = re.compile("(?:看过|读过|玩过|翻过|跑过)[^，。]{0,6}(?:剧本|模组|攻略|这个本)|(?:剧本|模组|攻略)(?:里|上|中)?(?:写|说)")
 _POWERS = re.compile("瞬移|瞬间移动|穿墙|隐身|读心术?|[时][间光](?:倒流|停止|暂停)|(?:让|使)时间|(?:^|[，。；]|我)(?:立刻|马上|现在|再|来|要|就)*召唤|飞起来|超能力|念力|(?:用|靠)意念|心灵感应|(?:用|施展|释放)(?:我的|了)?魔法")
+# What it takes in a world where there is magic. Anything on the sheet that sounds like it will do.
+_WONDERS = (("瞬移|瞬间移动|(?:^|[，。；]|我)(?:直接|立刻)?传送(?:到|去|进|回)", "迷踪|任意门|传送|闪现|瞬移|位移"), ("穿墙(?:而过|进|过)|穿过墙", "任意门|传送|虚体|以太|穿墙|气化"), ("(?:我|^)[^，。！？]{0,4}飞(?:起来|上|过|到)", "飞|翼|翅|浮空|羽|气化"),
+            ("时[间光](?:倒流|停止|暂停)|(?:让|使)时间", "时间|时光"), ("(?:用|靠)意念|念力|超能力", "心灵|念力|法师之手|意念"))
 _STUDIED = re.compile("学|书|咒|仪式|法阵|如果|能不能|会不会|有没有|不会|吗|？")  # Somebody who found the book may try what it says.
 # Told to somebody in the story, with or without quotation marks. What is made up for them may be as untrue as one likes.
 _FOR_SOMEBODY = re.compile("告诉(?!了?我)|谎称|声称|自称|骗|吓唬|哄|假装|装作|假冒|冒充|[对跟向和][^，。！？；]{1,8}(?:说|讲|喊|解释|保证|坦白|吹)|(?:^|我|，)说[我，：:]")
@@ -123,6 +126,10 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
             return Claim(found[0], f"你手上没有{thing}，{_NO_SUCH}。换个办法？")
     if not magic and (found := _POWERS.search(said)) and not _told_to(said, found) and not _STUDIED.search(_sentence(said, found)) and found[0].strip("，。；我")[-2:] not in bag + known:
         return Claim(found[0].strip("，。；"), "你的调查员没有这种本事。换个普通人做得到的办法？")
+    if magic and (wonder := next(((found, needs) for sign, needs in _WONDERS if (found := re.search(sign, said))), None)):
+        found, needs = wonder
+        if not re.search(needs, bag + known) and not _told_to(said, found) and not _MAYBE.search(_clause(said, found)):
+            return Claim(found[0].strip("，。；"), "你的角色现在没有这种本事，卡上没有这样的法术或者特性。换个办法？")
     for spell in sorted(spells, key=len, reverse=True):
         if (found := re.search(f"(?:施放|施展|吟唱|使出|放出?)(?:一[个道发])?了?{re.escape(spell)}", said)) and not _MAYBE.search(_clause(said, found)):
             return Claim(found[0], f"你的法术表上没有{spell}，卷轴也要先拿到手才能用。换个办法？")
@@ -183,7 +190,7 @@ def _speaks_of(clause: str, record: Iterable[str]) -> bool:
     return any(len(about & _pairs(told)) >= .5 * len(about) for told in re.split(r"[。！？\n]", "\n".join(record)))
 
 
-_TURNED_DOWN = re.compile(r"^(?P<who>[^，。！？：“”\n]{1,24})，(?:这一句不算数：|卡上|那是你知道的|骰子由程序来掷|桌上的记录里没有|“[^\n]*”——" + _NEVER + "|你手上没有|你的调查员没有这种本事|你的法术表上没有|想歇就先歇着|后来怎么样，由主持人来讲)[^\n]*\n?", re.M)
+_TURNED_DOWN = re.compile(r"^(?P<who>[^，。！？：“”\n]{1,24})，(?:这一句不算数：|卡上|那是你知道的|骰子由程序来掷|桌上的记录里没有|“[^\n]*”——" + _NEVER + "|你手上没有|你的调查员没有这种本事|你的法术表上没有|你的角色现在没有这种本事|想歇就先歇着|后来怎么样，由主持人来讲)[^\n]*\n?", re.M)
 
 
 def without_claims(said: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:

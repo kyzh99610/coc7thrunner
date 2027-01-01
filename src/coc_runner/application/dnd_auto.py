@@ -259,7 +259,7 @@ class DndAutoService:
                 turn = turns.root.get(hero.name) if turns else None
                 before = [one.text for one in now.log if one.kind == "deed" and one.who == hero.hero_id][-8:]
                 text = as_declaration(turn, before, asks=not all_ai(now)) if turn else ""
-                if not text or same_again(text, [*before[-3:], *taken]):
+                if not text or same_again(text, [*before[-6:], *taken]):
                     text = words.spare_deed(now, hero, taken)
                 taken.append(text)
                 if not still_on():
@@ -534,11 +534,11 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
     lines = []
     for one in told:
         text = cut(words.withhold(table, nothing_handed_over(_news(table, one, answer.results), has=has), allowed=open_words), 320) if answer else ""
-        if len(told) > 1:
+        if len(table.heroes) > 1:
             text = by_name(text, one.name)
         if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
             text = f"{text}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
-        lines.append(text or words.plain_result(one, len(table.log)))
+        lines.append(text or words.plain_result(one, len(table.log), goes_to=then.get("goes_to", "")))
     before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
     after = fresh(whole(answer.after), does="".join(one.does for one in told), before=before) if answer else ""
     if "goes_to" not in then:

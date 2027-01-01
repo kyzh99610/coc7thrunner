@@ -338,7 +338,7 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
     """The deed and what is said with it. ``before``: what this player has done lately, so that no saying becomes a refrain.
 
     ``asks``: there are people at the table, so wanting to go somewhere is a proposal and not yet a fact."""
-    text = cut(tidy(re.sub(r"\s+", " ", turn.does)), 200)
+    text = _without_refrain(cut(tidy(re.sub(r"\s+", " ", turn.does)), 200), before)
     text = re.sub("(?<=.)[，；。][^，；。“”：]*让(?:你|人)(?!们?(?:看|去|来|说|走))[^，；。“”：]*(?=[，；。：]|$)", "", text)  # The Keeper's own sentence, copied into what they do.
     text = re.sub("(?:，|。)?(?:然后|说完)就?去[^，。]{1,16}[。.]?$", "", text) if turn.goes_to.strip() and turn.goes_to.strip() not in text else text  # One place at a time.
     speech = cut(re.sub(r"\s+", " ", re.sub(r"[“”\"「」『』]", "", turn.says)).strip(), 120)
@@ -362,6 +362,18 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
     if asks:
         return f"{text}{'' if text.endswith('”') else '。'}这里弄完，要不要一起去{place}？"
     return f"{text}说完就去{place}。" if text.endswith("”") else f"{text}，然后去{place}。"
+
+
+def _without_refrain(text: str, before: Sequence[str]) -> str:
+    """Somebody who dabs at the bolt with a handkerchief every single round has a tic, not a character."""
+    def parts(of: str) -> list[str]:
+        return re.findall("(?:“[^”]*”?|[^，。；])+[，。；]?", of)
+    old = [[part for part in parts(re.sub("“[^”]*”?", "", one)) if len(plain_text(part)) >= 4] for one in before]
+    kept = [part for part in parts(text) if "“" in part or len(plain_text(part)) < 4 or sum(same_again(part, one) for one in old) < 2]
+    if len(kept) == len(parts(text)):
+        return text
+    left = "".join(kept).strip("，。； ")
+    return "" if len(plain_text(left)) < 4 else left if left.startswith(("我", "“")) else f"我{left}"
 
 
 def same_again(text: str, before: Iterable[str]) -> bool:
@@ -628,13 +640,15 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
     )
 
 
-def plain_result(one: Told, turn: int = 0) -> str:
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "") -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
     if one.roll and lays_hands_on(one.action.text):
         return f"{one.name}这一下没有得手。" if one.missed else f"{one.name}得手了，对方一时动弹不得。"
     if one.roll and not one.missed:
         return f"{one.name}做得很利落，不过这里没有带出新的东西。"
+    if goes_to and not one.roll:
+        return f"{one.name}动身往{goes_to}去。"
     return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
 
 

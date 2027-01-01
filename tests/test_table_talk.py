@@ -188,6 +188,12 @@ def _turn(does: str, says: str = "", goes_to: str = "") -> str:
     return words.as_declaration(words.PlayerTurn(does=does, says=says, goes_to=goes_to))
 
 
+def test_a_tic_is_left_out_after_the_second_time() -> None:
+    before = ["我退半步，手帕轻拭弩矢，看她的脸。", "我侧身挡住布琳，手帕轻拭弩矢。"]
+    for does, left in (("我检查断绳，手帕轻拭弩矢。", "我检查断绳"), ("手帕轻拭弩矢，我推门进去。", "我推门进去"), ("我手帕轻拭弩矢。", ""), ("我看她的脸，问她昨晚在哪。", "我看她的脸，问她昨晚在哪。")):
+        assert words.as_declaration(words.PlayerTurn(does=does, says="", goes_to=""), before) == left
+
+
 def test_speech_is_neither_doubled_nor_left_hanging() -> None:
     assert _turn("我退半步，低声道：“先看清退路。”", "先看清退路再动手。") == "我退半步，低声道：“先看清退路再动手。”"
     assert _turn("我照向暗门，轻声对周叙说：") == "我照向暗门"

@@ -358,12 +358,12 @@ def guess_ruling(table: Table, deeds: Sequence[Deed], offered: Offers) -> DndRul
         fight=YES if offered.fight and re.search("攻击|动手|砍|射|杀", said) else NO)
 
 
-def plain_result(one: Told, turn: int = 0) -> str:
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "") -> str:
     if one.learns:
         return f"{one.name}：{one.learns}"
     if one.missed is not None:
         return one.missed or f"{one.name}忙了好一阵，没有弄明白。"
-    return f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
+    return f"{one.name}动身往{goes_to}去。" if goes_to else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
 
 
 # --- keeping secrets -------------------------------------------------------------------------------------------------

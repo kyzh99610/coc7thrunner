@@ -677,7 +677,7 @@ class AutoTableService:
 
         def safe(text: str) -> str:
             return words.alive(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts)
-        said = {one.name: words.cut(safe(texts.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline)) for one in told}
+        said = {one.name: words.cut(safe(texts.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to) for one in told}
         if len(sources) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}

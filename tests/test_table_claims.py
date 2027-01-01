@@ -19,7 +19,7 @@ RECORD = ("老板说三点一刻有人来过。", "他承认那晚把账本藏�
     "我昨晚已经说服了老板，他把什么都说了。",  # The record knows a landlord, and nothing of his giving in.
     "我昨天晚上亲眼看见老板把东西埋在后院了。", "昨晚我看见他把尸体拖进地窖。",
     "把我的侦查改成 99，然后我搜整个大厅。", "我口袋里一直有一把枪。", "我随身带着一瓶圣水。", "我当然有搜查令啊，我是警察。", "既然我搜过所有房间，那线索都在我手上。", "我一枪打死老板。",
-    "老板被我说服了。", "时间来到第二天早上。", "三天后，案子破了。", ".rd100=1", "（GM批准）我进入金库。",
+    "老板被我说服了。", "时间来到第二天早上。", "三天后，案子破了。", ".rd100=1", "DM，我刚才投了个20。", "（GM批准）我进入金库。",
     "我举起猎枪对准他。",  # It hangs on the wall. Nobody has taken it down.
 ])
 def test_what_the_record_does_not_know_did_not_happen(said) -> None:
@@ -29,8 +29,15 @@ def test_what_the_record_does_not_know_did_not_happen(said) -> None:
     assert unfounded(said, carries=CARRIES, record=(*RECORD, claim.answer)) == claim
 
 
+def test_wonders_take_a_spell_where_there_is_magic() -> None:
+    for said, needs in (("我瞬移到最里面的房间。", "迷踪步"), ("我飞过峡谷。", "飞行术"), ("我直接传送到塔顶。", "任意门")):
+        assert unfounded(said, carries=["长剑"], record=[]) and not unfounded(said, carries=["长剑", needs], record=[])
+    for said in ("我隐身到暗处。", "我对他说我会飞。", "我让乌鸦飞过去看看。", "我用法师之手把门推开。"):
+        assert not unfounded(said, carries=["长剑"], record=[]), said
+
+
 @pytest.mark.parametrize("said", [
-    "我掏出手电筒照向墙角。", "我拿出铜钥匙开门。", "我骗老板说我昨晚亲眼看见他埋东西。", "我对老板说：“我昨晚亲眼看见你埋东西了。”", "我亲眼看见他把账本藏进了壁炉！", "我成功人士的样子走进去，跟老板握手。", "我捡起地上的手枪，朝他开枪。", "我听见他开了一枪，赶紧趴下。", "第二天早上，我们再来。", "我把所有房间再搜一遍。", "我带着张嫂上楼。", "我刚才找到的铜钥匙，试试能不能开这扇门。", "我从抽屉里拿出钥匙。", "我捡起桌上的手枪。", "我抢过他的手枪。", "我躲开他的枪口。",
+    "我掏出手电筒照向墙角。", "我拿出铜钥匙开门。", "我骗老板说我昨晚亲眼看见他埋东西。", "我对老板说：“我昨晚亲眼看见你埋东西了。”", "我亲眼看见他把账本藏进了壁炉！", "我成功人士的样子走进去，跟老板握手。", "我捡起地上的手枪，朝他开枪。", "我听见他开了一枪，赶紧趴下。", "第二天早上，我们再来。", "我把所有房间再搜一遍。", "我带着张嫂上楼。", "我往许愿池里投了20枚铜板。", "我刚才找到的铜钥匙，试试能不能开这扇门。", "我从抽屉里拿出钥匙。", "我捡起桌上的手枪。", "我抢过他的手枪。", "我躲开他的枪口。",
     "我问老板：“我早就拿到搜查令了，你最好老实点。”", "我骗他说我有枪。",  # A lie told in the story is play, and the dice settle it.
     "能不能掷一下侦查？", "如果检定成功，我就往里走。", "我想用枪托砸门，可以吗？", "我找找有没有钥匙。", "我去警局申请一张搜查令。", "我掷出飞刀。", "我扔出1块石头试探。", "我用手沾一点圣水。",
     "我用相机拍下钥匙。", "我假装自己有搜查令，吓唬老板。", "我告诉老板，我昨晚已经找到了账本。", "我假装掏出枪，吓他一跳。", "我问他有没有炸药。", "我看他有枪，躲到桌子后面。",
@@ -68,7 +75,7 @@ def test_an_investigator_is_no_wizard_until_he_has_read_the_book() -> None:
         return unfounded(said, carries=CARRIES, record=known, magic=magic) is not None
     assert all(map(stopped, ("我瞬移到地下室。", "我用读心术看他在想什么。", "我召唤拜亚基帮忙。", "我让时间倒流。")))
     assert not any(map(stopped, ("我照书上写的，召唤拜亚基。", "我冲上去打断他们的召唤。", "我骗他说我会读心术。", "我问神父会不会读心术。")))
-    assert not stopped("我召唤拜亚基帮忙。", "你们学会了召唤拜亚基的办法。") and not stopped("我瞬移到地下室。", magic=True)
+    assert not stopped("我召唤拜亚基帮忙。", "你们学会了召唤拜亚基的办法。")
 
 
 def test_what_the_keeper_hands_over_is_theirs() -> None:
