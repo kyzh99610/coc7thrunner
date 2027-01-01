@@ -231,7 +231,8 @@ def test_nobody_else_plays_whoever_is_not_here(app) -> None:
     ("带老陈回旅馆", True, False), ("我和老陈一起去码头", True, False), ("我把老陈押回警局", True, False), ("我扶着老陈往外走", True, False),
     ("我不想带上老陈", False, False), ("别叫上老陈", False, False), ("我和老陈聊聊", False, False), ("我叫老陈把门打开", False, False),
     ("老陈，跟我说说那天的事", False, False), ("我跟着老陈的脚印走", False, False), ("我让老陈留在这里等我们", False, True), ("“老陈，你别跟来。”", False, True),
-    ("我带着阿宁和老陈往前走", True, False), ("我看了看老陈，回去拿包", False, False)])
+    ("我带着阿宁和老陈往前走", True, False), ("我看了看老陈，回去拿包", False, False),
+    ("老陈和我们是老相识", False, False), ("老陈带我们去灯塔", True, False), ("“老陈，你陪我们一块儿去！”", True, False), ("老陈跟我们要钱", False, False)])
 def test_somebody_is_asked_along_or_told_to_stay(text, comes, stays) -> None:
     assert (asked_along(text, "老陈"), sent_away(text, "老陈")) == (comes, stays)
 
