@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
-from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, plain_facts, straight
+from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, offer, plain_facts, spoken_of, straight
+from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
 from coc_runner.dnd.rules import SKILLS
@@ -259,6 +260,7 @@ def company(table: Table, said: Iterable[str]) -> list[str]:
 
 
 _CALLED = re.compile("(?:问|打听|请教|说服|劝|求)(?:了|问|一下)?(?:那个|这个|那位|这位)?([^，。：:“”？?、我你他她]{2,6}?)(?:[，：:“]|能不能|是不是|有没有|要不要)")
+_IN_WORDS = re.compile("[问聊说谈劝哄骗求]|打听|商量|开口|安慰|道别|告诉|答应")
 _ASKS_ON = re.compile("[问劝求说][他她：:，“]")
 _ABOUT = re.compile("(?:打听|关于|有关|提起|说起|谈起|聊聊|[见找]过|认识|知道)[^，。：:“”？?]{0,4}$")
 
@@ -268,10 +270,10 @@ def _is_here(table: Table, who: Person) -> bool:
     begins = max((at for at, one in enumerate(table.log) if one.kind == "scene"), default=0)
     told = "\n".join(one.text for one in table.log[begins:] if one.kind in {"say", "scene"})
     trade = re.match("[^，。\\d]{2,6}(?<!岁)(?=[，。])", who.about)
-    called = "|".join(re.escape(part) for part in dict.fromkeys((who.name, who.name.split("·")[0], *([trade[0]] if trade else []))))
+    called = "|".join([*(f"{re.escape(part)}(?!的)" for part in dict.fromkeys((who.name, who.name.split("·")[0]))), *([re.escape(trade[0])] if trade else [])])
     return (who.name in (table.auto.along if table.auto else [])
-            or bool(re.search(f"(?:^|[。！？，；\n])[^。！？，；：\n]{{0,6}}?(?:{called})(?!的)", f"{table.scene.read_aloud}\n{table.scene.notes}"))
-            or bool(re.search(f"(?:{called})(?!的)[^。！？\n“”「」]{{0,30}}[“「]", told)))
+            or bool(re.search(f"(?:^|[。！？，；\\n])[^。！？，；：\\n]{{0,8}}?(?:{called})", f"{table.scene.read_aloud}\n{table.scene.notes}"))
+            or bool(re.search(f"(?:{called})[^。！？\\n“”「」]{{0,30}}[“「]", told)))
 
 
 def asks_somebody(table: Table, text: str) -> str:
@@ -285,8 +287,9 @@ def asks_somebody(table: Table, text: str) -> str:
     if called := _CALLED.search(text):  # “the miller”, when the adventure says that somebody is the miller
         if who := next((one.name for one in here if called[1] in one.about[:40]), ""):
             return who
-    if crowd := some_people(text):
-        return crowd
+    if crowd := some_people(text):  # “the guest in the long coat”: the adventure knows one in a long coat
+        looks = crowd.split("的")[0] if "的" in crowd else ""
+        return next((one.name for one in here if looks and has_to_do(looks, re.split("[。\\n]", one.about)[0])), crowd)
     lately = "".join(one.text for one in table.log[-6:] if one.kind in {"say", "scene", "deed"}) if _ASKS_ON.search(text) else ""
     return max(((lately.rfind(part), one.name) for one in here for part in (one.name, one.name.split("·")[0]) if part in lately), default=(0, ""))[1]
 
@@ -294,6 +297,12 @@ def asks_somebody(table: Table, text: str) -> str:
 def only_asks(table: Table, text: str) -> bool:
     """A civil question. Nobody rolls dice to be told the time."""
     return bool(asks_somebody(table, text)) and not talks_round(text)
+
+
+def by_talking(table: Table, check: SceneCheck, who: str) -> bool:
+    """What somebody tells, or what shows while they talk: a question may lead to it, and to nothing that lies in a drawer or is up to somebody else."""
+    meant = [one.name for one in table.adventure.people if any(part in check.when for part in (one.name, one.name.split("·")[0]))]
+    return (not meant or who in meant) and (check.what in {"persuasion", "deception", "intimidation", "performance", "insight"} or bool(_IN_WORDS.search(check.when)))
 
 
 def can_say(table: Table, said: str, name: str) -> list[str]:
@@ -309,12 +318,17 @@ def can_say(table: Table, said: str, name: str) -> list[str]:
     return [*([LEAD.format(place)] if score >= 2 and not any(f"去{place}看看" in one for one in told[-12:]) else []), *lines]
 
 
-def _people(table: Table, said: str, says: Mapping[str, Sequence[str]] = MappingProxyType({})) -> list[dict[str, Any]]:
+def _people(table: Table, said: str, says: Mapping[str, Mapping[str, Any]] = MappingProxyType({})) -> list[dict[str, Any]]:
     words = " ".join((table.scene.title, table.scene.read_aloud, table.scene.notes, said, *(one.text for one in table.log[-10:] if one.kind in {"say", "deed"})))
     along = table.auto.along if table.auto else []
     near = sorted((one for one in table.adventure.people if one.name in along or any(part and part in words for part in (one.name, one.name.split("·")[0]))),
                   key=lambda one: (one.name not in says, one.name not in along))
-    return [{"name": one.name, "about": cut(one.about, 260), **({"walks_with_them": "是"} if one.name in along else {}), **({"can_say": list(says[one.name])} if says.get(one.name) else {})} for one in near[:4]]
+    return [{"name": one.name, "about": cut(one.about, 260), **({"walks_with_them": "是"} if one.name in along else {}), **says.get(one.name, {})} for one in near[:4]]
+
+
+def mentioned(table: Table, *said: str) -> dict[str, str]:
+    """Only for whoever asks: a daughter who is hiding is not put in the picture unasked."""
+    return spoken_of("".join(text for text in said if asks_somebody(table, text)), ((one.name, one.about) for one in table.adventure.people))
 
 
 def _place(table: Table) -> dict[str, Any]:
@@ -369,9 +383,9 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
     called = {hero.hero_id: hero.name for hero in table.heroes}
     names = list(dict.fromkeys(called[deed.hero_id] for deed in deeds))
     public = not any(deed.private for deed in deeds)
-    says = {name: can_say(table, deed.text, name) for deed in deeds if (name := asks_somebody(table, deed.text))}
+    says = {name: offer(can_say(table, deed.text, name), deed.text, name) for deed in deeds if (name := asks_somebody(table, deed.text))}
     context = {
-        "place": _place(table), "people": _people(table, "".join(deed.text for deed in deeds), says),
+        "place": _place(table), "people": _people(table, "".join(deed.text for deed in deeds), says), **({"spoken_of": found} if (found := mentioned(table, *(deed.text for deed in deeds))) else {}),
         "can_be_found": [{"title": title, "roll": "不用掷" if one.sure else check_name(one.what), "text": cut(one.passed, 200)} for title, one in offered.checks.items()][:8],
         "ways": _ways(table, offered),
         "foes": _foes(table, offered), **({"fight_note": cut(table.scene.fight_note, 300)} if offered.fight and table.scene.fight_note else {}),
@@ -418,9 +432,9 @@ def answers(table: Table, told: Sequence[Told]) -> dict[str, list[str]]:
 
 def telling_context(table: Table, told: Sequence[Told], *, then: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     mine = answers(table, told)
-    says = {asks_somebody(table, one.does): mine[one.name] for one in told if one.name in mine}
+    says = {name: offer(mine[one.name], one.does, name) for one in told if one.name in mine and (name := asks_somebody(table, one.does))}
     context = {
-        "place": _place(table), "people": _people(table, "".join(one.does for one in told), says), "ways": _ways(table, offers(table)), "recently": plain_facts(_recently(table, [one.hero_id for one in told], 5)),
+        "place": _place(table), "people": _people(table, "".join(one.does for one in told), says), **({"spoken_of": found} if (found := mentioned(table, *(one.does for one in told))) else {}), "ways": _ways(table, offers(table)), "recently": plain_facts(_recently(table, [one.hero_id for one in told], 5)),
         "actions": [{"who": one.name, "does": for_model(cut(one.does, 300)), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),
                      **({"goes_wrong": cut(one.missed, 200)} if one.missed else {})} for one in told],
         **({"then": dict(then)} if then else {}),
@@ -449,11 +463,11 @@ def guess_ruling(table: Table, deeds: Sequence[Deed], offered: Offers) -> DndRul
         fight=YES if offered.fight and re.search("攻击|动手|砍|射|杀", said) else NO)
 
 
-def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", says: Sequence[str] = ()) -> str:
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", says: Sequence[str] = (), knows: Mapping[str, str] = MappingProxyType({})) -> str:
     if one.learns:
         return f"{one.name}：{one.learns}"
     if hears and not one.missed:
-        return straight(hears, says, turn, asked=one.does, refuses=one.failed, warmer=bool(one.roll))
+        return straight(hears, says, turn, asked=one.does, refuses=one.failed, warmer=bool(one.roll), knows=knows)
     if one.missed is not None:
         return one.missed or f"{one.name}忙了好一阵，没有弄明白。"
     return f"{one.name}动身往{goes_to}去。" if goes_to else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
@@ -461,16 +475,27 @@ def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = ""
 
 # --- keeping secrets -------------------------------------------------------------------------------------------------
 
+_COMMON = {name for name, one in BESTIARY.items() if one.sort in {"类人", "野兽"} and not re.search("狗头人|人鱼|哥布林|精灵|兽人|地精|豺狼人|蜥蜴人|灰矮人", name)}
+_SPOILS = re.compile("|".join([*map(re.escape, sorted(set(BESTIARY) - _COMMON, key=len, reverse=True)), "龙(?!裔|头|卷)", "蛋(?!糕|液)", "恶魔", "魔鬼", "巫妖", "巨人", "鬼魂"]))
+
+
+def _spoilers(table: Table, secret: str, fair: str) -> set[str]:
+    """“Something in the box stirs, like a dragon's egg”: one word is enough to give a story away. Whatever waits in this very place may be called by its name."""
+    fair += "".join([*(group.kind for group in table.scene.foes), *(foe.name for foe in table.foes), *(hero.people for hero in table.heroes)])
+    return {word for word in _SPOILS.findall(secret) if word not in fair}
+
+
 def withhold(table: Table, text: str, *, allowed: Iterable[str]) -> str:
     """Drop every sentence that gives away what nobody at the table has earned. Nobody reads this text before the players do."""
     story: Adventure = table.adventure
-    fair = runs(*allowed, story.hook, *(one.text for one in table.log if one.only is None), *(scene.read_aloud for scene in story.scenes if scene.scene_id in table.visited),
-                *(one.passed for scene in story.scenes for one in scene.checks if one.check_id in table.done_checks), *(line for one in story.people for line in (one.name, *one.tells)),
-                *(one.title for one in story.scenes), size=_TELLTALE)
-    secret = runs(story.notes, *(scene.notes for scene in story.scenes), *(scene.fight_note for scene in story.scenes), *(one.about for one in story.people),
-                  *(scene.read_aloud for scene in story.scenes if scene.scene_id not in table.visited), *(one.text for one in story.endings),
-                  *(part for scene in story.scenes for one in scene.checks if one.check_id not in table.done_checks for part in (one.passed, one.failed)), size=_TELLTALE) - fair
-    return mended(part for part in sentences(without_slips(text)) if not runs(part, size=_TELLTALE) & secret)
+    fair = [*allowed, story.hook, *(one.text for one in table.log if one.only is None), *(scene.read_aloud for scene in story.scenes if scene.scene_id in table.visited),
+            *(one.passed for scene in story.scenes for one in scene.checks if one.check_id in table.done_checks), *(line for one in story.people for line in (one.name, *one.tells)),
+            *(one.title for one in story.scenes)]
+    hidden = [story.notes, *(scene.notes for scene in story.scenes), *(scene.fight_note for scene in story.scenes), *(one.about for one in story.people),
+              *(scene.read_aloud for scene in story.scenes if scene.scene_id not in table.visited), *(one.text for one in story.endings),
+              *(part for scene in story.scenes for one in scene.checks if one.check_id not in table.done_checks for part in (one.passed, one.failed))]
+    secret, spoilers = runs(*hidden, size=_TELLTALE) - runs(*fair, size=_TELLTALE), _spoilers(table, "\n".join(hidden), "\n".join(fair))
+    return mended(part for part in sentences(without_slips(text)) if not runs(part, size=_TELLTALE) & secret and not spoilers & set(_SPOILS.findall(part)))
 
 
 __all__ = ["DndRuling", "DndTelling", "HARD", "HeroRuling", "NO_ROLL", "Offers", "Person", "RESTS", "Result", "RoundTold", "Told", "YES", "all_ai"]

@@ -11,9 +11,10 @@ import coc_runner
 from coc_runner.application import auto_table_words as words
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.straight_answers import (
-    LEAD, dodges, fitting, lately, pictures, plain_facts, said_before, straight, without_old_pictures,
+    LEAD, dodges, fitting, lately, no_shrugs, offer, pictures, plain_facts, said_before, spoken_of, straight, without_old_pictures,
 )
 from coc_runner.dnd.adventures import built_in
+from coc_runner.domain.company import asked_along
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_examples import (
     build_blackout_clinic_scenario, build_fog_harbor_bells_scenario, build_midnight_archive_scenario, build_whispering_guesthouse_scenario,
@@ -31,14 +32,15 @@ def test_the_line_that_fits_the_question_comes_first_and_only_once() -> None:
 
 
 @pytest.mark.parametrize("text", [
-    "老板娘眼神躲闪，不肯接话。", "老板娘沉默了一会儿，没有回答林舟的问题。", "老板娘叹了口气：“有些事还是不知道为好。”", "老板娘压低声音：“别问了……小心点。”", "老板娘避开他的目光，似乎不愿多谈。"])
+    "老板娘眼神躲闪，不肯接话。", "老板娘沉默了一会儿，没有回答林舟的问题。", "老板娘叹了口气：“有些事还是不知道为好。”", "老板娘压低声音：“别问了……小心点。”", "老板娘避开他的目光，似乎不愿多谈。", "老板娘结结巴巴，答不出钥匙在哪儿。",
+    "客人裹紧大衣，没有回应他的问题。", "老板娘左耳空空，神情冷淡。"])
 def test_averted_eyes_are_no_answer(text: str) -> None:
     assert dodges(text, _COOK)
 
 
 @pytest.mark.parametrize("text", [
     "老板娘擦着杯子：“昨晚十点多，后门停过一辆没开灯的卡车。”", "老板娘眼神有些躲闪：“钥匙就挂在锅炉房门后头，谁都能拿。”", "老板娘说昨晚十点多有辆没开灯的卡车停在后门，别的她没留意。",
-    "老板娘点点头，把钥匙推了过来。", "老板娘摇头：“这个月没人来订过包间。”"])
+    "老板娘点点头，把钥匙推了过来。", "老板娘头也不抬：“十一岁。”", "老板娘摇头：“这个月没人来订过包间。”"])
 def test_a_plain_word_is_an_answer_whatever_face_goes_with_it(text: str) -> None:
     assert not dodges(text, _COOK)
 
@@ -48,6 +50,34 @@ def test_what_the_module_says_for_them_answers_the_question_or_says_that_it_does
     assert straight("厨子", [_COOK[2]], 0, asked="你认识画像上的人吗？") == f"厨子想了想：“这个我答不上来。要说别的，{_COOK[2]}”"
     assert straight("厨子", [LEAD.format("码头")], 0, asked="画像上是谁？", warmer=True) == "厨子的口气松动了：“这我说不准，你们去码头看看，兴许有用。”"
     assert "不知道" in straight("厨子", [], 0) and "不想谈" in straight("厨子", _COOK, 0, refuses=True)
+
+
+def test_a_daughter_has_the_name_the_story_gives_her() -> None:
+    people = [("阿蛮", "老板娘的女儿，十一岁。\n想要：一只猫。"), ("阿九", "车夫，其实是老板娘的儿子。"), ("老板娘", "店主，话多。")]
+    assert spoken_of("我问老板娘：你女儿叫什么？", people) == {"阿蛮": "老板娘的女儿"}
+    assert straight("老板娘", ["汤还热着。"], 0, asked="你女儿叫什么？", knows={"阿蛮": "老板娘的女儿"}) == "老板娘想了想：“叫阿蛮。”"
+    assert not dodges("老板娘说：“阿蛮。”", ["阿蛮"]) and dodges("老板娘说：“嗯。”", ["阿蛮"])
+    assert spoken_of("我问老板娘：你有儿子吗？", people) == {} == spoken_of("我问老板娘：这雪下几天了？", people)
+
+
+def test_a_line_that_answers_something_else_is_only_added() -> None:
+    assert offer(_COOK, "昨晚你在哪里，锅炉房吗？", "厨子") == {"can_say": _COOK}
+    assert offer(_COOK[2:], "昨晚有人来过吗？", "厨子") == {"by_the_way": _COOK[2]} and offer([], "昨晚有人来过吗？", "厨子") == {}
+
+
+def test_thirteen_is_said_once() -> None:
+    assert _clean("老板娘点着墙角：“十三。”楼上有扇门响了。", "“十三。”她说。") == "楼上有扇门响了。"
+    assert _clean("“十三。”她说。楼上有扇门响了。", "“十三。”她说。") == "楼上有扇门响了。"
+    assert _clean("老板娘点点头：“是的。”", "“是的。”她说。") == "老板娘点点头：“是的。”"
+
+
+def test_following_somebody_is_not_asking_them_along() -> None:
+    assert not asked_along("我问护卫：你跟着贝尔纳多久了？", "贝尔纳") and asked_along("我们带着贝尔纳去厨房。", "贝尔纳")
+
+
+def test_a_round_does_not_end_on_somebody_keeping_quiet() -> None:
+    assert no_shrugs("老板娘语塞，没再提屋里冷的事。楼上有扇门响了一下。") == "楼上有扇门响了一下。"
+    assert no_shrugs("老板娘别开脸，喊道：“着火了！”") == "老板娘别开脸，喊道：“着火了！”"
 
 
 # --- the same picture again --------------------------------------------------------------------------------------------
@@ -79,6 +109,10 @@ def test_eyes_that_wander_say_nothing_and_neither_does_the_sentence_told_before(
     again = "小姑娘扑进林舟怀里，递给他一只冰凉的旧手镯，哭着说爸爸答应过来接她。桌下还有一只鞋。"
     assert _clean(again, told, does="我抱住小姑娘，接过手镯。") == "桌下还有一只鞋。"
     assert "旧手镯" in _clean(again, told, does="我让她再说一遍。")
+
+
+def test_nobody_looks_at_himself() -> None:
+    assert words.by_name("他不敢看林舟，手指在戒指上乱动。", "林舟", hears="商人") == "商人不敢看林舟，手指在戒指上乱动。" == words.by_name("林舟不敢看林舟，手指在戒指上乱动。", "林舟", hears="商人")
 
 
 def test_a_model_is_not_shown_its_own_candles() -> None:

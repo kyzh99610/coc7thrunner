@@ -4,13 +4,15 @@ A small model that has nothing to tell lets people avert their eyes instead. So 
 what it writes is looked at once more, and pictures it has used a moment ago are taken out again."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import re
+from types import MappingProxyType
+from typing import Any
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences
 
 _ASIDE = re.compile("什么|怎么|怎样|为什么|哪[里儿个些]?|谁|多少|几[个年次天]|有没有|是不是|能不能|知不知道|知道|听说|最近|平时|这里|那里|这儿|这个|那个|你们?|您|我们?|他们?|她们?|问|说|告诉|打听|接着|又|再|一遍|先生|小姐|太太|博士|警探")
-_SHUTS = re.compile("躲闪|闪[烁躲避]|回避|避而不答|避开|(?:没有?|不|未)(?:再|马上|立刻|直接|做)?(?:回答|作答|应声|接话|开口|理会|多说|多言|多谈|多做解释|解释)|不[愿肯](?:再)?(?:多)?(?:说|谈|言|透露|回答|开口)?|沉默|一言不发|咽了回去|欲言又止|含糊|支吾|岔开|闭口|闭上嘴|移开|别开|摇头不语")
+_SHUTS = re.compile("躲闪|闪[烁躲避]|回避|避而不答|避开|(?:没有?|不|未)(?:再|马上|立刻|直接|做)?(?:回答|回应|作答|应声|应答|搭理|搭话|理睬|接话|接茬|开口|理会|多说|多言|多谈|多做解释|解释)|不[愿肯](?:再)?(?:多)?(?:说|谈|言|透露|回答|开口)?|沉默|一言不发|咽了回去|欲言又止|含糊|支吾|岔开|闭口|闭上嘴|移开|别开|摇头不语|语塞|答不(?:出|上来)|说不出(?:话|个所以然)|没(?:有)?再提|不再理")
 _SAYS_LITTLE = re.compile("不该问|别(?:再)?(?:问|打听|盯|看|碰|管|提)|不(?:能|便|方便|好)(?:多|告诉|说|透露)|无可奉告|以后(?:就|会)知道|知道(?:太多|了)?(?:对你)?(?:没好处|不好)|不知道为好|重要的是|只是代号|说来话长|什么都(?:没|不)|与你们?无关|不关你|一言难尽|有些(?:事|东西|话)|小心|当心|嘘|安静|让人害怕|(?:很|挺|非常)安全|一切都?好")
 
 
@@ -20,7 +22,7 @@ def _about(text: str) -> set[str]:
 
 def told_already(line: str, told: Iterable[str]) -> bool:
     mine = runs(line, size=2)
-    return any(len(mine & runs(one, size=2)) >= .6 * len(mine) for one in told)
+    return any(len(mine & runs(one, size=2)) >= .5 * len(mine) for one in told)
 
 
 def fitting(lines: Sequence[str], asked: str, *, told: Sequence[str] = (), most: int = 3) -> list[str]:
@@ -37,17 +39,31 @@ def has_to_do(asked: str, *texts: str, but: Iterable[str] = ()) -> int:
     return len(_about(asked) & _about("，".join(texts)))
 
 
+def offer(lines: Sequence[str], asked: str, name: str) -> dict[str, Any]:
+    """For the model: lines that answer, or a line to add once the question has been answered. Shown the second kind as the first, it reads them out instead of an answer."""
+    if not lines:
+        return {}
+    fits = lines[0].startswith(LEAD[:5]) or has_to_do(asked, lines[0], but=(name, name.split("·")[0]))
+    return {"can_say": list(lines)} if fits else {"by_the_way": lines[0]}
+
+
 LEAD = "这我说不准，你们去{}看看，兴许有用。"
 _DONT_KNOW = ("{}摇摇头：“这个我真不知道。”", "{}想了想：“这我答不上来。”", "{}摊开手：“这事我没留意过。”")
 _NOT_TO_YOU = ("{}板起脸：“这事我不想谈。”", "{}摆摆手：“你们问别人去吧。”", "{}把话截住：“到此为止。”")
 
 
-def straight(who: str, lines: Sequence[str], turn: int, *, asked: str = "", refuses: bool = False, warmer: bool = False) -> str:
-    """What the one who was asked says when the model found nothing: something true, or a plain no."""
+def straight(who: str, lines: Sequence[str], turn: int, *, asked: str = "", refuses: bool = False, warmer: bool = False, knows: Mapping[str, str] = MappingProxyType({})) -> str:
+    """What the one who was asked says when the model found nothing: something true, or a plain no. ``knows``: who the people they were asked about are."""
+    if len(knows) == 1 and not refuses and re.search("叫什么|名字|是谁|哪位|怎么称呼", asked):
+        return f"{who}想了想：“叫{next(iter(knows))}。”"
     if refuses or not lines:
         return (_NOT_TO_YOU if refuses else _DONT_KNOW)[turn % 3].format(who)
     answers = lines[0].startswith(LEAD[:5]) or has_to_do(asked, lines[0], but=(who,))
     return f"{who}{'的口气松动了' if warmer else '想了想'}：“{'' if answers else '这个我答不上来。要说别的，'}{lines[0]}”"
+
+
+_A_FIGURE = re.compile("[零一两二三四五六七八九十百千半\\d]+(?:个|年|天|点|次|岁|位|人|枚|块|里|条|只|间|层|号|月|日)")
+_LETS_OUT = re.compile("[说答讲提问]|告诉|点[点了]?[点头]|摇[摇了]?头|承认|报出|表示|抱怨|嘟囔|嘀咕|念叨|[指递推拿掏翻让松放开给带领写画交]|[叫称]")
 
 
 def dodges(text: str, can_say: Sequence[str] = ()) -> bool:
@@ -57,8 +73,26 @@ def dodges(text: str, can_say: Sequence[str] = ()) -> bool:
         return False
     if quoted:
         meant = [part for part in re.split("[，。！？；…—、,.!?]+", "。".join(quoted)) if part.strip() and not _SAYS_LITTLE.search(part)]
-        return sum(map(len, meant)) < 7
-    return bool(_SHUTS.search(text))
+        return sum(map(len, meant)) < 7 and not any(_A_FIGURE.search(part) for part in meant)
+    return bool(_SHUTS.search(text)) or not _LETS_OUT.search(text)
+
+
+def no_shrugs(text: str) -> str:
+    """The closing words of a round are no place to say once more that somebody kept quiet."""
+    return "".join(one for one in sentences(text) if "“" in one or not _SHUTS.search(one))
+
+
+_KIN = re.compile("女儿|儿子|孩子|弟弟|妹妹|哥哥|姐姐|丈夫|妻子|老婆|太太|爷爷|奶奶|祖父|祖母|外公|外婆|父亲|母亲|爸|妈|爹|舅舅|叔叔|姑姑|徒弟|学徒|师傅|老板|东家|雇主|护卫|保镖|管家|司机|秘书|助手|搭档")
+
+
+def spoken_of(asked: str, people: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Who “your daughter” is, as the story has it. Left to itself, a model gives her another name."""
+    words, found = set(_KIN.findall(asked)), {}
+    for name, about in people:
+        whose = next((part for part in re.split("[，、]", re.split("[。；\n]", about)[0]) if any(re.search(f"{word}(?![的娘])", part) for word in words)), "")
+        if whose and name not in asked and not re.search("其实|瞒着|真实|假扮|冒充", whose):
+            found[name] = whose[:30]
+    return dict(list(found.items())[:3])
 
 
 # --- pictures that have been used ------------------------------------------------------------------------------------
@@ -69,10 +103,14 @@ _PICTURES = {
     "light": "烛[光火]|灯光|灯火|光线|昏暗|月光|阴影|影子|火光|摇曳", "noise": "声响|低语|嘶吼|拖[拽行]|脚步声|轰鸣|老歌|留声机|翻书声|走调|哄笑|水声|水流声|回荡",
     "threat": "逼近|(?:什么|有)东西|越来越近|蠢蠢欲动|蠕动|爬[来行向]",
 }
+_QUOTE = re.compile("[“「]([^“”「」]+)[”」]")
 _PICTURE = {name: re.compile(words) for name, words in _PICTURES.items()}
 _HE = re.compile("^(?:他|她|对方)(?!们)")
 _SHIFTY = re.compile("(?:眼神|目光|视线|眼睛|神色)[^，。“”]{0,8}(?:躲闪|闪[烁躲避]|游移|飘忽|回避|不定|躲开|移开)|(?:避开|躲开)[^，。“”]{0,8}(?:目光|视线|眼睛)|欲言又止"
                      "|(?:似乎|显然|好像|仿佛)?不[想愿][^，。“”]{0,3}多(?:说|谈|言|讲|提)|支支?吾吾|含糊其[辞词]")
+_NOT_SHIFTY = re.compile("(?:并?没有?|不再|毫不|不)(?:躲闪|回避|闪躲|含糊)[，、]?")  # The model has been told not to, and says that it does not.
+_SHE_SAID = re.compile("[^，。“”]{0,8}[说道喊吼][道着]?。")  # What was said has gone.
+_YES_OR_NO = re.compile("(?:不|是|对|没有?|有|好|行|可以|谢谢|当然|不行|不知道|我|的|了|吧)+")
 _ONCE_MORE = re.compile("再(?:看|读|念|听|说|讲|问)|重(?:新|复|读|看)|又(?:看|读|问)|刚才(?:说|讲|写)|一遍")
 _LIKE = re.compile("仿佛|好像|似乎|像(?:是)?|就像|宛如")
 _NOTHING_THERE = re.compile("(?:没有?|并未|未)(?:再)?(?:发现|找到|看[见到出]|听[见到出]|别的|异[常样])|什么(?:也|都)没|空(?:的|无一)|不在")
@@ -118,6 +156,7 @@ def without_old_pictures(text: str, *, used: set[str], names: Iterable[str] = ()
     """Leave out the clauses that only paint what has been painted a moment ago, or say once more what was ``told``.
 
     ``keep``: what has to stay. ``does``: what the players are after just now. ``names``: whoever a clause may be about."""
+    text = _NOT_SHIFTY.sub("", text)
     told, names, wanted, looked = list(told), sorted(names, key=len, reverse=True), runs(keep, size=2), pictures(does + keep)
     used, before, kept = used - looked, runs(*told, size=3), []
     each, again = [runs(one, size=2) for one in told], bool(_ONCE_MORE.search(does))
@@ -126,14 +165,20 @@ def without_old_pictures(text: str, *, used: set[str], names: Iterable[str] = ()
     def heard(sentence: str) -> bool:
         mine = runs(sentence, size=2)
         return len(mine) >= 12 and not again and "“" not in sentence and len(mine & wanted) < .4 * len(mine) and any(len(mine & one) >= .7 * len(mine) for one in each)
+    words = {plain_text(one) for text_ in told for one in _QUOTE.findall(text_)}
+
+    def parroted(sentence: str) -> bool:
+        """“Thirteen,” she says, for the fourth time."""
+        quoted = [plain_text(one) for one in _QUOTE.findall(sentence)]
+        return bool(quoted) and not again and all(len(one) <= 8 and one in words and not _YES_OR_NO.fullmatch(one) for one in quoted)
     for sentence in sentences(text):
-        if heard(sentence):
+        if heard(sentence) or parroted(sentence) or _SHE_SAID.fullmatch(sentence.strip()) and not (kept and kept[-1].rstrip().endswith("”")):
             continue
         made, who, cut_off = "", "", False
         for piece in _pieces(sentence):
-            mine, seen, sense = runs(piece, size=2), pictures(piece), runs(piece, size=3)
+            mine, seen, sense = runs(piece, size=2), pictures(piece), runs(re.sub("^(?:随后|接着|然后|这时|说完)，?", "", piece), size=3)
             matters = "“" in piece or "：" in piece or _NOTHING_THERE.search(piece) or len(mine & theirs) >= .4 * max(len(mine), 1)
-            if not matters and (seen and seen <= used or len(sense) >= 6 and len(sense & before) >= .85 * len(sense) or cut_off and _LIKE.match(piece)) or (
+            if not matters and (seen and seen <= used or len(sense) >= 6 and len(sense & before) >= .8 * len(sense) or cut_off and _LIKE.match(piece)) or (
                     "“" not in piece and "eyes" not in looked and _SHIFTY.search(piece) and len(mine & wanted) < .4 * max(len(mine), 1)):
                 who, cut_off = next((name for name in names if piece.startswith(name)), he[0] if (he := _HE.match(piece)) else who), True
                 continue

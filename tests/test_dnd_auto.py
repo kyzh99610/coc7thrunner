@@ -10,14 +10,14 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind
-from coc_runner.application.dnd_auto import DndAutoService, _knack, next_step
+from coc_runner.application.dnd_auto import DndAutoService, _knack, _sound, next_step
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.config import Settings
 from coc_runner.dnd import tactics
 from coc_runner.dnd.adventures import built_in
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.cards import ready_made
-from coc_runner.dnd.models import Adventure, Ending, Exit, Reward, Scene, SceneCheck, Sitting, Table
+from coc_runner.dnd.models import Adventure, Deed, Ending, Exit, Reward, Scene, SceneCheck, Sitting, Table
 from coc_runner.dnd.play import Play
 from coc_runner.dnd.service import DndService
 from coc_runner.main import create_app
@@ -454,8 +454,12 @@ def test_whoever_is_asked_has_an_answer_and_only_if_they_are_there(tables) -> No
     assert words.asks_somebody(table, "我问伊芙琳：昨晚大门是谁闩的？") == words.asks_somebody(table, "我问老板娘，昨晚有谁出去过？") == "伊芙琳"
     assert words.asks_somebody(table, "我打听薄霜的事。") == words.asks_somebody(table, "我看看壁炉。") == ""
     assert words.asks_somebody(table, "我问贝尔纳：伊芙琳昨晚在哪儿？") == "贝尔纳"
+    assert words.asks_somebody(table, "我问裹大衣的客人：你从哪儿来？") == "第十三位客人" and words.asks_somebody(table, "我问大堂里的客人：睡得好吗？") == "大堂里的客人"
     assert words.only_asks(table, "我问伊芙琳：雪什么时候停？") and not words.only_asks(table, "我骗伊芙琳说我是税务官，问她要账本。")
     assert words.can_say(table, "我问霍克：路上有什么怪事？", "霍克")[0].startswith("路上连着三个晚上")
+    chest = next(one for one in table.scene.checks if not words.by_talking(table, one, "伊芙琳"))
+    ruled = _sound(table, [Deed(hero_id=hero, text="我问伊芙琳：昨晚谁守夜？")], words.offers(table), words.DndRuling(rulings={table.heroes[0].name: words.HeroRuling(finds=chest.when)}))
+    assert ruled.rulings[table.heroes[0].name].finds == "", "a question is not answered by a look into the chest"
     model = StandIn(2, says=lambda key, context: "" if key == "after" else "伊芙琳眼神躲闪，不肯接话。", picks=lambda key, choices: {"finds": "", "roll": "洞悉", "goes_to": "", "fight": "否", "gives": "", "rest": "不休息", "ending": ""}.get(key))
     now = _asks(tables, auto, table_id, hero, "我问伊芙琳：昨晚数人头，数到几个？", model)
     assert now.log[-1].text == "伊芙琳想了想：“山上的规矩，睡前数一遍人头，昨晚我数了三遍，都是十三个。”" and not any(one.kind == "roll" for one in now.log)
@@ -467,3 +471,11 @@ def test_the_wind_howls_once(tables) -> None:
     model = StandIn(2, says=lambda key, context: "" if key == "after" else next(pages), picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "goes_to": "", "fight": "否", "gives": "", "rest": "不休息", "ending": ""}.get(key))
     assert "风声渐紧" in _asks(tables, auto, table_id, hero, "我看看壁炉边。", model).log[-1].text
     assert _asks(tables, auto, table_id, hero, "我看看椅子。", model).log[-1].text == "椅背上搭着一条围巾。"
+
+
+def test_one_word_can_give_a_story_away(tables) -> None:
+    _, table_id, hero = _inn(tables)
+    told = "箱子底下有一道水印。木箱里传来细微的龙蛋颤动声。大衣底下露出一只狗头人的爪子。贝尔纳把箱子抱紧了。"
+    assert words.withhold(tables.table(table_id), told, allowed=[]) == "箱子底下有一道水印。贝尔纳把箱子抱紧了。"
+    tables.change(table_id, lambda play: play.narrate("炉灰里露出一颗白色的龙蛋。"), label="说")
+    assert "龙蛋" in words.withhold(tables.table(table_id), told, allowed=[]), "once it has been seen it may be called what it is"
