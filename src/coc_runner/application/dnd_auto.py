@@ -13,8 +13,8 @@ from typing import Any
 from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
-from coc_runner.application.auto_table import LAST_CALL, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_handed_over, nothing_settled, off_the_map, same_again, together, told_by_keeper, where_to, whole
+from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, WAITING, Kind, Next
+from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, same_again, together, told_by_keeper, where_to, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -332,9 +332,25 @@ class DndAutoService:
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
-        if "stirs" in then or any(one.roll for one in told) or not all(_news(table, one, ruling.results) for one in told):
+        players = [hero.name for hero in table.heroes]
+
+        def news(answer: DndTelling | None) -> dict[str, str]:
+            return {one.name: _news(table, one, answer.results) if answer else "" for one in told}
+
+        def mute(texts: Mapping[str, str]) -> list[str]:
+            return [one.name for one in told if texts[one.name] and left_unanswered(one.does, f"{texts[one.name]}{answer.after if answer else ''}", players)]
+        texts = news(answer)
+        if "stirs" in then or any(one.roll for one in told) or not all(texts.values()) or mute(texts):
             context, schema = words.telling_context(table, told, then=then)
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
+            texts = news(answer)
+            stale = [one.name for one in told if answer and answer.results.get(one.name) and not texts[one.name]]
+            if (stale or mute(texts)) and still_on():
+                silent = mute(texts)
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (NOT_ANSWERED, silent)) if names]
+                again = self._ask(llm, "dnd_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, DndTelling, _LIVELY)
+                better = {name: again.results[name] for name, text in news(again).items() if again and text and name in {*stale, *silent}}
+                answer = DndTelling(results={**(answer.results if answer else {}), **better}, after=answer.after if answer else again.after if again else "")
         if not still_on():
             return
         text = "\n".join([*(f"{name}，{said}" for name, said in ruling.claims.items()), *filter(None, [_spoken(table, told, answer, then)])])
@@ -529,7 +545,10 @@ def _likeliest(table: Table, offered: Offers) -> str:
 
 def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
     before = [each.text for each in table.log if each.kind in {"say", "scene"}][-6:]
-    return fresh(told_by_keeper(whole(results.get(one.name, "")), one.name), does=one.does, before=before, learns=f"{one.learns}{one.missed or ''}")
+    heroes, learns = {hero.hero_id for hero in table.heroes}, f"{one.learns}{one.missed or ''}"
+    theirs = [each.text for each in table.log if each.kind == "deed" and each.who in heroes][-8:]
+    return in_nobodys_mouth([each.name for each in table.adventure.people], fresh(
+        told_by_keeper(whole(results.get(one.name, "")), one.name), does=one.does, before=before, learns=learns, theirs=theirs), one.name, learns=learns)
 
 
 def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:

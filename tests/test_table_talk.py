@@ -65,8 +65,8 @@ class Two:
 @pytest.mark.parametrize(("written", "said"), [
     ("（这里几楼？）", "这里几楼？"), ("(我去接个电话)", "我去接个电话"), ("（好）（等我一下）", "好 等我一下"), ("（悄悄地）我溜进去", ""), ("我看看（小声）", ""), ("", ""),
     # Without any brackets, as people type it.
-    ("哈哈哈哈", "哈哈哈哈"), ("？？？", "？？？"), ("233333", "233333"), ("等我一下，我去接个电话", "等我一下，我去接个电话"), ("kp，我们现在在哪？", "kp，我们现在在哪？"), ("KP 我有什么技能", "KP 我有什么技能"), ("在吗", "在吗"), *((one, one) for one in ("我们现在在哪来着？", "话说现在是什么情况", "刚才说到哪了", "该谁了？", "发生了什么？", "我在哪")), ("手滑了", "手滑了"),
-    ("嗯。", ""), ("好", ""), ("等一下，我先看看柜台。", ""), ("我去厕所看看", ""), ("主持人：门开了。", ""), ("KP 我搜一下柜台有没有夹层", ""), ("我哈哈大笑。", ""), ("打错了，我是说去后院", "")])
+    ("哈哈哈哈", "哈哈哈哈"), ("？？？", "？？？"), ("233333", "233333"), ("等我一下，我去接个电话", "等我一下，我去接个电话"), ("kp，我们现在在哪？", "kp，我们现在在哪？"), ("KP 我有什么技能", "KP 我有什么技能"), ("在吗", "在吗"), *((one, one) for one in ("我们现在在哪来着？", "话说现在是什么情况", "刚才说到哪了", "该谁了？", "发生了什么？", "我在哪", "话说那个巨人跟来了没", "对了，我的枪还在吗？")), ("手滑了", "手滑了"),
+    ("嗯。", ""), ("好", ""), ("等一下，我先看看柜台。", ""), ("我去厕所看看", ""), ("主持人：门开了。", ""), ("KP 我搜一下柜台有没有夹层", ""), ("我哈哈大笑。", ""), ("打错了，我是说去后院", ""), ("请问这里有空房吗？", ""), ("问一下老板，昨晚谁来过。", ""), ("对了，我去把门锁上。", ""), ("对了，你昨晚在哪？", "")])
 def test_brackets_around_all_of_it_make_it_table_talk(written, said) -> None:
     assert only_talk(written) == said
 
@@ -195,6 +195,16 @@ def test_the_cemetery_is_found_by_asking_and_the_hidden_village_is_not() -> None
     assert words.names_one_of(["我们直接去魔女之村。"], ["天主墓地", "魔女之村"]) == "魔女之村" and not words.names_one_of(["我问他魔女之村的事。"], ["魔女之村"])
 
 
+def test_a_question_gets_an_answer_and_not_an_echo() -> None:
+    asked, said = "我问镇长这趟给多少钱，先付一半行不行", ["老板，来杯麦酒！", "我问镇长这趟给多少钱，先付一半行不行"]
+    assert words.fresh("林舟看着镇长：“老板，来杯麦酒！这趟给多少钱，先付一半行不行？”火光映着他的脸。", does=asked, theirs=said) == "火光映着他的脸。"
+    answer = "镇长摆摆手：“回来再给，一个子儿也不先付。”"
+    assert words.fresh(answer, does=asked, theirs=said) == answer
+    assert words.left_unanswered(asked, "火光映着他的脸。", ["林舟", "周宁"]) and not words.left_unanswered(asked, answer, ["林舟"])
+    for does, text in (("我看看柜台后面。", "柜台后面堆着空瓶子。"), ("我问周宁：“你带钱了吗？”", "灯闪了一下。"), ("我问有没有人在。", "屋里没人应声。")):
+        assert not words.left_unanswered(does, text, ["林舟", "周宁"]), does
+
+
 def test_what_was_kept_quiet_stays_quiet() -> None:
     for text, left in (
         ("侏儒们含糊地咳嗽，并未告知国王科伯兹此刻正被关在寝室内受困。", "侏儒们含糊地咳嗽，没有多说。"),
@@ -257,7 +267,7 @@ def test_the_keeper_does_not_speak_for_the_players(app) -> None:
     npc = now.scenario.npcs[0].name
 
     def told(text: str, learns: str = "") -> str:
-        return words.in_nobodys_mouth(now, text, "林舟", learns=learns)
+        return words.in_nobodys_mouth([npc.name for npc in now.scenario.npcs], text, "林舟", learns=learns)
     assert told("林舟压低声音道：“钟停在三点。”门外有人走过。") == "门外有人走过。"
     assert told("林舟指着账本，语气凝重：“老校长曾是孤儿。”", "老校长曾是孤儿，被人收养。") == "林舟弄明白了一件事：老校长曾是孤儿。"
     assert told("林舟凑近查看，光柱扫过门把手，确认并未上锁，疑惑道：“门没锁！谁进来的？”") == "林舟凑近查看，光柱扫过门把手，确认并未上锁。"

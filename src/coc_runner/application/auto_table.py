@@ -271,7 +271,8 @@ def _time_to_end(session: SessionState) -> auto_table.Finale | None:
     return last if decided & settled or auto_table.nothing_left(session) else None
 
 
-_SAID_BEFORE = "上一遍写给{}的，都是 recently 里讲过的话。这次写这一手带来的新变化：对方换了什么态度、松了什么口，或者为什么还是不肯。"
+SAID_BEFORE = "上一遍写给{}的，都是 recently 里讲过的话。这次写这一手带来的新变化：对方换了什么态度、松了什么口，或者为什么还是不肯。"
+NOT_ANSWERED = "{}开口问了人，上一遍没写对方怎么回答。这次让被问的人用自己的话答上一句，推脱也行；这里没有这个人，就写明没人应声。"
 _IT_WORKED = "{}掷成功了，上一遍却写成没做成。这次照做成了写：他动手的那件事办到了；要是还差一步，就写清楚差在哪里。"
 LAST_CALL = "故事快走到头了。收尾之前还有一轮：还想做什么、问什么、跟谁说句话，现在来。"
 
@@ -649,24 +650,29 @@ class AutoTableService:
             told.append(Told(source, name, roll, learns, missed=passed is False))
         then = {key: value for key, value in (("goes_to", ruling.goes_to), ("stays", ruling.stays), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
-        before = words.told_lately(session, sources, 12)
+        before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]
+        players = [called[person.actor_id] for person in session.participants]
 
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
-            return {one.name: words.in_nobodys_mouth(session, words.fresh(
-                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name), does=one.action.text, before=before, learns=one.learns), one.name, learns=one.learns)
+            return {one.name: words.in_nobodys_mouth([npc.name for npc in session.scenario.npcs], words.fresh(
+                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name), does=one.action.text, before=before, learns=one.learns, theirs=theirs), one.name, learns=one.learns)
                     for one in told} if answer else {}
+
+        def silent(texts: Mapping[str, str], after: str) -> list[str]:
+            return [one.name for one in told if texts.get(one.name) and words.left_unanswered(one.action.text, f"{texts[one.name]}{after}", players)]
         texts, after = news(ruling), ruling.after
-        if not all(texts.get(one.name) for one in told):
+        if not all(texts.get(one.name) for one in told) or silent(texts, after):
             context, schema = words.telling_context(session, told, then=then)
             telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
             texts, after = news(telling), telling.after if telling else ""
             stale = [one.name for one in told if telling and telling.results.get(one.name) and not texts.get(one.name)]
             wrong = [one.name for one in told if words.takes_it_back(one, texts.get(one.name, ""))]
-            if (stale or wrong) and still_on():
+            mute = silent(texts, after)
+            if (stale or wrong or mute) and still_on():
                 # Nothing but what was said a round ago, or a good roll told as a failure: once more, and told so.
-                reminders = [line.format("、".join(names)) for line, names in ((_SAID_BEFORE, stale), (_IT_WORKED, wrong)) if names]
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (NOT_ANSWERED, mute)) if names]
                 again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, Telling, _LIVELY))
-                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong}}
+                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute}}
                 texts |= {one.name: "" for one in told if one.name in wrong and words.takes_it_back(one, texts[one.name])}
         if not still_on():
             return

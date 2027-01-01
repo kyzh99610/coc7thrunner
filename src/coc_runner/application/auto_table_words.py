@@ -697,9 +697,12 @@ def sentences(text: str) -> list[str]:
     return [part for part in [*parts, text[start:]] if part]
 
 
-def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "") -> str:
-    """Leave out sentences that only give the players their own words back, or say once more what was said a moment ago."""
+def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "", theirs: Iterable[str] = ()) -> str:
+    """Leave out sentences that only give the players their own words back, or say once more what was said a moment ago.
+
+    ``theirs``: what the players have said lately. Nobody needs to hear it again in quotation marks."""
     before = list(before)
+    mouths = runs(does, *theirs, size=3)
     own, told, clue = runs(does, size=3), runs(*before, size=3), runs(learns, size=3)
     spoken = {plain_text(said) for said in _QUOTED.findall("\n".join(before))}
 
@@ -707,6 +710,8 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "")
         words = runs(part, size=3)
         if any(plain_text(said) in spoken for said in _QUOTED.findall(part)):
             return True  # The same answer word for word, whatever face goes with it this time.
+        if any(len(echo := runs(said, size=3)) >= 3 and len(echo & mouths) >= .6 * len(echo) for said in re.findall("[“「]([^“”「」]{5,})[”」]", part)):
+            return True
         if len(words) < 4 or len(words & clue) >= .4 * len(words):
             return False
         return len(words & own) >= .7 * len(words) or len(words & told) >= (.6 if len(words) >= 12 else .8) * len(words)
@@ -756,9 +761,11 @@ def _short_name(name: str) -> str:
     return short if len(short) >= 2 else name
 
 
-def in_nobodys_mouth(session: SessionState, text: str, name: str, *, learns: str) -> str:
-    """The Keeper does not speak for the investigators. What one of them has just found out is told, not recited by them."""
-    people = "|".join(map(re.escape, {called for npc in session.scenario.npcs for called in (npc.name, _short_name(npc.name))} | {"对方"}))
+def in_nobodys_mouth(others: Iterable[str], text: str, name: str, *, learns: str) -> str:
+    """Whoever runs the game does not speak for the players. What one of them has just found out is told, not recited by them.
+
+    ``others``: everybody in the story who may open their mouth."""
+    people = "|".join(map(re.escape, {called for other in others for called in (other, _short_name(other))} | {"对方"}))
     speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:{people}|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
     goes_on = re.compile("^([他她])([^“”。！？]{0,40})[：:，]“(.+)”。?$")  # “林舟凑近照片。她指着照片道：“……””
     kept: list[str] = []
@@ -795,6 +802,16 @@ def told_by_keeper(text: str, name: str) -> str:
 
 
 _FAILS = re.compile("纹丝不动|(?:打|推|撞|砸|踹|撬|拉|搬|掰)不[开动]|没(?:能|有)?(?:打|推|撞|砸|踹|撬|拉|搬)(?:开|动)|(?:打|砸|踢|扑|抓|刺|砍|射)(?:了个)?空|没(?:能)?(?:成功|得手|打中|砸中|抓住|按住|绑住)|失了?手|白费|徒劳")
+
+
+_ASKED = re.compile("问(?!题|号|候|心)|打听|请教|行不行|好不好|(?<!看看)能不能|[“「][^”」]*[？?][^”」]*[”」]|[？?]$")
+_ANSWERS = re.compile("[“「]|[回应]答|答[道应]|回应|应声|告诉|说|开口|[摇点]了?[摇点]?头|耸|沉默|不语|没有?理|不理|不肯|不愿|拒绝|没有?人|无人|空无一|不在")
+
+
+def left_unanswered(does: str, text: str, players: Iterable[str]) -> bool:
+    """Somebody in the story was asked something, and all the table hears is how the light falls."""
+    asked = _ASKED.search(does)
+    return bool(text and asked and not _ANSWERS.search(text)) and not any(len(name) > 1 and name[:2] in does for name in players)
 
 
 def takes_it_back(one: Told, text: str) -> bool:

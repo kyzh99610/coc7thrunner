@@ -20,6 +20,9 @@ _TO_THE_KEEPER = re.compile(r"@?(?:kp|dm|gm|主持人?|守秘人|城主)[，, �
 # The player has lost the thread. Nobody's hero asks the air “so where are we again?”.
 _LOST = re.compile(r"(?:(?:我们|咱们|大家|我|刚才|现在|这会儿|话说|所以|那|呃|诶|哎)[，, ]?)*(?:(?:现在|到底|是)*在(?:哪(?:里|儿)?|什么地方)|(?:说|讲|玩|进行)到(?:哪(?:里|儿)?|什么地方)|(?:是)?什么情况|(?:该|轮到)谁|该干(?:嘛|什么|啥)|要(?:干(?:嘛|什么|啥))|(?:的)?任务是什么|发生了?什么)(?:来着|了|来了|的|说|行动|说话)*[啊呀呢吧哈]?[。.…~～?？!！]*")
 
+# “By the way, did that giant come along?” is for whoever runs the game: nobody in the story is being spoken to.
+_BY_THE_WAY = re.compile(r"(?:话说|对了)[，, ]?(?![^。！？]*[你您])[^“”。！？?!\n]{2,40}?(?:了没有?|没有|吗|呢|么|来着|多少|几[个点次]|哪|谁|什么)[^“”。！？?!\n]{0,4}[？?。~～…]*")
+
 
 class TableTalkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -34,7 +37,7 @@ def only_talk(written: str) -> str:
 
     Laughter, “back in a minute” and “KP, where are we?” need no brackets."""
     text = written.strip()
-    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text) or _LOST.fullmatch(text):
+    if _NOT_A_DEED.fullmatch(text) or _TO_THE_KEEPER.fullmatch(text) or _LOST.fullmatch(text) or _BY_THE_WAY.fullmatch(text):
         return text
     if not text.startswith(("（", "(")):
         return ""
