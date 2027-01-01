@@ -102,8 +102,11 @@ def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]
 
 def spare_deed(table: Table, hero: Hero, taken: Sequence[str]) -> str:
     before = "".join([*[one.text for one in table.log if one.kind == "deed"][-12:], *taken])
-    ideas = [f"我把{table.scene.title}从头到尾仔细看一遍，留意不对劲的地方。", "我问问在场的人，这里最近出过什么怪事。", "我守在门口听着外面的动静，让同伴先忙。",
-             "我把刚才看到的、听到的从头想一遍，说说还漏了哪儿。", "我站到最前面，拿好家伙，替大家挡着。", "我们换个地方看看吧，这里差不多了。"]
+    friend = next((one.name for one in table.heroes if one is not hero and one.fate == "up"), "")
+    heard = "".join([table.scene.read_aloud, *(one.text for one in table.log[-12:] if one.kind == "say" and one.only is None)])
+    ideas = ["我把这里从头到尾仔细看一遍，留意不对劲的地方。", *(f"我去问{one.name}，这里最近出过什么怪事。" for one in table.adventure.people if one.name in heard), "我守在门口听着外面的动静，让同伴先忙。",
+             *(f"我用“{SKILLS[skill][0]}”的本事，把这里再查一遍。" for skill in hero.skills if skill in SKILLS),
+             *([f"我跟着{friend}，替他照看背后。"] if friend else []), "我们换个地方看看吧，这里差不多了。"]
     return next((one for one in ideas if one not in before), ideas[-1])
 
 
@@ -120,7 +123,8 @@ def offers(table: Table) -> Offers:
     new = [one for one in ways.values() if one.scene_id not in table.visited]
     if all_ai(table):
         # People may wander through rooms they have seen. A table of AI would never stop, so it only turns back towards something new.
-        towards = way_to_something_new(table)
+        # In the last place of the story it does not turn back at all, whatever side room it has missed.
+        towards = "" if _last_place(table) else way_to_something_new(table)
         ways = {title: one for title, one in ways.items() if one in new or title == towards}
     return Offers(
         checks={one.when or check_name(one.what): one for one in scene.checks if one.check_id not in table.done_checks},
@@ -132,8 +136,8 @@ def offers(table: Table) -> Offers:
     )
 
 
-def _at_the_end(table: Table) -> bool:
-    """One of the last places of the story, or nothing left to see. A dead end halfway through a big house is neither."""
+def _depths(table: Table) -> dict[str, int]:
+    """How many steps each place is from the first one."""
     depth, queue = {table.adventure.scenes[0].scene_id: 0}, [table.adventure.scenes[0]]
     while queue:
         here = queue.pop(0)
@@ -141,6 +145,18 @@ def _at_the_end(table: Table) -> bool:
             if one.to not in depth and (target := table.adventure.scene(one.to)):
                 depth[one.to] = depth[here.scene_id] + 1
                 queue.append(target)
+    return depth
+
+
+def _last_place(table: Table) -> bool:
+    depth = _depths(table)
+    last = [scene_id for scene_id, steps in depth.items() if steps == max(depth.values())]
+    return table.scene_id in last and all(scene_id in table.visited or scene_id == table.scene_id for scene_id in last)
+
+
+def _at_the_end(table: Table) -> bool:
+    """One of the last places of the story, or nothing left to see. A dead end halfway through a big house is neither."""
+    depth = _depths(table)
     here_at = depth.get(table.scene.scene_id)
     return here_at is None or here_at >= max(depth.values()) - 1 or not way_to_something_new(table)
 
@@ -175,8 +191,9 @@ def _people(table: Table, said: str) -> list[dict[str, str]]:
     return [{"name": one.name, "about": cut(one.about, 260)} for one in near[:4]]
 
 
-def _place(table: Table) -> dict[str, str]:
-    return {"name": table.scene.title, "looks_like": cut(table.scene.read_aloud, 400), "keeper_notes": cut(table.scene.notes, 900)}
+def _place(table: Table) -> dict[str, Any]:
+    beaten = [group.kind for group in table.scene.foes] if table.auto and table.scene_id in table.auto.met and not any(foe.fights for foe in table.foes) else []
+    return {"name": table.scene.title, "looks_like": cut(table.scene.read_aloud, 400), "keeper_notes": cut(table.scene.notes, 900), **({"beaten": beaten} if beaten else {})}
 
 
 def _recently(table: Table, heard_by: Sequence[str], most: int) -> list[str]:
@@ -231,12 +248,13 @@ class Told:
     roll: Mapping[str, Any] | None = None
     learns: str = ""
     missed: str | None = None  # what the adventure says about failing, if the roll failed
+    tries: str = ""  # what the roll was for, in the adventure's words
 
 
 def telling_context(table: Table, told: Sequence[Told], *, then: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     context = {
         "place": _place(table), "people": _people(table, "".join(one.does for one in told)), "recently": _recently(table, [one.hero_id for one in told], 5),
-        "actions": [{"who": one.name, "does": cut(one.does, 300), "roll": one.roll, "learns": cut(one.learns, 400),
+        "actions": [{"who": one.name, "does": cut(one.does, 300), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),
                      **({"goes_wrong": cut(one.missed, 200)} if one.missed else {})} for one in told],
         **({"then": dict(then)} if then else {}),
     }

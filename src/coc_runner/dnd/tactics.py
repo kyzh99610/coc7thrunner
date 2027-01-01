@@ -202,6 +202,22 @@ def _help_somebody(play: Play, hero: Hero, *, kind: bool) -> bool:
     return False
 
 
+def patch_up(play: Play, helpers: Sequence[str]) -> None:
+    """Between two fights, whoever can heal does it for friends at half their strength or less."""
+    for hero in play.heroes(helpers):
+        while hero.fate == "up":
+            weak = [one for one in play.table.heroes if one.fate == "up" and one.hp <= one.max_hp / 2]
+            hands = next((one for one in hero.resources if one.name == "圣疗" and one.left), None)
+            spell = min(_spells(hero, "heal"), key=lambda one: one.level, default=None)
+            if not weak or not hands and not spell:
+                break
+            friend = min(weak, key=lambda one: one.hp / one.max_hp)
+            if hands:
+                play.use(hero.hero_id, hands.resource_id, count=min(hands.left, max(1, friend.max_hp // 2)), target=friend.who)
+            elif spell:
+                play.cast(hero.hero_id, spell.spell_id, targets=[friend.who])
+
+
 def _hero_plans(play: Play, hero: Hero) -> Iterator[Plan]:
     there, aimed = enemies(play, hero), play.table.fight.aimed.get(hero.who) if play.table.fight else None
     worth_it = len(there) > 2 or any(one.hp > _WORTH_A_SLOT for one in there)

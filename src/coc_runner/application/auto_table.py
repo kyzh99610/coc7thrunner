@@ -367,8 +367,9 @@ class AutoTableService:
             taken: list[str] = []
             for actor in group:
                 turn = turns.root.get(called[actor]) if turns else None
-                text = words.as_declaration(turn) if turn else ""
-                if not text or words.same_again(text, [*words._own_words(session, actor, 3), *taken]):
+                before = words._own_words(session, actor, 3)
+                text = words.as_declaration(turn, before) if turn else ""
+                if not text or words.same_again(text, [*before, *taken]):
                     text = words.spare_action(session, actor, taken)
                 taken.append(text)
                 if not still_on():
@@ -539,7 +540,7 @@ class AutoTableService:
         before = words.told_lately(session, sources, 6)
 
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
-            return {one.name: words.fresh(words.tidy(answer.results.get(one.name, "")), does=one.action.text, before=before, learns=one.learns)
+            return {one.name: words.fresh(words.whole(answer.results.get(one.name, "")), does=one.action.text, before=before, learns=one.learns)
                     for one in told} if answer else {}
         texts, after = news(ruling), ruling.after
         if not all(texts.get(one.name) for one in told):
@@ -554,7 +555,7 @@ class AutoTableService:
         said = {one.name: words.cut(words.withhold(session, audience, texts.get(one.name, ""), allowed=allowed), 400) or words.plain_result(one) for one in told}
         if len(told) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
-        after = words.fresh(words.tidy(after), does="".join(one.action.text for one in told), before=[*before, *said.values()])
+        after = words.fresh(words.whole(after), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         after = words.cut(words.withhold(session, audience, after, allowed=allowed), 200)
         self._publish(session, sources, ruling, told=said, after=after, finds=finds)
         self._rulings.pop(session_id, None)
@@ -585,7 +586,7 @@ class AutoTableService:
             scope["recipient_actor_ids"] = list(sources[0].visible_to)
         elif sources[0].visibility_scope != VisibilityScope.PUBLIC:
             scope = {"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE, "recipient_actor_id": sources[0].actor_id}
-        body = "\n".join([*words.together([text for _, text in left]), *([after] if after else [])])
+        body = "\n".join([*words.together([text for _, text in left], words.names(session).values()), *([after] if after else [])])
         ids = [source.action_id for source, _ in left]
         if ruling.decision and left:
             self._decide(session, ruling.decision, left, after, scope)
@@ -648,13 +649,13 @@ class AutoTableService:
             mine, others = mine[:1], mine[1:]
         if len(words.runs(decision, size=2) & words.runs(after, *(text for _, text in mine), size=2)) < .6 * len(words.runs(decision, size=2)):
             after = f"{after}\n这件事就这样定了：{decision}。".strip()  # The whole ending hangs on it, so somebody has to say it happened.
-        body = "\n".join([*words.together([text for _, text in mine]), *([after] if after else [])])
+        body = "\n".join([*words.together([text for _, text in mine], words.names(session).values()), *([after] if after else [])])
         ids = [source.action_id for source, _ in mine]
         if not self._quietly(lambda: self._narrate(session_id, body, ids, confirmed_beat_id=beat.beat_id, beat_outcome_confirmed=True, **scope)):
             self._refused.setdefault(session_id, set()).add(beat.beat_id)
             self._narrate(session_id, body, ids, **scope)
         if others:
-            self._narrate(session_id, "\n".join(words.together([text for _, text in others])), [source.action_id for source, _ in others], **scope)
+            self._narrate(session_id, "\n".join(words.together([text for _, text in others], words.names(session).values())), [source.action_id for source, _ in others], **scope)
 
     def _go(self, session: SessionState, title: str) -> None:
         scene = next(scene for scene in auto_table.exits(session) if scene.title == title)

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind
-from coc_runner.application.dnd_auto import DndAutoService, next_step
+from coc_runner.application.dnd_auto import DndAutoService, _knack, next_step
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.config import Settings
 from coc_runner.dnd import tactics
@@ -218,7 +218,7 @@ def test_several_heroes_are_told_apart_and_not_given_their_own_words_back(tables
     _play(auto, table_id, model, steps=4)
     table = tables.table(table_id)
     told = next(one.text for one in table.log if "水声" in one.text)
-    assert "石板" not in told and all(f"{hero.name}听见底下有水声" in told for hero in table.heroes)
+    assert "石板" not in told and f"{'、'.join(hero.name for hero in table.heroes)}听见底下有水声" in told
 
 
 def test_enemies_who_have_waited_long_enough_are_pointed_out_to_the_dungeon_master(tables) -> None:
@@ -242,3 +242,71 @@ def test_a_table_of_ai_only_turns_back_towards_something_new(tables) -> None:
     assert first.title not in words.offers(table).ways or words.way_to_something_new(table) == first.title
     with_people = table.model_copy(update={"auto": Sitting(dm=True, seats=[])})
     assert first.title in words.offers(with_people).ways
+
+
+def test_ai_heroes_look_after_each_other_when_the_fight_is_over(tables) -> None:
+    auto, table_id = _open(tables, 1, 4)
+
+    def hurt(play) -> None:
+        for hero in play.table.heroes:
+            play.adjust(hero.hero_id, "hurt", str(hero.hp - 2))
+        play.table.fight_xp = 40
+    tables.change(table_id, hurt, label="挨打")
+    slots = sum(slot.left for hero in tables.table(table_id).heroes for slot in hero.slots.values())
+    assert auto.advance(table_id, LocalLLMService(StandIn(1), enabled=True)).kind == Kind.TIDY
+    table = tables.table(table_id)
+    assert all(hero.hp > 2 for hero in table.heroes)
+    assert sum(slot.left for hero in table.heroes for slot in hero.slots.values()) < slots or any(hero.hit_dice_left < hero.level for hero in table.heroes)
+
+
+def test_nobody_turns_back_in_the_last_place(tables) -> None:
+    auto, table_id = _open(tables, 0, 2)
+    last = built_in()[0].scenes[-1]
+    tables.change(table_id, lambda play: play.go_to(last.scene_id, last.read_aloud), label="走")
+    table = tables.table(table_id)
+    assert words.way_to_something_new(table) and not words.offers(table).ways
+    assert words.offers(table.model_copy(update={"auto": Sitting(dm=True, seats=[])})).ways
+    done = _play(auto, table_id, StandIn(4))
+    assert done[-1] == Kind.CLOSED and tables.table(table_id).scene_id == last.scene_id
+
+
+def test_heroes_without_an_idea_do_not_all_say_the_same(tables) -> None:
+    _, table_id = _open(tables, 0, 4)
+    table, taken = tables.table(table_id), []
+    for hero in [*table.heroes, *table.heroes]:
+        taken.append(words.spare_deed(table, hero, taken))
+    assert len(set(taken)) == 8
+
+
+def test_the_beaten_stay_beaten(tables) -> None:
+    _, table_id = _open(tables, 0, 2)
+    place = next(scene for scene in built_in()[0].scenes if scene.foes)
+    tables.change(table_id, lambda play: play.go_to(place.scene_id, place.read_aloud), label="走")
+    table = tables.table(table_id)
+    assert "beaten" not in words.ruling_context(table, [], words.offers(table))[0]["place"]
+    table.auto.met = [place.scene_id]
+    assert words.ruling_context(table, [], words.offers(table))[0]["place"]["beaten"] == [group.kind for group in place.foes]
+    assert "beaten" in words.telling_context(table, [], then={})[0]["place"]
+
+
+def test_a_lock_that_will_not_open_does_not_hold_the_story(tables) -> None:
+    auto, table_id = _open(tables, 0, 3)
+    place = next(scene for scene in built_in()[0].scenes if scene.checks and not scene.foes)
+
+    def start(play) -> None:
+        play.go_to(place.scene_id, place.read_aloud)
+        play.table.adventure.scene(place.scene_id).checks = [one.model_copy(update={"dc": 30}) for one in place.checks]
+    tables.change(table_id, start, label="走")
+    model = StandIn(5, picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "goes_to": "", "fight": "否", "gives": "", "rest": "不休息"}.get(key))
+    asked = []
+    for _ in range(80):
+        auto.advance(table_id, LocalLLMService(model, enabled=True))
+        table = tables.table(table_id)
+        asked += [(one.hero_id, one.what) for one in table.asks]
+        if table.scene_id != place.scene_id:
+            break
+    assert table.scene_id != place.scene_id
+    assert 1 <= len(set(asked)) <= 2
+    for who, what in asked:
+        assert _knack(table.hero(who), what) == max(_knack(hero, what) for hero in table.heroes)
+    assert any(one.get("tries") for who, context in model.asked if who == "主持" for one in context["actions"])

@@ -35,6 +35,10 @@ _PRESENTABLE = 20
 # Looking about where there is nothing left to find is not worth a roll: a success would have to be paid out in made-up evidence.
 _SEARCHING = {"skill:侦查", "skill:聆听", "skill:图书馆使用", "skill:追踪", "attribute:intelligence", "attribute:education"}
 _ENDS = "。！？!?…"
+_HANGS = re.compile("(?:写着|刻着|印着|听见|听到|看见|看到|像是|那句|[说念喊问叫是])$")
+# Large models slip into Vietnamese, Thai, Arabic or plain English for a single word now and then.
+_STRAY = re.compile(r"\s*[A-Za-z\u00c0-\u024f]*[\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff][A-Za-z\u00c0-\u024f\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff]*\s*"
+                    r"|(?<=[\u4e00-\u9fff])\s*[a-z]{4,}\s*(?=[\u4e00-\u9fff])")
 NO_CHANGE = "照着做了，眼前暂时没有别的变化。"
 _TELLTALE = 6  # So many characters in a row are no coincidence.
 FRIGHTS = {"不用": None, "吓一跳": ("0", "1"), "毛骨悚然": ("1", "1d3")}  # Kept small: madness is the Keeper's own business.
@@ -234,6 +238,19 @@ def tidy(text: str) -> str:
     return _finished(re.sub(r'"([^"\n]+)"', r"“\1”", text).strip())
 
 
+def whole(text: str) -> str:
+    """What a game master says ends with a full stop. Where it does not, the last sentence broke off: “背面用钢笔写着” and nothing after it."""
+    text = _STRAY.sub("", tidy(text))
+    if re.search(r"“[^”]*[。！？!?…]$", text):
+        return f"{text}”"
+    if not text or re.search(r"[。！？!?…”）)~—]$", text):
+        return text
+    ends = [match.end() for match in re.finditer(r"[。！？!?…]”?", text)]
+    if ends:
+        return text[:ends[-1]]
+    return "" if _HANGS.search(text) else f"{text}。"
+
+
 def _finished(text: str) -> str:
     """A model that opens a plain quotation mark closes its own answer: “她压低声音说：” and nothing after it."""
     if not re.search(r"[：:，、“—（(]$", text):
@@ -245,9 +262,15 @@ def _finished(text: str) -> str:
     return f"{rest}。" if len(rest) >= 4 else ""
 
 
-def as_declaration(turn: PlayerTurn) -> str:
+def as_declaration(turn: PlayerTurn, before: Sequence[str] = ()) -> str:
+    """The deed and what is said with it. ``before``: what this player has done lately, so that no saying becomes a refrain."""
     text = cut(tidy(re.sub(r"\s+", " ", turn.does)), 200)
     speech = cut(re.sub(r"\s+", " ", re.sub(r"[“”\"「」『』]", "", turn.says)).strip(), 120)
+    deed, _, aside = text.rpartition("：")
+    if deed and speech and same_again(aside, [speech]):
+        text = deed  # The model wrote the words into the deed as well.
+    if same_again(speech, before):
+        speech = ""
     if speech and speech[:-1] not in text:
         text = f"{text.rstrip('。.，,：:')}：“{speech}”" if text else f"我说：“{speech}”"
     place = turn.goes_to.strip()
@@ -452,15 +475,17 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "")
 
 
 def by_name(text: str, name: str) -> str:
-    """With several people at the table, “你” is nobody in particular."""
-    return re.sub(r"^[你我](?!们)", name, text)
+    """With several people at the table, “你” or “她” is nobody in particular."""
+    return re.sub(r"^[你我他她](?!们)", name, text)
 
 
-def together(lines: Sequence[str]) -> list[str]:
-    """One line for everybody who got nowhere, instead of one each."""
-    idle = [line.removesuffix(NO_CHANGE) for line in lines if line.endswith(NO_CHANGE)]
-    told = [line for line in lines if line and not line.endswith(NO_CHANGE)]
-    return [*told, f"{'、'.join(idle)}{NO_CHANGE}"] if idle else told
+def together(lines: Sequence[str], who: Iterable[str]) -> list[str]:
+    """One line for everybody who got the same answer, instead of one each. Those who got nowhere come last."""
+    called, shared = sorted(who, key=len, reverse=True), dict[str, list[str]]()
+    for line in filter(None, lines):
+        name = next((one for one in called if line.startswith(one)), "")
+        shared.setdefault(line.removeprefix(name), []).append(name)
+    return [f"{'、'.join(filter(None, names))}{rest}" for rest, names in sorted(shared.items(), key=lambda one: one[0] == NO_CHANGE)]
 
 
 def withhold(session: SessionState, audience: Sequence[str], text: str, *, allowed: Iterable[str]) -> str:

@@ -461,8 +461,10 @@ def test_the_keeper_does_not_read_the_players_their_own_words() -> None:
     # A clue is told even if somebody guessed it word for word.
     assert words.fresh("票根背面写着三点一刻。", does="我看票根背面是不是写着三点一刻。", learns="票根背面写着三点一刻，墨水是新的。") == "票根背面写着三点一刻。"
     assert words.sentences("老板说：“别去。别回头。”灯灭了！\n没人应") == ["老板说：“别去。别回头。”", "灯灭了！", "\n", "没人应"]
-    assert words.by_name("你沿着扶手摸过去。", "小满") == "小满沿着扶手摸过去。" and words.by_name("你们听见钟声。", "小满") == "你们听见钟声。"
-    assert words.together([f"林舟{words.NO_CHANGE}", "门开了。", f"江宁{words.NO_CHANGE}"]) == ["门开了。", f"林舟、江宁{words.NO_CHANGE}"]
+    assert words.by_name("她沿着扶手摸过去。", "小满") == words.by_name("你沿着扶手摸过去。", "小满") == "小满沿着扶手摸过去。" and words.by_name("你们听见钟声。", "小满") == "你们听见钟声。"
+    both = ("林舟", "江宁")
+    assert words.together([f"林舟{words.NO_CHANGE}", "门开了。", f"江宁{words.NO_CHANGE}"], both) == ["门开了。", f"林舟、江宁{words.NO_CHANGE}"]
+    assert words.together(["你们往回走。", "林舟听见钟声。", "你们往回走。", "", "江宁听见钟声。"], both) == ["你们往回走。", "林舟、江宁听见钟声。"]
 
 
 def test_a_keeper_that_only_parrots_still_answers_everybody(app) -> None:
@@ -479,3 +481,22 @@ def test_a_keeper_that_only_parrots_still_answers_everybody(app) -> None:
     told = [event.text for event in _saved(app, session_id).timeline if words.NO_CHANGE in event.text]
     assert told and not any("号铺子的门板" in text for text in told)
     assert all(name in told[0] for name in NAMES[:2]) and told[0].count(words.NO_CHANGE) == 1
+
+
+def test_a_saying_is_not_written_twice_and_does_not_become_a_refrain() -> None:
+    turn = words.PlayerTurn(does="我退到门后，低声劝同伴：先看清退路，再动手", says="先看清退路，再动手。那东西还在动。")
+    once = words.as_declaration(turn)
+    assert once == "我退到门后，低声劝同伴：“先看清退路，再动手。那东西还在动。”"
+    again = words.PlayerTurn(does="我举起提灯照向墙角", says="先看清退路，再动手。那东西还在动。")
+    assert words.as_declaration(again, [once]) == "我举起提灯照向墙角"
+    assert words.as_declaration(words.PlayerTurn(does="我问守门人：钥匙在哪", says="昨晚谁来过？")) == "我问守门人：钥匙在哪：“昨晚谁来过？”"
+
+
+def test_a_telling_that_breaks_off_ends_with_its_last_whole_sentence() -> None:
+    assert words.whole("相框的玻璃裂了。翻过来，背面用钢笔写着") == "相框的玻璃裂了。"
+    assert words.whole("他动了动嘴唇，挤出半个字——像是") == words.whole("汤芸听见") == ""
+    assert words.whole("门开着，里面没有人") == "门开着，里面没有人。"
+    assert words.whole("他说：“明天再来。”") == words.whole("他说：“明天再来。") == "他说：“明天再来。”"
+    assert words.whole("边缘磨得很亮，说明 từng 被人拿在手里。") == "边缘磨得很亮，说明被人拿在手里。"
+    assert words.whole("有人 recently 翻动过其中几本。") == "有人翻动过其中几本。"
+    assert words.whole("门牌上写着 Café Müller。") == "门牌上写着 Café Müller。"
