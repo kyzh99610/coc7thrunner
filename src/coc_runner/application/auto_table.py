@@ -443,7 +443,9 @@ class AutoTableService:
         pace = ""
         last = auto_table.finale(session)
         if last and last.satisfying:
-            pace = "事情已经查清了。这是最后一轮：把他们要做的事做成，让故事有个着落。"
+            done = "、".join(auto_table.settled(session))
+            pace = (f"他们已经做成了这件事：{done}。这是最后一轮：讲做成以后眼前变成了什么样，别再等谁去做，让故事有个着落。" if done
+                    else "事情已经查清了。这是最后一轮：把他们要做的事做成，让故事有个着落。")
         elif lost and offered.clues:
             pace = f"大家已经几轮没有进展了。这一轮把“{next(iter(offered.clues))}”交到他们手里，不用掷骰。"
         elif lost and way:
