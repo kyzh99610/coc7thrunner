@@ -156,7 +156,7 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
                    *(f"{clue.title}。{clue.text}" for clue in session.scenario.clues if is_clue_known_to_investigator(clue, actor_id=source.actor_id))]
         told = [event.text for event in session.timeline if event.actor_type in {ActorType.KEEPER, ActorType.NPC}
                 and (event.visibility_scope == "public" or source.actor_id in event.visible_to)]
-        if claim := unfounded(source.text, carries=carries, record=told):
+        if claim := unfounded(source.text, carries=carries, record=told, magic=False):
             found[called[source.actor_id]] = claim.answer
     return found
 
