@@ -118,6 +118,15 @@ def test_every_module_plays_itself_to_an_ending(app, template, players, nonsense
     assert now.scenario_resolution.conclusion_title in page.text
 
 
+def test_the_last_round_is_told_by_somebody_who_knows_what_was_done(app) -> None:
+    _, session_id = _open_table(app, "last_goodnight", 2)
+    model = StandIn(2)
+    assert _play(_seat(app, session_id), session_id, model)[-1] == Kind.CLOSED
+    told = [context.get("settled", []) for who, context in model.asked if who != "玩家"]
+    assert not told[0] and told[-1] == ["撤下代签，把笔递进窗内"]
+    assert not any("settled" in context for who, context in model.asked if who == "玩家")
+
+
 def test_players_are_only_shown_what_is_on_their_own_page(app) -> None:
     _, session_id = _open_table(app, "whispering_guesthouse", 2)
     table, model = _seat(app, session_id), StandIn(5)

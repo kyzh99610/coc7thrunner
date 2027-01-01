@@ -318,6 +318,10 @@ def _scene(session: SessionState, actor_id: str) -> dict[str, Any]:
             "keeper_notes": [cut(note, 260) for note in (authored.keeper_notes if authored else [])[:3]]}
 
 
+def _settled(session: SessionState) -> dict[str, list[str]]:
+    return {"settled": done} if (done := auto_table.settled(session)) else {}
+
+
 def told_lately(session: SessionState, sources: Sequence[AuthoritativeAction], most: int) -> list[str]:
     """What these players have been told, without what they are asking for now."""
     now = {source.canonical_event_id for source in sources}
@@ -378,7 +382,7 @@ def ruling_context(
         "actions": [{"who": called[source.actor_id], "does": for_model(cut(source.text, 300)),
                      "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()}}
                     for source in sources],
-        **({"reminders": [cut(text, 160) for text in reminders]} if reminders else {}),
+        **_settled(session), **({"reminders": [cut(text, 160) for text in reminders]} if reminders else {}),
         **({"pace": pace} if pace else {}),
     }
     people = [called[source.actor_id] for source in sources]
@@ -408,7 +412,7 @@ def telling_context(
         "recently": told_lately(session, sources, 5),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
                      "learns": cut(one.learns, 300)} for one in told],
-        **({"then": dict(then)} if then else {}),
+        **_settled(session), **({"then": dict(then)} if then else {}),
     }
     return context, _object({"results": _object({one.name: {"type": "string"} for one in told}), "after": {"type": "string"}})
 

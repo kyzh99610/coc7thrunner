@@ -73,6 +73,13 @@ def _undecided(session: SessionState) -> list[ScenarioBeat]:
             and any(_reachable(session, ending) for ending in session.scenario.conclusions if beat.beat_id in _beats_of(ending))]
 
 
+def settled(session: SessionState) -> list[str]:
+    """What an ending hangs on and the party has done, by its title. What only one player knows is left out."""
+    done, counts = keeper_confirmed_beat_ids(session), set().union(*(_beats_of(ending) for ending in session.scenario.conclusions))
+    return [beat.title for beat in session.scenario.beats
+            if beat.beat_id in done & counts and not (beat.keeper_outcome and beat.keeper_outcome.personal_ending_group)]
+
+
 def _beats_of(ending: ScenarioConclusion) -> set[str]:
     return {*ending.required_completed_beat_ids, *(beat for route in ending.alternative_keeper_outcome_routes for beat in route)}
 
