@@ -16,6 +16,7 @@ from coc_runner.dnd.rules import SKILLS
 from coc_runner.dnd.view import PlayerView, health, view_for
 
 NO_ROLL = "不用掷"
+_LOOKING = {"investigation", "perception", "arcana", "history", "nature", "religion", "survival"}  # skills one can search a room with
 HARD = {"容易": 10, "中等": 15, "难": 20}
 RESTS = {"不休息": "", "短休": "short", "长休": "long"}
 NO, YES = "否", "是"
@@ -105,8 +106,8 @@ def spare_deed(table: Table, hero: Hero, taken: Sequence[str]) -> str:
     friend = next((one.name for one in table.heroes if one is not hero and one.fate == "up"), "")
     heard = "".join([table.scene.read_aloud, *(one.text for one in table.log[-12:] if one.kind == "say" and one.only is None)])
     ideas = ["我把这里从头到尾仔细看一遍，留意不对劲的地方。", *(f"我去问{one.name}，这里最近出过什么怪事。" for one in table.adventure.people if one.name in heard), "我守在门口听着外面的动静，让同伴先忙。",
-             *(f"我用“{SKILLS[skill][0]}”的本事，把这里再查一遍。" for skill in hero.skills if skill in SKILLS),
-             *([f"我跟着{friend}，替他照看背后。"] if friend else []), "我们换个地方看看吧，这里差不多了。"]
+             *(f"我用“{SKILLS[skill][0]}”的本事，把这里再查一遍。" for skill in hero.skills if skill in _LOOKING),
+             *([f"我跟着{friend}，替他照看背后。"] if friend else []), "我把火把举高，照照头顶和墙角。", "我请大家先别出声，听听周围的动静。", "我们换个地方看看吧，这里差不多了。"]
     return next((one for one in ideas if one not in before), ideas[-1])
 
 
