@@ -313,7 +313,7 @@ class DndAutoService:
             return
         text = _spoken(table, told, answer, then)
         listeners = [deed.hero_id for deed in batch] if batch[0].private else []
-        moved = bool(found or scene or fighting or reward or ending or words.RESTS.get(ruling.rest))
+        moved = bool(found or fighting or reward or ending or scene and scene.scene_id not in table.visited)
 
         def act(play: Play) -> None:
             now = play.table
@@ -424,6 +424,8 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
     goes_to = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else ""
     ending = ruling.ending if ruling.ending in offered.endings else ""
     quiet = table.auto.quiet if table.auto else 0
+    if quiet >= 2 * PATIENCE and goes_to and all_ai(table) and offered.ways[goes_to].scene_id in table.visited:
+        goes_to = ""  # Round and round the rooms everybody has seen. People may do that, a table of AI would never stop.
     if quiet >= 2 * PATIENCE and not (fighting or goes_to or ending or any(one.finds for one in rulings.values())) and not batch[0].private:
         if offered.checks:
             rulings[next(iter(rulings))] = HeroRuling(finds=next(iter(offered.checks)))

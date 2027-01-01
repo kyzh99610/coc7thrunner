@@ -118,10 +118,23 @@ def offers(table: Table) -> Offers:
         checks={one.when or check_name(one.what): one for one in scene.checks if one.check_id not in table.done_checks},
         ways=ways, rewards={one.where or "、".join(one.items): one for one in scene.rewards if one.reward_id not in table.given},
         # The curtain only falls where the road ends and nobody is left to fight.
-        endings=tuple(one.title for one in table.adventure.endings) if not new and (met or not scene.foes) else (),
+        endings=tuple(one.title for one in table.adventure.endings) if not new and (met or not scene.foes) and _at_the_end(table) else (),
         fight=bool(scene.foes) and not met or any(foe.fights for foe in table.foes),
         rests=_rests(table),
     )
+
+
+def _at_the_end(table: Table) -> bool:
+    """One of the last places of the story, or nothing left to see. A dead end halfway through a big house is neither."""
+    depth, queue = {table.adventure.scenes[0].scene_id: 0}, [table.adventure.scenes[0]]
+    while queue:
+        here = queue.pop(0)
+        for one in here.exits:
+            if one.to not in depth and (target := table.adventure.scene(one.to)):
+                depth[one.to] = depth[here.scene_id] + 1
+                queue.append(target)
+    here_at = depth.get(table.scene.scene_id)
+    return here_at is None or here_at >= max(depth.values()) - 1 or not way_to_something_new(table)
 
 
 def _rests(table: Table) -> tuple[str, ...]:

@@ -17,7 +17,7 @@ from coc_runner.dnd import tactics
 from coc_runner.dnd.adventures import built_in
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.cards import ready_made
-from coc_runner.dnd.models import Table
+from coc_runner.dnd.models import Adventure, Ending, Exit, Scene, Sitting, Table
 from coc_runner.dnd.service import DndService
 from coc_runner.main import create_app
 from tests.dnd_party import brawl, fighter, room, wizard
@@ -168,6 +168,20 @@ def test_the_way_on_opens_when_nothing_happens_for_too_long(tables) -> None:
     now = tables.table(table_id)
     assert now.done_checks or len(now.visited) > 1
     assert any("没有进展" in context.get("pace", "") for _, context in model.asked)
+
+
+def test_a_dead_end_halfway_through_is_not_the_end_of_the_story() -> None:
+    def scene(name: str, *ways: str) -> Scene:
+        return Scene(scene_id=name, title=name, read_aloud="。", exits=[Exit(to=one) for one in ways])
+
+    house = Adventure(title="大房子", endings=[Ending(title="出来了")],
+                      scenes=[scene("门口", "大堂"), scene("大堂", "书房", "楼上"), scene("书房", "大堂"), scene("楼上", "大堂", "阁楼"), scene("阁楼", "楼上", "地下"), scene("地下", "阁楼")])
+    play = room(fighter())
+    play.table.adventure = house
+    play.table.auto = Sitting(dm=True)
+    for here, walked, ends in (("书房", "门口 大堂 书房", False), ("书房", "门口 大堂 书房 楼上", False), ("书房", "门口 大堂 书房 楼上 阁楼 地下", True), ("地下", "门口 大堂 楼上 阁楼 地下", True), ("阁楼", "门口 大堂 楼上 阁楼", False)):
+        play.table.scene_id, play.table.visited = here, walked.split()
+        assert bool(words.offers(play.table).endings) is ends, (here, walked)
 
 
 def test_offers_hold_the_ending_back_until_the_road_ends(tables) -> None:
