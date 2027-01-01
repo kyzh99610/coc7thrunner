@@ -385,8 +385,10 @@ def _without_refrain(text: str, before: Sequence[str]) -> str:
 
 
 def same_again(text: str, before: Iterable[str]) -> bool:
-    """A small model likes to repeat itself; most of the same words is the same action."""
-    words = runs(text, size=3)
+    """A small model likes to repeat itself; most of the same words is the same action, whatever is said along with it."""
+    before, words, deed = list(before), runs(text, size=3), runs(_unquoted(text), size=3)
+    if len(deed) >= 5 and any(len(deed & runs(_unquoted(old), size=3)) >= .8 * len(deed) for old in before):
+        return True
     return bool(words) and any(len(words & runs(old, size=3)) >= .7 * len(words) for old in before)
 
 
@@ -523,7 +525,8 @@ def telling_context(
         "known": [clue.title for clue in _known(session, sources)][-8:],
         "recently": told_lately(session, sources, 5),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
-                     "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {})} for one in told],
+                     "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
+                     **({"not_here": where_to_find(session, *gone)} if one.name not in hears and (gone := not_here(session, one.action.text)) else {})} for one in told],
         **_settled(session), **({"then": dict(then)} if then else {}),
     }
     return context, _object({"results": _object({one.name: {"type": "string"} for one in told}), "after": {"type": "string"}})
@@ -660,7 +663,7 @@ def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offe
 _PERSUADES = ("skill:恐吓", "skill:话术", "skill:说服", "skill:取悦", "skill:魅惑")
 
 
-_TRADES = re.compile("[院校馆社所局镇村族船队警店]长|老板娘?|店主|掌柜|医生|大夫|护士|神父|牧师|修女|管家|司机|警[察官探]|房东|服务员|酒保|教授|老师|守卫|门卫")
+_TRADES = re.compile("[院校馆社所局镇村族船队警店会]长|姐姐|妹妹|哥哥|弟弟|母亲|父亲|警察|巡查|婆婆|爷爷|奶奶|老板娘?|店主|掌柜|医生|大夫|护士|神父|牧师|修女|管家|司机|警[察官探]|房东|服务员|酒保|教授|老师|守卫|门卫")
 
 
 def called_by(npc: Any, text: str) -> str:
@@ -677,6 +680,45 @@ def listener(session: SessionState, text: str) -> str:
     if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, text))]:
         return min(named)[1]
     return here[0].name if len(here) == 1 and re.search("[他她]|对方|“|问|说", text) else ""
+
+
+def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None:
+    """“I ask the constable”, and the constable is down at the harbour. Nobody else plays him meanwhile."""
+    here = {npc.npc_id for npc in voices_here(session, session.participants[0].actor_id)}
+    told = _unquoted(text)
+
+    def sought(npc: ScenarioNPC) -> str:
+        word = re.escape(called_by(npc, told))
+        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫住?)(?:了|着|一下)?{word}|^{word}[，,：:]", told) else ""
+    wanted = [(npc, word) for npc in session.scenario.npcs if (word := sought(npc))]
+    return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
+
+
+def has_to_do_with(clue: ScenarioClue, npc: ScenarioNPC, called: str) -> bool:
+    return any(word in text for word in (_short_name(npc.name), called) for text in (clue.text, *clue.alternate_paths))
+
+
+def asked_for(said: Iterable[str], waiting: Iterable[ScenarioNPC]) -> str:
+    """Somebody the players speak to who is about, and has not been introduced yet."""
+    waiting = list(waiting)
+    return next((npc.name for text in said for npc in waiting if (word := re.escape(called_by(npc, text))) and re.search(f"(?:问|找|喊|叫|跟|对)(?:了|着)?{word}|^{word}[，,：:]", text)), "")
+
+
+def where_to_find(session: SessionState, npc: ScenarioNPC, called: str) -> str:
+    """What can be said about it: nobody knows more than the way to an open place."""
+    runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
+    place = next((scene.title for scene in auto_table.exits(session) if runtime and runtime.present_in_scene and scene.scene_id == runtime.active_scene_id), "")
+    return f"{called}不在这里" + (f"，多半在{place}" if place else "")
+
+
+def works_on(text: str, ways: Iterable[str]) -> str:
+    """“I light the lighthouse”, said on the beach: first somebody has to walk there."""
+    told = _from_here_on(_unquoted(text))
+    does = "点[亮燃着]|打开|关[上掉]|修[好理]?|拆|砸|烧|炸|搜|翻|检查|锁"
+    return next((way for way in ways if re.search(f"(?:把|将){re.escape(way)}[^，。]{{0,4}}(?:{does}|点|关)|(?:{does})(?:一?下|一遍|掉)?{re.escape(way)}", told)), "")
+
+
+ON_THE_WAY = "这一轮只写动身。要在{}动手的事，到了那里再做，别写已经做成了。"
 
 
 def what_fits(session: SessionState, source: AuthoritativeAction, choices: Mapping[str, str], roll: str) -> str:

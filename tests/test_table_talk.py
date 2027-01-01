@@ -211,6 +211,31 @@ def test_whoever_is_spoken_to_is_the_one_who_answers(app) -> None:
     assert not words.left_unanswered(source.text, "老板放下抹布：“没人来过。”", ["林舟"], hears=npc.name)
 
 
+def test_nobody_else_plays_whoever_is_not_here(app) -> None:
+    table = Two(app, module="last_goodnight")
+    table.until_it_waits()
+    now = table.now
+    runtimes = now.canonical_state.npc_runtime
+    away = next(npc for npc in now.scenario.npcs if npc.npc_id in runtimes)
+    away.role, way = "三十来岁的灯塔看守长", auto_table.exits(now)[0]
+    runtimes[away.npc_id].present_in_scene, runtimes[away.npc_id].active_scene_id = True, way.scene_id
+    for text in (f"我问{away.name}昨晚谁来过。", f"我给{away.name}塞两百块钱。", f"{away.name}，你昨晚在哪？"):
+        gone = words.not_here(now, text)
+        assert gone and gone[0].npc_id == away.npc_id and words.where_to_find(now, *gone) == f"{away.name}不在这里，多半在{way.title}", text
+    assert not words.not_here(now, "我翻翻抽屉。") and not words.not_here(now, f"我在本子上写：{away.name}可疑。")
+
+
+def test_lighting_the_lighthouse_takes_going_there_first() -> None:
+    for text, way in (("我把灯塔点着", "灯塔"), ("我搜一下仓库", "仓库"), ("我看看灯塔为什么不亮", ""), ("我把灯点着", ""), ("我说：“把灯塔点着！”", "")):
+        assert words.works_on(text, ["灯塔", "仓库"]) == way, text
+
+
+def test_the_same_step_back_is_the_same_whatever_is_said_with_it() -> None:
+    before = ["我退到门口，观察房间布局：“别冲动，海里有东西。”"]
+    assert words.same_again("我退到门口，观察房间布局：“海风这么大，船随时会翻。”", before)
+    assert not words.same_again("我问老板：“昨晚谁来过？”", ["我问老板：“后院锁着吗？”"])
+
+
 def test_nobody_in_the_story_fails_a_stealth_roll() -> None:
     assert words.told_by_keeper("林舟想溜下楼，却因潜行失败踩响了楼板。老板说：“你的调查失败了。”", "林舟") == "林舟想溜下楼，却踩响了楼板。老板说：“你的调查失败了。”"
 

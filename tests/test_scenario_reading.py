@@ -17,7 +17,7 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
 from coc_runner.application.reading_notes import opening
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight, lost_in_the_book
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -135,8 +135,15 @@ def _read(model: Librarian, text: str = BOOK, **more: Any):
 
 # --- the words in a file ---------------------------------------------------------------------------------------------
 
+def test_the_hook_does_not_tell_the_truth() -> None:
+    hook = "1950 年夏末，一座小岛。老周的女儿失踪了，他请你们来找人。你们得知，回来的人并非鬼魂，而是记忆。核心任务是守住灯塔。8 月 13 日 17:30，全岛点灯。你们可跟着她走到海边。"
+    assert opening(hook) == "1950 年夏末，一座小岛。老周的女儿失踪了，他请你们来找人。"
+
+
 def test_who_is_missing_does_not_sit_in_the_first_room() -> None:
     assert all(_MISSING.search(role) for role in ("失踪的程序员，游戏的作者", "程序员，离奇失踪", "年轻妇人，后牺牲自己", "早稻田学生，下落不明"))
+    book = "小满失踪已经九天。没人知道小满为什么失踪。大家都在找失踪的女孩小满。姐姐阿宁说，小满失踪那晚她在家。老陈调查失踪案。"
+    assert lost_in_the_book("小满", book) and not lost_in_the_book("阿宁", book) and not lost_in_the_book("老陈", book)
     assert not any(_MISSING.search(role) for role in ("失踪的程序员的妹妹", "调查五起失踪案的刑警", "寻找失踪哥哥的画家", "失踪者的房东"))
 
 
@@ -238,6 +245,7 @@ def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("地下密医，扮成蒙面侠客") == ("地下密医", "扮成蒙面侠客") and _public("矿镇治安官，原劫匪受招安")[0] == "矿镇治安官"
     assert _public("庄重冷静的女院长，思想受轻微污染")[0] == "庄重冷静的女院长" and _public("图书馆看守人，不敢面对地下的惨叫")[0] == "图书馆看守人"
     assert _public("美国灵媒，连名字都是编的") == ("美国灵媒", "连名字都是编的")
+    assert _public("保健室护士，校长的同党")[0] == "保健室护士" and _public("图书管理员，怀疑学校掩盖历史")[0] == "图书管理员"
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
     assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
     assert all(_LONG_GONE.search(role) for role in ("已遇害的冰淇淋贩子", "十四世纪贵族出身的主保圣人", "三年前去世的看守人")) and not _LONG_GONE.search("丈夫去世的老板娘，儿子遇害后不再说话")

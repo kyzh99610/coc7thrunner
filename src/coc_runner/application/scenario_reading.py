@@ -429,8 +429,10 @@ class ScenarioReader(Reader):
             if person.role.startswith(("调查员", "玩家")) or _KIN.fullmatch(person.name):
                 continue
             seen, hidden = _public(person.looks or person.role)
+            seen = re.sub(rf"(^|[，,]){re.escape(person.name)}(?=[，,]|$)", "", seen).strip("，,") or seen  # “这里有个人：灯守，灯守，满脸疲惫”
+            seen = re.sub(rf"(?<=.[岁的师员长士家]){re.escape(person.name)}(?=[，,]|$)", "", seen)
             hidden = person.role if person.looks else hidden
-            about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") else "")
+            about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
                            "initial_scene": None if about or not seen or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(find_name(person.place, homes) if person.place else "")})
@@ -500,6 +502,13 @@ def dead_in_the_book(name: str, book: str, others: Iterable[str] = ()) -> bool |
     return False if busy >= 8 and busy >= 4 * gone else None
 
 
+def lost_in_the_book(name: str, book: str) -> bool:
+    """Whether the book keeps saying that somebody is missing. Whoever everybody is looking for does not stand in the hall."""
+    called = re.escape(_untitled(re.split("[·•・]", name)[0]))
+    return len(called) >= 2 and len(re.findall(
+        f"{called}(?:[·•・][^，。；\n]{{1,8}}?)?(?:已经?|突然|神秘|离奇|为什么|怎么|也|就|是[^，。]{{0,6}})*失踪|失踪(?!案|后|前|当|那|了|时)[^，。；！？\n]{{0,8}}{called}", book)) >= 3
+
+
 _BY_DICE = re.compile(r"(?:如果|若|假如)?(?:调查员们?)?(?:可以?|能够?)?(?:通过|进行|成功)?(?:一次|一个)?(?:成功的)?[\u4e00-\u9fff/／或、]{0,14}?检定(?:成功)?(?:后|的话|时)?[，,]?(?:则|就)?(?:可以?|能够?|会)?(?:得知|发现|听出|看出|知道|注意到|意识到)?[：:，,]?")
 _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|会|将)?(?:得知|发现|看到|看见|听到|听见|注意到|了解到|知道|意识到)?(?:了(?=[一几个些两三本张封把件]))?[：:，]?")
 
@@ -516,7 +525,7 @@ _GIVES_AWAY = re.compile(
 
 def in_plain_sight(text: str, never: Sequence[str] = ()) -> str:
     """What anybody sees on walking in. Sentences that say what it means are left to the Keeper."""
-    kept = [part for part in sentences(tidy(text)) if not _GIVES_AWAY.search(part) and not any(name in part for name in never)]
+    kept = [part for part in sentences(tidy(text)) if not _GIVES_AWAY.search(part) and not re.match("若(?!干|隐)|如果|假如|要是", part) and not any(name in part for name in never)]
     return re.sub("(?:所有|全体)?调查员们?", "你们", "".join(kept)).strip()
 
 
@@ -535,7 +544,7 @@ def _public(role: str) -> tuple[str, str]:
     """What anybody can see of a person, and what the book lets slip about them in the same breath."""
     pieces = [piece.strip() for piece in re.split("[，,；;。]", role) if piece.strip()]
     secret = [piece for piece in pieces if _SECRET.search(piece)]
-    seen = [piece for piece in pieces if piece not in secret and "调查员" not in piece]
+    seen = [piece for piece in pieces if piece not in secret and "调查员" not in piece and "玩家" not in piece]
     if not seen:  # “被囚禁并改造的十四岁修女” is still a nun of fourteen.
         seen = [rest for piece in secret if len(rest := piece.rpartition("的")[2]) >= 2 and rest != piece and not _SECRET.search(rest)]
     kept = [piece for number, piece in enumerate(seen) if not number or len("，".join(seen[:number + 1])) <= 40]
@@ -554,4 +563,4 @@ def _nobody_finds(text: str) -> bool:
 _MONSTROUS = re.compile("怪物|怪兽|生物|触手|触须|幽灵|鬼魂|亡灵|尸体|神话|已故|死者|溺亡|被吃|机械造物|人形")
 
 
-_SECRET = re.compile("污染|感染|惨叫|不敢面对|暗示|活化|头颅|保持不死|祭品|献祭|牺牲|[是都]编的|骗子|假的|冒牌|扮成|扮作|异化|招安|炼制|提取|尸体|进化|肢解|活化|曾为|曾经|盲信|憎恨|害死|负罪|罪恶感|幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")
+_SECRET = re.compile("污染|感染|惨叫|不敢面对|暗示|活化|头颅|保持不死|引导|蛊惑|同党|共生|自愿|掩盖|恐惧|谣言|孢|祭品|献祭|牺牲|[是都]编的|骗子|假的|冒牌|扮成|扮作|异化|招安|炼制|提取|尸体|进化|肢解|活化|曾为|曾经|盲信|憎恨|害死|负罪|罪恶感|幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")

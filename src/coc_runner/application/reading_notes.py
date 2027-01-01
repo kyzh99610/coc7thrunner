@@ -90,7 +90,7 @@ def first_look(seen: Sequence[str]) -> str:
     return next((text for text in seen if len(text) >= 25), max(seen, key=len, default=""))
 
 
-_LATER_ON = re.compile("如果|若(?!干)|否则|最终|随后[会将]|[会将]在?随后|密室|隐[蔽藏]|[暗密]门|暗道|暗格|解密|破译|阅读[^，。]{0,20}后")
+_LATER_ON = re.compile("并非|核心任务|真相|[你]们可(?!以)|调查员可(?!以)|\\d+ ?月 ?\\d+ ?日[^，。]{0,4}\\d+[:：]\\d+|如果|若(?!干)|否则|最终|随后[会将]|[会将]在?随后|密室|隐[蔽藏]|[暗密]门|暗道|暗格|解密|破译|阅读[^，。]{0,20}后")
 
 
 def opening(text: str) -> str:

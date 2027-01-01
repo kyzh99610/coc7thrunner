@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import AT_A_COST, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, led_astray, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, together, told_by_keeper, where_to, whole
+from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, led_astray, left_unanswered, nothing_handed_over, nothing_settled, off_the_map, own_way, same_again, split_up, together, told_by_keeper, where_to, whole, works_on
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -333,6 +333,8 @@ class DndAutoService:
         then = {**({"goes_to": scene.title} if scene else {}), **{key: text for key, text in (("stays", ruling.stays), ("together", ruling.together)) if text}, **({"fight": "、".join(words._foes(table, offered))} if fighting else {"stirs": "、".join(words._foes(table, offered))} if _stirring(table, offered) and not scene else {}),
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
+        if scene and any(works_on(one.does, [scene.title]) for one in told):
+            then["first"] = ON_THE_WAY.format(scene.title)
         if scene and (slipped := [one.name for one in told if one.missed is not None]):
             then["cost"] = AT_A_COST.format("、".join(slipped), scene.title)
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
@@ -506,7 +508,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
     goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else "", ""
     # Whoever has just been told that it is not so has not agreed to go anywhere.
     people = ["" if called[deed.hero_id] in claims else own_way(deed.text) for deed in everybody if table.auto and deed.hero_id not in table.auto.seats]
-    wanted = [where_to([text], offered.ways) for text in people]
+    wanted = [where_to([text], offered.ways) or works_on(text, offered.ways) for text in people]
     if not fighting and (wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted):
         goes_to = next(filter(None, wanted))
     if goes_to and people and not agreed_to_go(people, goes_to):

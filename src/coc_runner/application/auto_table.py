@@ -572,6 +572,9 @@ class AutoTableService:
             if ruling.goes_to and words.just_walks(session, source, offered, name, roll):
                 roll = words.NO_ROLL
             roll = words.what_fits(session, source, offered.rolls[name], roll)
+            if gone := words.not_here(session, source.text):
+                roll = words.NO_ROLL  # There is nobody to talk round, and nothing he could hand over.
+                finds = "" if finds and words.has_to_do_with(offered.clues[finds], *gone) else finds
             if finds:
                 taken.add(finds)
                 if _tried_before(session, offered.clues[finds]):
@@ -594,7 +597,7 @@ class AutoTableService:
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
         said = ["" if called[source.actor_id] in offered.claims else words.own_way(source.text) for source in people]  # Being told that it is not so, nobody has agreed to go.
-        wanted = [words.where_to([text], offered.ways) for text in said]
+        wanted = [words.where_to([text], offered.ways) or words.works_on(text, offered.ways) for text in said]
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
         near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
@@ -626,7 +629,7 @@ class AutoTableService:
         told = {} if stays or other_way or any(words.split_up(source.text) for source in people) or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
         return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "decision": decision, "results": told, "claims": dict(offered.claims),
                                          "together": words.TOGETHER.format(goes_to) if goes_to and any(words.split_up(source.text) for source in people) else "",
-                                         "enters": ruling.enters if ruling.enters in offered.entering else "",
+                                         "enters": ruling.enters if ruling.enters in offered.entering else words.asked_for(said, offered.entering.values()),
                                          "fright": ruling.fright if ruling.fright in offered.frights else "不用"})
 
     def _tell(self, session: SessionState, step: Next, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
@@ -653,6 +656,8 @@ class AutoTableService:
             told.append(Told(source, name, roll, learns, missed=passed is False))
         then = {key: value for key, value in (("goes_to", ruling.goes_to), ("stays", ruling.stays), ("together", ruling.together), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
+        if ruling.goes_to and any(words.works_on(one.action.text, [ruling.goes_to]) for one in told):
+            then["first"] = words.ON_THE_WAY.format(ruling.goes_to)
         if ruling.goes_to and (slipped := [one.name for one in told if one.missed]):
             then["cost"] = words.AT_A_COST.format("、".join(slipped), ruling.goes_to)
         before, theirs = words.told_lately(session, sources, 12), [event.text for event in session.timeline if event.actor_type == ActorType.INVESTIGATOR][-8:]

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, SerializeAsAny, ValidationError
 
 from coc_runner.config import Settings
 from coc_runner.domain.models import LanguagePreference
+from coc_runner.domain.off_limits import within_limits
 from coc_runner.toolbox.asking import Answer, CannotUseTools, ask
 from coc_runner.toolbox.tool import Chair, Rules
 
@@ -31,6 +32,7 @@ LocalLLMWorkspaceKey = Literal[
     "scenario_part", "scenario_story", "scenario_places", "scenario_people", "scenario_views", "scenario_clues", "scenario_endings",
     "adventure_part", "adventure_places", "adventure_story", "adventure_views", "adventure_finds", "adventure_foes", "adventure_endings",
 ]
+ALWAYS = "always_system_prompt.txt"  # Said to every model along with its task.
 PROMPT_FILES = {
     "keeper_player_turn_draft": (
         "keeper_player_turn_draft_system_prompt.txt",
@@ -448,7 +450,7 @@ class LocalLLMService:
                 **({} if request.answer_schema is None else {"answer_schema": request.answer_schema}),
             )
             try:
-                assistant = self._parse_assistant_payload(raw_output, payload_type)
+                assistant = self._parse_assistant_payload(within_limits(raw_output), payload_type)
             except ValueError as exc:
                 return LocalLLMAssistantResult(
                     status="unavailable",
@@ -513,7 +515,7 @@ class LocalLLMService:
                 context_json,
             )
         )
-        return system_prompt, user_prompt
+        return f"{system_prompt.rstrip()}\n{_load_prompt_template(ALWAYS)}", user_prompt
 
     @staticmethod
     def _parse_assistant_payload(raw_output: str, payload_type: type[BaseModel] = LocalLLMAssistantPayload) -> BaseModel:

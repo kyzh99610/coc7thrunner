@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -23,6 +24,7 @@ from coc_runner.config import (
     normalize_local_llm_provider_setting,
     resolve_ollama_model_selection,
 )
+from coc_runner.domain.off_limits import within_limits
 from coc_runner.main import create_app
 
 
@@ -460,3 +462,13 @@ def test_a_model_caught_in_one_word_may_be_asked_again(monkeypatch: pytest.Monke
     result = service.generate_assistant(_draft_request())
     assert result.status == "unavailable" and result.unusable is again
     assert ("再试一次" in str(result.error_message)) is again
+
+
+def test_no_model_writes_anything_sexual_about_somebody_under_age() -> None:
+    answer = '{"results": {"林舟": "门开了。那个十六岁的女孩赤裸着走出来。风很冷。"}, "after": "远处有钟声。"}'
+    assert json.loads(within_limits(answer)) == {"results": {"林舟": "门开了。风很冷。"}, "after": "远处有钟声。"}
+    for fine in ("学生们在走廊里说话。", "墙上的油画里有个赤裸的巨人。", "他 45 岁，和妻子的性关系早就冷淡了。", "三十六岁的她赤裸着手臂推开门。"):
+        assert within_limits(fine) == fine
+    provider = _RecordingProvider("{}")
+    LocalLLMService(provider, enabled=True).generate_assistant(_draft_request())
+    assert "未满十八岁" in provider.system_prompt.splitlines()[-1]
