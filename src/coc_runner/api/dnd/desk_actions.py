@@ -213,6 +213,7 @@ def _scene(play: Play, form: Form) -> None:
     scene.title = line(form, "title", "地点或场面", limit=40, needed=True)
     scene.read_aloud, scene.notes, scene.fight_note = (words(form, key, label, limit=6000) for key, label in (
         ("read_aloud", "念给大家听"), ("notes", "只有你看得到的"), ("fight_note", "打起来的话")))
+    scene.meant_for = number(form, "meant_for", "到这里该有几级", 0, 20, 0)
 
 
 def _scene_add(play: Play, form: Form) -> None:

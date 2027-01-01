@@ -170,6 +170,21 @@ def test_the_way_on_opens_when_nothing_happens_for_too_long(tables) -> None:
     assert any("没有进展" in context.get("pace", "") for _, context in model.asked)
 
 
+def test_everybody_grows_on_the_way_to_a_place_written_for_more(tables) -> None:
+    """Fights give experience; a party that talked its way through still has to stand a chance at the end."""
+    auto, table_id = _open(tables, players=3, people=(0,))
+    tables.change(table_id, lambda play: play.go_to("camp"), label="走过去")
+    table = tables.table(table_id)
+    person = table.heroes[0]
+    tables.change(table_id, lambda play: play.declare(person.hero_id, "我们去河底的礼拜堂。"), label="说话")
+    model = StandIn(3, picks=lambda key, offered: "河底的礼拜堂" if key == "goes_to" and "河底的礼拜堂" in offered else next((one for one in ("否", words.NO_ROLL, "") if one in offered), None))
+    _play(auto, table_id, model, steps=12)
+    table = tables.table(table_id)
+    assert table.scene.meant_for == 2 and table.scene_id == "chapel"
+    assert table.heroes[0].owed_levels == 1, "a person takes the new level on their own page"
+    assert [hero.level for hero in table.heroes[1:]] == [2, 2]
+
+
 def test_a_dead_end_halfway_through_is_not_the_end_of_the_story() -> None:
     def scene(name: str, *ways: str) -> Scene:
         return Scene(scene_id=name, title=name, read_aloud="。", exits=[Exit(to=one) for one in ways])

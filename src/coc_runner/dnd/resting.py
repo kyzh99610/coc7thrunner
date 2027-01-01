@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from coc_runner.dnd.cards import level_up
 from coc_runner.dnd.gear import RATION
-from coc_runner.dnd.models import Hero, Item
+from coc_runner.dnd.models import Hero, Item, Scene
 from coc_runner.dnd.packs import Packs
 from coc_runner.dnd.rules import ABILITIES, TIRED_2014, Amount, Refusal, level_for_xp, roll_amount
 from coc_runner.dnd.spells import SPELLS
@@ -136,6 +136,10 @@ class Resting(Packs):
                 raise Refusal(f"{hero.name}已经 20 级了。")
             hero.owed_levels += 1
         self.note("loot", f"{'、'.join(self.hero(one).name for one in dict.fromkeys(hero_ids))}可以升级了！")
+
+    def not_ready_for(self, scene: Scene) -> list[Hero]:
+        """Who is still below the level this place was written for."""
+        return [hero for hero in self.table.heroes if hero.made and hero.fate != "dead" and hero.level + hero.owed_levels < scene.meant_for]
 
     def take_level(self, hero_id: str, *, roll: bool, raises: Sequence[str] = (), path: str = "", style: str = "") -> None:
         hero = self.hero(hero_id)

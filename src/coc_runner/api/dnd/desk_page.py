@@ -209,7 +209,10 @@ def _here(table: Table, forms: Forms) -> str:
                                            "带大家过去", hidden={"scene_id": target.scene_id}), hint=("去过了 · " if target.scene_id in table.visited else "") + one.how)
         for one in scene.exits if (target := table.adventure.scene(one.to)))
     read = more("念给大家听的", lines(scene.read_aloud, "read-aloud") + phrases(SAY, [("放进“接着讲”", scene.read_aloud)])) if scene.read_aloud else ""
-    body = (read + lines(scene.notes, "keeper-only") + (f"<h3>可以掷的</h3>{checks}" if checks else "") + foes + (f"<h3>能拿到的</h3>{rewards}" if rewards else "")
+    behind = Play(table, FairDice()).not_ready_for(scene)
+    rise = (f'<div class="keeper-prompt"><p>这一段是给 {scene.meant_for} 级写的。{e("、".join(hero.name for hero in behind))}还不到。</p>'
+            + forms("level-up", "", "让他们升一级", hidden={f"hero_{hero.hero_id}": "1" for hero in behind}, look="secondary", css="form-line") + "</div>") if behind else ""
+    body = (read + rise + lines(scene.notes, "keeper-only") + (f"<h3>可以掷的</h3>{checks}" if checks else "") + foes + (f"<h3>能拿到的</h3>{rewards}" if rewards else "")
             + (f"<h3>接下来去哪</h3>{exits}" if exits else ""))
     return card(scene.title, body or '<p class="empty">这个场景还没有准备什么。可以在“剧本”里写。</p>', anchor="here")
 

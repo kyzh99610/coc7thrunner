@@ -4,7 +4,7 @@
 
 规则和骰子由程序算，剧情由主持人决定。不联网也能玩，不需要注册账号，存档都在自己电脑上。人不够时，可以让自己电脑上的 AI 来主持或补位。
 
-> **In English:** TTRPG Master is a local-first virtual tabletop for *Call of Cthulhu* 7th edition and D&D 5e (2014 and 2024 rules), for one Keeper or DM and one to four players on the same network. The program does the rules and the dice, people tell the story, and an optional local model can write drafts for the Keeper or, in *Call of Cthulhu*, take the Keeper's chair and fill empty seats when you ask it to. The interface is in Simplified Chinese.
+> **In English:** TTRPG Master is a local-first virtual tabletop for *Call of Cthulhu* 7th edition and D&D 5e (2014 and 2024 rules), for one Keeper or DM and one to four players on the same network. The program does the rules and the dice, people tell the story, and an optional local model can write drafts for the Keeper, or take the Keeper's or DM's chair and fill empty seats when you ask it to. A *Call of Cthulhu* campaign can also be played from a QQ group. The interface is in Simplified Chinese.
 
 - **能从头玩到尾**：十个自带剧本，有线索、战斗、追逐、理智、结局，打完可以接着开下一场。
 - **秘密守得住**：每位玩家用自己的手机或电脑，只看得到自己该知道的。
@@ -123,19 +123,27 @@
 
 主持人看过、改过、批准了，才会进到团里。
 
-### 让 AI 主持或补位（只在克苏鲁）
+### 让 AI 主持或补位
 
-开新团时展开“让本地 AI 主持或补位”，选好谁由 AI 来当。开局以后也能在主持台上换，随时能停。不选就全由真人来。
+克苏鲁在开新团时展开“让本地 AI 主持或补位”，龙与地下城在“准备开场”的最上面，选好谁由 AI 来当。开局以后也能在主持台上换，随时能停。不选就全由真人来。
 
 - **一个人玩**：AI 当主持人，你直接在自己的页面上玩，不用看写着真相的主持台；
-- **人不够**：AI 玩空着的位置，只看得到那位调查员该知道的；
+- **人不够**：AI 玩空着的位置，只看得到那个人物该知道的；
 - **看一局**：全由 AI 来，可以走一轮、连走五轮，或者一直走到结局。
 
 每个 AI 玩家都有自己的脾气：谨慎、直率、热血、体贴、好奇或多疑。可以替他选，也可以随它，同桌的几位不会撞。
 
-这时 AI 说的话直接进到团里，不经过谁批准。骰子、线索和结局仍然照规则和剧本来，它改不了。打斗、追逐、重伤和发疯它不碰，会停下来等真人主持；它也不会把大家分成两组。
+这时 AI 说的话直接进到团里，不经过谁批准。骰子、线索和结局仍然照规则和剧本来，它改不了。它也不会把大家分成两组。
+
+打起来的时候，两种团不一样。克苏鲁的打斗、追逐、重伤和发疯，AI 不碰，会停下来等真人主持。龙与地下城的战斗由程序接着打：怪物和 AI 的人物照规则行动，你的人物轮到时等你，AI 只把每一轮讲成故事。
 
 讲得好不好看模型。用 `qwen3:14b` 试玩过，情节通顺；更小的模型会差一些。
+
+## 在 QQ 群里玩（可选）
+
+克苏鲁的团可以接到一个 QQ 群：在群里说要做什么，发“掷”就掷骰，只给一个人看的内容私聊他。能用 QQ 官方机器人，也能接自己装的 OneBot 协议端。机器人要你自己去 QQ 开放平台建一个，步骤见[在 QQ 群里玩](docs/qq.md)。
+
+默认不接。接上以后，这个群的对话会经过腾讯的服务器。
 
 ## 存档
 

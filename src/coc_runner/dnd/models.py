@@ -449,6 +449,7 @@ class Scene(Part):
     foes: list[FoeGroup] = Field(default_factory=list, max_length=10)
     ground: Ground | None = None  # drawn beforehand
     fight_note: Prose = ""
+    meant_for: int = Field(default=0, ge=0, le=20)  # the level everybody should have by the time they get here
     rewards: list[Reward] = Field(default_factory=list, max_length=12)
     exits: list[Exit] = Field(default_factory=list, max_length=12)
 

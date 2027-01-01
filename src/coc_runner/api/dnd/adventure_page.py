@@ -43,7 +43,8 @@ def _scene(table: Table, scene: Scene, forms: Forms) -> str:
     body = (lines(scene.read_aloud, "read-aloud") + lines(scene.notes, "keeper-only") + lists + ground
             + ("" if here or table.status != "playing" else forms("go", prose("text", "到了以后念给大家听", scene.read_aloud, rows=4), "带大家去这里", hidden=fixed))
             + drawer("改这一段", forms("scene", write("title", "地点或场面", scene.title, limit=40, needed=True) + prose("read_aloud", "到了以后念给大家听", scene.read_aloud, rows=6)
-                                   + prose("notes", "只有你看得到的", scene.notes, rows=6) + prose("fight_note", "打起来的话", scene.fight_note, rows=3), "存下", hidden=fixed))
+                                   + prose("notes", "只有你看得到的", scene.notes, rows=6) + prose("fight_note", "打起来的话", scene.fight_note, rows=3)
+                                   + count("meant_for", "到这里大家该有几级（不管就空着）", scene.meant_for or "", low=1, high=20), "存下", hidden=fixed))
             + drawer("加一条检定", forms("scene-check", '<div class="field-grid">' + pick("what", "掷什么", _CHECKS) + count("dc", "难度 DC", 13, low=1, high=40)
                                     + write("when", "什么时候掷", example="例如 翻看钟楼的地板") + "</div>" + prose("passed", "过了告诉玩家什么", rows=2) + prose("failed", "没过呢", rows=2), "加上", hidden=fixed))
             + drawer("加敌人", forms("scene-foe", '<div class="field-grid">' + kind_pick(table) + count("base", "固定几个", 0, high=40)

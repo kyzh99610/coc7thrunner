@@ -331,6 +331,8 @@ class DndAutoService:
                 play.rest(words.RESTS[ruling.rest])
             if scene and not fighting:
                 play.go_to(scene.scene_id, "" if scene.scene_id in now.visited else scene.read_aloud)
+                while behind := play.not_ready_for(scene):
+                    play.grant_level([hero.hero_id for hero in behind])
             elif fighting:
                 _begin_fight(play)
             now.auto.told = now.log[-1].entry_id

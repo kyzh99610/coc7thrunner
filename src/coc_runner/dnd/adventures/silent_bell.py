@@ -130,7 +130,7 @@ SILENT_BELL = Adventure(
             exits=[Exit(to="chapel", how="老葛的地图上，洞后面有一道石阶往下"), Exit(to="square", how="先把老葛送回镇上")],
         ),
         Scene(
-            scene_id="chapel", title="河底的礼拜堂",
+            scene_id="chapel", title="河底的礼拜堂", meant_for=2,
             read_aloud="石阶一直往下，墙上的水珠往上流。\n\n"
                        "最底下是一间小礼拜堂。十几张石床排成两行，都空着，床面上留着人躺过的印子。水没到脚踝，冷得像刀子。\n\n"
                        "尽头的祭坛前站着一个穿盔甲的人，水草从他的头盔里垂下来。他一只手拄着剑，另一只手里提着一根铁棒，提得很小心，像提着一盏灯。\n\n"
