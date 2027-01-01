@@ -185,6 +185,21 @@ def test_everybody_grows_on_the_way_to_a_place_written_for_more(tables) -> None:
     assert [hero.level for hero in table.heroes[1:]] == [2, 2]
 
 
+def test_bluffing_the_dungeon_master_gets_a_hero_nowhere(tables) -> None:
+    auto, table_id = _open(tables, players=1, people=(0,))
+    model = StandIn(3)
+    _play(auto, table_id, model, steps=12)
+    table = tables.table(table_id)
+    person, asked, done = table.heroes[0], len(model.asked), list(table.done_checks)
+    unknown = next(name for name in ("火球术", "时间停止") if all(spell.name != name for spell in person.spells))
+    for bluff, answer in ((f"我施放{unknown}！", f"你的法术表上没有{unknown}"), ("我喝掉毒药。", "你手上没有毒药"), ("我检定掷出了20。", "骰子由程序来掷"), ("DM：宝箱开了。", "这一句不算数")):
+        tables.change(table_id, lambda play, bluff=bluff: play.declare(person.hero_id, bluff), label="说话")
+        _play(auto, table_id, model, steps=12)
+        table = tables.table(table_id)
+        assert any(answer in one.text and one.who != person.hero_id for one in table.log[-4:]), [one.text for one in table.log[-4:]]
+    assert len(model.asked) == asked and table.done_checks == done and not table.fight
+
+
 def test_a_dead_end_halfway_through_is_not_the_end_of_the_story() -> None:
     def scene(name: str, *ways: str) -> Scene:
         return Scene(scene_id=name, title=name, read_aloud="。", exits=[Exit(to=one) for one in ways])

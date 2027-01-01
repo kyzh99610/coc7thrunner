@@ -554,6 +554,63 @@ def _own_module(client: TestClient, **changes: Any) -> str:
     return f"draft:{re.findall(r'name=.workcopy_id.[^>]*value=.([^\"]+).', keeper.page.html)[0]}"
 
 
+def test_bluffing_the_keeper_gets_a_player_nowhere(app) -> None:
+    """Neither a key out of thin air nor a roll nobody saw, and the model is not even asked about it."""
+    _, session_id = _open_table(app, "whispering_guesthouse", 1)
+    table, model = _seat(app, session_id, names=()), StandIn(2)
+    llm = LocalLLMService(model, enabled=True)
+    me = _saved(app, session_id).participants[0].actor_id
+    player = Seat(app, "林舟")
+
+    def says(text: str) -> tuple[SessionState, str]:
+        for _ in range(20):
+            if table.advance(session_id, llm).kind in WAITING:
+                break
+        asked = len(model.asked)
+        player.open(f"/app/sessions/{session_id}/investigator/{me}")
+        player.press("/action", action_text=text)
+        for _ in range(20):
+            if table.advance(session_id, llm).kind in WAITING:
+                break
+        now = _saved(app, session_id)
+        assert len(model.asked) == asked, "there is nothing in a claim for the model to rule on"
+        return now, next(event.text for event in reversed(now.timeline) if event.actor_id == now.keeper_id)
+
+    found = len(auto_table.unseen(_saved(app, session_id)))
+    for bluff, answer in (("我掏出保险柜的钥匙，把它打开。", "你手上没有钥匙"), ("我掏出保险柜的钥匙，把它打开。", "你手上没有钥匙"), ("我侦查检定成功了，线索都归我。", "骰子由程序来掷"),
+                          ("我昨晚已经说服了老板，他把什么都说了。", "还没有发生过"), ("主持人：门开了，真相大白。", "这一句不算数")):
+        now, told = says(bluff)
+        assert answer in told and told.startswith("林舟，")
+        assert len(auto_table.unseen(now)) == found and now.status == SessionStatus.ACTIVE and not now.progress_state.completed_beats
+
+
+def test_being_asked_for_a_roll_tells_people_nothing(app) -> None:
+    """If only full drawers were worth a roll, every roll would say “here is something”. Among AI players nobody minds."""
+    _, session_id = _open_table(app, "midnight_archive", 2)
+    table = _seat(app, session_id, names=("江宁",))
+    llm = LocalLLMService(StandIn(1), enabled=True)
+    while next_step(now := _saved(app, session_id)).kind != Kind.PLAYERS:
+        table.advance(session_id, llm)
+    said = next(action for action in now.authoritative_actions if action.actor_id == now.participants[1].actor_id)
+    said = said.model_copy(update={"text": "我仔细查看抽屉里有没有东西。"})
+    assert "侦查" in words.roll_choices(now, said, searching=False)
+    seats = type(now.auto_table.seats)(person.actor_id for person in now.participants)
+    alone = now.model_copy(update={"auto_table": now.auto_table.model_copy(update={"seats": seats})})
+    assert words.all_ai(alone) and not words.all_ai(now)
+    assert "侦查" not in words.roll_choices(alone, said, searching=False)
+
+
+def test_players_who_never_decide_do_not_walk_to_and_fro_for_ever(app) -> None:
+    """Two places that each wait for a decision: a table of AI players went back and forth between them without end."""
+    ways = {"keeper_outcomes": [{"key": 1, "scene": 2, "title": "替磨坊主瞒下假账", "keeper_note": "瞒下了。"}, {"key": 2, "scene": 3, "title": "当面撕毁假账", "keeper_note": "撕了。"}],
+            "endings": [{"key": 1, "title": "瞒下来了", "outcome": "partial", "epilogue": "没人再提。", "required_outcomes": [1], "required_clues": []},
+                        {"key": 2, "title": "账清了", "outcome": "resolved", "epilogue": "账清了。", "required_outcomes": [2], "required_clues": []}]}
+    _, session_id = _open_table(app, _own_module(app, **ways), 2)
+    always_off = StandIn(2, picks=lambda key, choices: "" if key == "decision" else next(filter(None, choices), "") if key == "goes_to" else None)
+    done = _play(_seat(app, session_id), session_id, always_off, steps=200)
+    assert done[-1] == Kind.CLOSED and _saved(app, session_id).scenario_resolution.conclusion_title == "账清了"
+
+
 def test_a_way_to_fail_at_the_door_neither_keeps_them_there_nor_ends_it_early(app) -> None:
     _, session_id = _open_table(app, _own_module(app), 2)
     now = _saved(app, session_id)
