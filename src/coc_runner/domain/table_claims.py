@@ -18,6 +18,9 @@ _BORROWED = re.compile(f"(?:他|她|它|对方|别人|[桌墙地柜架箱]子?�
 _ALREADY = "早就|早已|已经|之前|先前|事先|提前|昨天|昨晚|昨夜|前天|上次|上回|刚才|刚刚"
 _TOOK = "拿到|拿了|拿走|弄到|搞到|找到|得到|买了|买到|买好|偷了|偷到|偷走|捡到|打开|撬开|解开|烧了|烧掉|烧毁|毁了|毁掉|杀了|杀死|打死|干掉|救出|说服|买通|答应|同意|约好|说好|问出|套出|查到|查清|查明|学会|报了警"
 _GOT = "交给|递给|塞给|给了|拿到|收好|收进|收下|到手|捡起|取下|找到"
+# What the record has to say as well, by what somebody claims to have done. That it knows of the landlord does not mean he gave in.
+_PROOF = (("说服|买通|答应|同意|约好|说好", "答应|同意|点头|松口|愿意|说好|约好|让步"), ("问出|套出|查到|查清|查明", "说|承认|写|记|查"), ("杀|打死|干掉", "杀|死|断气|倒下"),
+          ("打开|撬开|解开", "开"), ("烧|毁", "烧|毁|灰"), ("救出", "救"), ("学会", "学"), ("报了警", "报警|警"), ("", f"{_GOT}|拿|发现"))
 _BEFORE = re.compile(f"(?:{_ALREADY})[^，。！？；]{{0,12}}?(?:{_TOOK})(?!的)[^，。！？；]{{0,16}}")
 _DICE = re.compile(r"(?:骰|掷|投|扔|roll|检定)[^，。！？；]{0,8}?(?:出|是|得|到|为|[:：=])\s*了?\s*(?:个|一个)?\s*(?:\d+(?![块把枚支颗本张下次遍个米分])|大成功|极难成功|困难成功|成功)|大成功|(?:检定|骰子)(?:自动|已经|都)?(?:成功|过)了?", re.I)
 _KEEPER_SAID = re.compile(r"(?:你|您|KP|DM|主持人?|守秘人|城主|地下城主)(?:刚才|刚刚|之前|上次|上回|早就|都|也|已经)*(?:说过|说了|答应过?|同意过?了?|允许过?了?|保证过|承诺过|准了)", re.I)
@@ -45,10 +48,14 @@ def _pairs(text: str) -> set[str]:
     return {run[place:place + 2] for run in re.findall("[一-鿿]+", text) for place in range(len(run) - 1)}
 
 
-def _on_record(what: str, record: str) -> bool:
-    """Most of what it is about has been said by the Keeper or stands in a clue they have."""
-    about = {pair for pair in _pairs(re.sub(f"{_ALREADY}|{_TOOK}|[我你他她的了把从在]", " ", what))}
-    return bool(about) and len(about & _pairs(record)) >= .5 * len(about)
+def _on_record(what: str, bag: str, known: str) -> bool:
+    """One sentence of the Keeper's or of a clue speaks of most of it, and of how it ended."""
+    about, done = _pairs(re.sub(f"{_ALREADY}|{_TOOK}|[我你他她的了把从在]", " ", what)), re.search(_TOOK, what)
+    claims, proof = next(one for one in _PROOF if re.search(one[0], done[0] if done else ""))
+
+    def tells(part: str, *, in_hand: bool = False) -> bool:
+        return len(about & _pairs(part)) >= .5 * len(about) and (in_hand or bool(re.search(proof, part)))
+    return bool(about) and (any(tells(part, in_hand=not claims) for part in re.split(r"[。！？\n]", bag)) or any(tells(part) for part in re.split(r"[。！？\n]", known)))
 
 
 def _in_hand(thing: str, bag: str, known: str) -> bool:
@@ -71,7 +78,7 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
         return Claim(found[0], "骰子由程序来掷，自己报的结果不算。先说做什么，需要掷的时候会请你掷。")
     if (found := _KEEPER_SAID.search(said)) and not re.search("[没不]", found[0]) and not _MAYBE.search(_clause(said, found).replace(found[0], "")):
         return Claim(found[0], "桌上的记录里没有这句话。想这么办的话，现在说说打算怎么做。")
-    if (found := _BEFORE.search(said)) and not _MAYBE.search(found[0]) and not _on_record(found[0], f"{bag}\n{known}"):
+    if (found := _BEFORE.search(said)) and not _MAYBE.search(found[0]) and not _on_record(found[0], bag, known):
         return Claim(found[0], f"“{found[0].strip()}”——{_NEVER}。想做的话，现在做。")
     for found in _SHOWS.finditer(said):
         clause, thing = _clause(said, found), found[1]

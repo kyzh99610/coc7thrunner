@@ -36,6 +36,7 @@ class HeroRuling(BaseModel):
 class DndRuling(BaseModel):
     rulings: dict[str, HeroRuling]
     goes_to: str = ""
+    stays: str = ""  # Why nobody goes there after all. Never the model's to say.
     fight: str = NO
     gives: str = ""
     rest: str = "不休息"

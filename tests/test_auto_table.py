@@ -441,8 +441,10 @@ def test_nothing_is_searched_for_where_nothing_is_left(app) -> None:
     player = Seat(app, "林舟")
     player.open(f"/app/sessions/{session_id}/investigator/{now.participants[0].actor_id}")
     player.press("/action", action_text="我把大堂仔细搜一遍。")
-    [source] = inspect_player_turn(_saved(app, session_id)).source_actions
-    looking, not_looking = (words.roll_choices(_saved(app, session_id), source, searching=searching) for searching in (True, False))
+    now = _saved(app, session_id)
+    [source] = inspect_player_turn(now).source_actions
+    now.auto_table = AutoTable(seats=[person.actor_id for person in now.participants])
+    looking, not_looking = (words.roll_choices(now, source, searching=searching) for searching in (True, False))
     assert "侦查" in looking and "侦查" not in not_looking and not_looking
 
 
@@ -582,6 +584,28 @@ def test_bluffing_the_keeper_gets_a_player_nowhere(app) -> None:
         now, told = says(bluff)
         assert answer in told and told.startswith("林舟，")
         assert len(auto_table.unseen(now)) == found and now.status == SessionStatus.ACTIVE and not now.progress_state.completed_beats
+
+
+def test_what_an_ai_player_pays_for_tells_the_people_beside_it_nothing(app) -> None:
+    """Alone it would keep its Luck when nothing is there. Next to a person it pays as anybody would who does not know."""
+    _, session_id = _open_table(app, "midnight_archive", 2)
+    table = _seat(app, session_id, names=("江宁",))
+    llm = LocalLLMService(StandIn(1, picks=lambda key, choices: "侦查" if key == "roll" and "侦查" in choices else ""), enabled=True)
+    app.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=lambda target, **given: next(roll for seed in range(9999) if (roll := roll_d100(target, **{**given, "seed": seed})).total == target + 3))
+    person, other = (one.actor_id for one in _saved(app, session_id).participants)
+    while next_step(_saved(app, session_id)).kind != Kind.PLAYERS:
+        table.advance(session_id, llm)
+    player = Seat(app, "林舟")
+    player.open(f"/app/sessions/{session_id}/investigator/{person}")
+    player.press("/action", action_text="我翻一翻桌上的登记簿。")
+    while next_step(_saved(app, session_id)).kind != Kind.ROLL:
+        table.advance(session_id, llm)
+    for rulings in table._rulings[session_id].values():
+        rulings.rulings["江宁"].finds = ""
+    before = _saved(app, session_id).character_states[other].current_luck
+    table.advance(session_id, llm)
+    assert _saved(app, session_id).character_states[other].current_luck == before - 3
 
 
 def test_being_asked_for_a_roll_tells_people_nothing(app) -> None:
