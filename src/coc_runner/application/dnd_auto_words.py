@@ -209,6 +209,11 @@ def _foes(table: Table, offered: Offers) -> list[str]:
     return [one.name for one in table.foes if one.fights] or [f"{group.kind} {group.count(len(table.heroes))} 个" for group in table.scene.foes]
 
 
+def _ways(table: Table, offered: Offers) -> list[dict[str, Any]]:
+    return [{"name": target.title, "how": next((one.how for one in table.scene.exits if one.to == target.scene_id), ""), "been_there": target.scene_id in table.visited}
+            for target in offered.ways.values()]
+
+
 def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace: str = "") -> tuple[dict[str, Any], dict[str, Any]]:
     called = {hero.hero_id: hero.name for hero in table.heroes}
     names = list(dict.fromkeys(called[deed.hero_id] for deed in deeds))
@@ -216,8 +221,7 @@ def ruling_context(table: Table, deeds: Sequence[Deed], offered: Offers, *, pace
     context = {
         "place": _place(table), "people": _people(table, "".join(deed.text for deed in deeds)),
         "can_be_found": [{"title": title, "roll": check_name(one.what), "text": cut(one.passed, 200)} for title, one in offered.checks.items()][:8],
-        "ways": [{"name": target.title, "how": next((one.how for one in table.scene.exits if one.to == target.scene_id), ""), "been_there": target.scene_id in table.visited}
-                 for target in offered.ways.values()],
+        "ways": _ways(table, offered),
         "foes": _foes(table, offered), **({"fight_note": cut(table.scene.fight_note, 300)} if offered.fight and table.scene.fight_note else {}),
         "rewards": list(offered.rewards), "party": [f"{hero.name}，{health(hero)}" for hero in table.heroes],
         "recently": _recently(table, [deed.hero_id for deed in deeds], 7),
@@ -253,7 +257,7 @@ class Told:
 
 def telling_context(table: Table, told: Sequence[Told], *, then: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
     context = {
-        "place": _place(table), "people": _people(table, "".join(one.does for one in told)), "recently": _recently(table, [one.hero_id for one in told], 5),
+        "place": _place(table), "people": _people(table, "".join(one.does for one in told)), "ways": _ways(table, offers(table)), "recently": _recently(table, [one.hero_id for one in told], 5),
         "actions": [{"who": one.name, "does": cut(one.does, 300), **({"tries": one.tries} if one.tries else {}), "roll": one.roll, "learns": cut(one.learns, 400),
                      **({"goes_wrong": cut(one.missed, 200)} if one.missed else {})} for one in told],
         **({"then": dict(then)} if then else {}),
