@@ -72,7 +72,7 @@ def test_brackets_around_all_of_it_make_it_table_talk(written, said) -> None:
 
 
 def test_a_question_is_told_from_chatter() -> None:
-    assert all(map(wants_an_answer, ("这里一共几层？", "我能补个侦查吗", "kp 我的枪还在不在", "门是锁着的么。", "有没有后门")))
+    assert all(map(wants_an_answer, ("这里一共几层？", "我能补个侦查吗", "kp 我的枪还在不在", "门是锁着的么。", "有没有后门", "那个巨人跟来了没")))
     assert not any(map(wants_an_answer, ("哈哈哈", "我去倒杯水", "这个老板真吓人", "先这样")))
 
 
@@ -272,6 +272,7 @@ def test_the_keeper_does_not_speak_for_the_players(app) -> None:
     assert told("林舟指着账本，语气凝重：“老校长曾是孤儿。”", "老校长曾是孤儿，被人收养。") == "林舟弄明白了一件事：老校长曾是孤儿。"
     assert told("林舟凑近查看，光柱扫过门把手，确认并未上锁，疑惑道：“门没锁！谁进来的？”") == "林舟凑近查看，光柱扫过门把手，确认并未上锁。"
     assert told("林舟凑近照片。她指着老校长的照片道：“他曾是孤儿，喊过一句“我弄错了”。”", "老校长曾是孤儿，被人收养。") == "林舟凑近照片。林舟弄明白了一件事：他曾是孤儿，喊过一句“我弄错了”。"
+    assert words.in_nobodys_mouth([npc], "布琳收起酒杯，“那便出发吧。”雪还在下。", "布琳·石桥", learns="") == "雪还在下。", "the first name will do"
     for fine in (f"{npc}抬起头。她冷冷地说：“打烊了，明天再来。”", "林舟推开门，屋里传来一个声音：“谁在那儿？”", "林舟翻开本子，第一页写着：“别回头。”"):
         assert told(fine) == fine
     for fine in (f"林舟敲了敲柜台，{npc}头也不抬：“打烊了。”", "林舟问了一句，对方冷冷地说：“不知道。”", "门里有人喊：“谁？”"):

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from coc_runner.domain.models import SessionEvent, SessionState
 
 TABLE_TALK = "table_talk"
-_ASKS = re.compile(r"[?？]|[吗么呢嘛不][。.…~～！!]*$|什么|怎么|哪|谁|多少|几[个层点人次天把]|能不能|可不可以|有没有|是不是|主持|(?i:\bkp\b|\bdm\b|\bgm\b)|守秘人|求|想问|请问")
+_ASKS = re.compile(r"[?？]|[吗么呢嘛不][。.…~～！!]*$|[了有]没有?[。.…~～！!]*$|什么|怎么|哪|谁|多少|几[个层点人次天把]|能不能|可不可以|有没有|是不是|主持|(?i:\bkp\b|\bdm\b|\bgm\b)|守秘人|求|想问|请问")
 # Nobody's investigator does any of this, brackets or not. “嗯” and “好” may be somebody agreeing to go, so they are left alone.
 _NOT_A_DEED = re.compile(
     r"[\s哈呵嘿嘻啊额呃哦噢喔唉诶欸艹草6wW.。…?？!！~～、,，]+|(?:笑死|笑死我了|牛|牛逼|绝了|好家伙|离谱|无语|救命|\+1|233+|666+|hhh+|lol)[\s哈。.…!！~～]*"

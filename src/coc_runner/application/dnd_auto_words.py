@@ -163,7 +163,15 @@ def all_ai(table: Table) -> bool:
     return table.auto is not None and table.auto.dm and all(hero.hero_id in table.auto.seats for hero in table.heroes)
 
 
-def offers(table: Table) -> Offers:
+def _in_view(table: Table, said: str) -> list[SceneCheck]:
+    """What belongs to the next room in the book and lies in plain view of this one: the dead orcs in front of the mine."""
+    told, words = runs(table.scene.read_aloud, size=2), runs(said, size=2)
+    return [one for way in table.scene.exits if (target := table.adventure.scene(way.to)) for one in target.checks
+            if one.check_id not in table.done_checks and len(name := runs(one.when, size=2)) >= 2 and name & told and len(name & words) >= .6 * len(name)]
+
+
+def offers(table: Table, *, said: str = "") -> Offers:
+    """``said``: what the players are doing just now."""
     scene, auto = table.scene, table.auto
     met = auto is not None and scene.scene_id in auto.met
     ways = {target.title: target for one in scene.exits if (target := table.adventure.scene(one.to))}
@@ -174,7 +182,7 @@ def offers(table: Table) -> Offers:
         towards = "" if _last_place(table) else way_to_something_new(table)
         ways = {title: one for title, one in ways.items() if one in new or title == towards}
     return Offers(
-        checks={one.when or check_name(one.what): one for one in scene.checks if one.check_id not in table.done_checks},
+        checks={one.when or check_name(one.what): one for one in [*scene.checks, *_in_view(table, said)] if one.check_id not in table.done_checks},
         ways=ways, rewards={one.where or "、".join(one.items): one for one in scene.rewards if one.reward_id not in table.given},
         # The curtain only falls where the road ends and nobody is left to fight.
         endings=tuple(one.title for one in table.adventure.endings) if not new and (met or not scene.foes) and _at_the_end(table) else (),

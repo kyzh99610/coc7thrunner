@@ -766,6 +766,7 @@ def in_nobodys_mouth(others: Iterable[str], text: str, name: str, *, learns: str
 
     ``others``: everybody in the story who may open their mouth."""
     people = "|".join(map(re.escape, {called for other in others for called in (other, _short_name(other))} | {"对方"}))
+    name = next((one for one in (name, _short_name(name)) if one in text), name)
     speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:{people}|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
     goes_on = re.compile("^([他她])([^“”。！？]{0,40})[：:，]“(.+)”。?$")  # “林舟凑近照片。她指着照片道：“……””
     kept: list[str] = []

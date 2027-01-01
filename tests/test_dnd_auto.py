@@ -98,6 +98,16 @@ def test_fights_end_without_anybody_at_the_table(edition) -> None:
         assert play.table.fight is None and tactics.over(play), [foe.name for foe in play.table.foes]
 
 
+def test_what_lies_in_view_can_be_looked_at_from_here(tables) -> None:
+    _, table_id = _open(tables, 0, 2, people=[0])
+    now = tables.table(table_id)
+    here, there = now.scene, now.adventure.scene(now.scene.exits[0].to)
+    there.checks = [SceneCheck(what="medicine", when="渔夫的尸体", dc=12, passed="他是冻死的。", failed="看不出来。")]
+    assert "渔夫的尸体" not in words.offers(now, said="我翻翻渔夫的尸体").checks, "nobody sees it from here"
+    here.read_aloud += "岸边躺着一具渔夫的尸体。"
+    assert "渔夫的尸体" in words.offers(now, said="我翻翻渔夫的尸体").checks and "渔夫的尸体" not in words.offers(now, said="我去敲钟").checks
+
+
 def test_people_hear_the_beast_a_round_before_it_comes(tables) -> None:
     auto, table_id = _open(tables, 0, 2, people=[0])
     story = tables.table(table_id).adventure

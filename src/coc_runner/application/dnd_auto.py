@@ -284,7 +284,8 @@ class DndAutoService:
         self.tables.change(table.table_id, act, label="")
 
     def _rule(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
-        batch, offered = words.as_tried(table, _batch(table)), words.offers(table)
+        batch = words.as_tried(table, _batch(table))
+        offered = words.offers(table, said="".join(deed.text for deed in batch))
         context, schema = words.ruling_context(table, batch, offered, pace=_pace(table, offered))
         claims = words.empty_claims(table, batch)
         if {hero.name for hero in table.heroes if any(deed.hero_id == hero.hero_id for deed in batch)} <= claims.keys():
@@ -307,7 +308,8 @@ class DndAutoService:
         self._rulings.setdefault(table.table_id, {})[tuple(deed.deed_id for deed in batch)] = ruling
 
     def _tell(self, table: Table, ruling: DndRuling, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
-        batch, offered = words.as_tried(table, _batch(table)), words.offers(table)
+        batch = words.as_tried(table, _batch(table))
+        offered = words.offers(table, said="".join(deed.text for deed in batch))
         told, found = [], []
         for hero in table.heroes:
             mine = [deed for deed in batch if deed.hero_id == hero.hero_id]
