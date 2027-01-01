@@ -462,6 +462,7 @@ class Scene(Part):
 class Person(Part):
     name: Name
     about: Prose = ""
+    tells: list[Line] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)  # What they say to anybody who asks, in their own words.
 
 
 class Ending(Part):

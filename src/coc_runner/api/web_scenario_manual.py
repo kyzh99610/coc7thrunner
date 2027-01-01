@@ -68,6 +68,7 @@ def _npc_card(npc: ScenarioNPC, places: dict[str, str]) -> str:
         + _facts([("一开始在", places.get(npc.initial_scene_id or "", "由你安排")),
                   ("表面态度", "" if npc.initial_attitude == "neutral" else npc.initial_attitude)])
         + "".join(f'<p class="keeper-only">{escape(note)}</p>' for note in npc.keeper_notes)
+        + (f'<p class="keeper-only">有人问就肯说：{escape("".join(f"“{line}”" for line in npc.tells))}</p>' if npc.tells else "")
         + (render_npc_profile_summary(npc.combat_profile) if npc.combat_profile else "") + "</article>"
     )
 

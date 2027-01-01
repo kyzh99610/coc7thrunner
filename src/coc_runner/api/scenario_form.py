@@ -38,7 +38,7 @@ LABELS = {
     "primary_method": "怎么找到", "alternate_method": "在那里怎么找到", "additional_sources": "更多找到它的办法",
     "fail_forward": "掷骰失败时怎么办", "player_handout": "玩家能反复翻看的内容", "handout_insert": "另外发现的一页",
     "revisit_scene": "回哪里", "revisit_prompt": "提醒玩家的问题",
-    "motive": "想要什么、知道什么", "boundary": "不会轻易承认的事", "initial_scene": "一开始在哪里", "initial_attitude": "表面上的态度",
+    "motive": "想要什么、知道什么", "boundary": "不会轻易承认的事", "tells": "有人问就肯说的话", "initial_scene": "一开始在哪里", "initial_attitude": "表面上的态度",
     "outcome": "算什么结果", "epilogue": "尾声", "follow_up": "下一场的引子", "recommendation_priority": "排第几",
     "personal_afterwords": "个人后日谈", "required_clues": "要拿到哪些线索", "required_outcomes": "要发生哪些重大结果",
     "required_timed_events": "要发生过的定时事件",

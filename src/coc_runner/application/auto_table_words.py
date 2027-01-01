@@ -11,7 +11,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, RootModel
 
-from coc_runner.application.npc_voice import plain_text, runs, voices_here
+from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
+from coc_runner.application.straight_answers import LEAD, fitting, has_to_do, plain_facts, said_before, straight
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
@@ -33,11 +34,10 @@ _ATTRIBUTES = {"strength": "力量", "dexterity": "敏捷", "constitution": "体
 _USUAL = ("skill:侦查", "skill:聆听", "skill:图书馆使用", "skill:心理学", "skill:话术", "skill:说服", "skill:潜行", "skill:急救",
           "attribute:intelligence", "attribute:dexterity", "attribute:luck")
 # Talking is acted out. It only goes to the dice for somebody who is any good at it.
-_TALK = {"skill:话术", "skill:说服", "skill:魅惑", "skill:恐吓", "skill:心理学"}
+TALK = {"skill:话术", "skill:说服", "skill:魅惑", "skill:恐吓", "skill:心理学"}
 _PRESENTABLE = 20
 # Looking about where there is nothing left to find is not worth a roll: a success would have to be paid out in made-up evidence.
 _SEARCHING = {"skill:侦查", "skill:聆听", "skill:图书馆使用", "skill:追踪", "attribute:intelligence", "attribute:education"}
-_ENDS = "。！？!?…"
 # “…，低声对周叙说” with nothing after it.
 _WORDLESS = re.compile(r"(?:^|(?<=[，。！？]))[^，。！？“”]{0,12}?(?:(?:对|跟|向|朝)[^，。！？“”]{1,10}|低声|轻声|小声|大声)(?:说|说道|道|喊|喊道|问道|低声道|吼道)[：:。]?\s*$")
 # What no Keeper may make up in passing.
@@ -219,7 +219,7 @@ def roll_choices(session: SessionState, source: AuthoritativeAction, *, searchin
     own = scores(session, source.actor_id)
     fitting = suggested_checks(source.text, own)
     keys = [key for key in dict.fromkeys([*fitting, *(key for key in _USUAL if key in own)])
-            if (key not in _TALK or own[key] >= _PRESENTABLE) and (searching or key not in _SEARCHING or key in fitting and not all_ai(session))]
+            if (key not in TALK or own[key] >= _PRESENTABLE) and (searching or key not in _SEARCHING or key in fitting and not all_ai(session))]
     return {_ATTRIBUTES.get(name, name) if kind == "attribute" else name: key
             for key in keys for kind, _, name in (key.partition(":"),)}
 
@@ -433,13 +433,55 @@ def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> 
 
 # --- the Keeper ------------------------------------------------------------------------------------------------------
 
-def _person(session: SessionState, npc: ScenarioNPC) -> dict[str, Any]:
+def can_say(session: SessionState, asked: str, name: str) -> list[str]:
+    """What somebody has to offer whoever asks them: what the module lets them say, or who else might know."""
+    npc = next((npc for npc in session.scenario.npcs if npc.name == name), None)
+    told = [event.text for event in session.timeline if event.actor_type == ActorType.KEEPER]
+    lines = fitting(npc.tells, asked, told=told) if npc else []
+    called = (npc.name, _short_name(npc.name), *_also_called(npc.name)) if npc else (name,)
+    if lines and has_to_do(asked, lines[0], but=called):
+        return lines
+    open_places = {scene.title for scene in auto_table.exits(session)} - {session.current_scene.title}
+    score, place = max(((has_to_do(asked, lead.clue.title, lead.clue.text, but=called), place) for lead in auto_table.unseen(session) if not lead.here
+                        for place in lead.places if place in open_places), default=(0, ""))
+    return [*([LEAD.format(place)] if score >= 2 and not any(f"去{place}看看" in one for one in told[-12:]) else []), *lines]
+
+
+def asks_somebody(session: SessionState, text: str) -> str:
+    """Whom a question is for, or whoever is being talked round: somebody by name, or “the people in the bar”."""
+    if lays_hands_on(text) or not speaks_up(text):
+        return ""
+    return listener(session, text) or ("" if not_here(session, text) else some_people(text))
+
+
+_PERSUADES = re.compile("说服|劝[他她说动一]|恳?求(?!证|助|救)|讨好|打动|商量|贿")
+_TALKS_ROUND = re.compile(f"{_PERSUADES.pattern}|劝|[换交]出|交给|给我|威胁|吓|骗|套|诈|哄|逼|保证|答应|塞[给钱]|撒谎|说谎|实话|真话|神[色情]|表情|反应|观察|盯着|悄悄|偷偷")
+_SOME_PEOPLE = re.compile("(?:问|打听|请教)(?:了|问|一下|一圈)?([^，。：:“”？?、我你他她]{0,10}?(?:人们?|客们?|客人们?|伙计|街坊|邻居|村民|工人|工友|居民|老人|水手|渔民|店员|护士|学生|警员|巡警|仆人)们?)[，：:“]")
+
+
+def speaks_up(text: str) -> bool:
+    """Words that somebody in the story is expected to answer."""
+    return bool(_ASKED.search(text) or _PERSUADES.search(text)) or leans_on_somebody(text)
+
+
+def some_people(text: str) -> str:
+    return found[1] if (found := _SOME_PEOPLE.search(text)) else ""
+
+
+def only_asks(session: SessionState, text: str) -> bool:
+    """A civil question to somebody who bears them no grudge. Nobody rolls dice to be told the time."""
+    name = asks_somebody(session, text)
+    runtime = next((session.canonical_state.npc_runtime.get(npc.npc_id) for npc in session.scenario.npcs if npc.name == name), None) if name and session.canonical_state else None
+    return bool(name) and not _TALKS_ROUND.search(text) and not (runtime and _WONT_COME.search(runtime.stance))
+
+
+def _person(session: SessionState, npc: ScenarioNPC, says: Sequence[str] = ()) -> dict[str, Any]:
     runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
     if how := lost(session).get(npc.name):
         return {"name": npc.name, "role": npc.role or "", "state": f"已经不在了，不会再说话和走动：{how}"}
     return {"name": npc.name, "role": npc.role or "", "attitude": runtime.stance if runtime else npc.initial_attitude,
             **({"walks_with_them": "是"} if session.auto_table and npc.npc_id in session.auto_table.along else {}),
-            "notes": [cut(note, 160) for note in npc.keeper_notes[:3]]}
+            "notes": [cut(note, 160) for note in npc.keeper_notes[:3]], **({"can_say": list(says)} if says else {})}
 
 
 def _scene(session: SessionState, actor_id: str) -> dict[str, Any]:
@@ -504,16 +546,17 @@ def ruling_context(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     called = names(session)
     own = {source.actor_id: scores(session, source.actor_id) for source in sources}
+    says = {name: can_say(session, source.text, name) for source in sources if (name := asks_somebody(session, source.text))}
     context = {
         "place": _scene(session, sources[0].actor_id),
-        "people_here": [_person(session, npc) for npc in voices_here(session, sources[0].actor_id)[:4]],
+        "people_here": [_person(session, npc, says.get(npc.name, ())) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in says)[:4]],
         "can_be_found": [{"title": title, "text": cut(clue.text, 200), "other_ways": clue.alternate_paths[:3]}
                          for title, clue in offered.clues.items()][:5],
         "ways": list(offered.ways),
         "decisions": list(offered.decisions),
         "may_enter": [_person(session, npc) for npc in offered.entering.values()][:3],
         "known": [{"title": clue.title, "text": cut(clue.text, 120)} for clue in _known(session, sources)][-8:],
-        "recently": told_lately(session, sources, 6),
+        "recently": plain_facts(told_lately(session, sources, 6)),
         "actions": [{"who": called[source.actor_id], "does": for_model(cut(source.text, 300)),
                      "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()}}
                     for source in sources],
@@ -540,12 +583,13 @@ def telling_context(
     session: SessionState, told: Sequence[Told], *, then: Mapping[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sources = [one.action for one in told]
-    hears = {one.name: name for one in told if (name := listener(session, one.action.text)) and (_ASKED.search(one.action.text) or leans_on_somebody(one.action.text))}
+    hears = {one.name: name for one in told if (name := asks_somebody(session, one.action.text))}
+    says = {name: can_say(session, one.action.text, name) for one in told if (name := hears.get(one.name)) and not one.missed}
     context = {
         "place": _scene(session, sources[0].actor_id),
-        "people_here": [_person(session, npc) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in hears.values())[:4]],
+        "people_here": [_person(session, npc, says.get(npc.name, ())) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in hears.values())[:4]],
         "known": [clue.title for clue in _known(session, sources)][-8:],
-        "recently": told_lately(session, sources, 5),
+        "recently": plain_facts(told_lately(session, sources, 5)),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
                      "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
                      **({"not_here": gone} if one.name not in hears and (gone := missing_here(session, one.action.text, then.get("goes_to", ""))[1]) else {})} for one in told],
@@ -936,19 +980,15 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
     )
 
 
-NO_ANSWER = ("{}看着{}，一时没有接话。", "{}把{}的话听完，只摇了摇头。", "{}没有马上回答{}，手上的事倒是停了下来。")
-
-
-def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", gone: str = "", stays: str = "") -> str:
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", gone: str = "", stays: str = "", says: Sequence[str] = ()) -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
     if gone:
         return f"{one.name}四下看了看，{gone}。"
     if one.roll and lays_hands_on(one.action.text):
         return f"{one.name}这一下没有得手。" if one.missed else f"{one.name}得手了，对方一时动弹不得。"
-    talks = hears and not lays_hands_on(one.action.text) and (_ASKED.search(one.action.text) or leans_on_somebody(one.action.text))
-    if one.roll and not one.missed and talks:
-        return f"{hears}的口气松动了些，不过这一会儿没说出什么新的来。"
+    if hears and not lays_hands_on(one.action.text) and speaks_up(one.action.text):
+        return straight(hears, says, turn, asked=one.action.text, refuses=one.missed, warmer=bool(one.roll))
     if one.roll and not one.missed:
         return f"{one.name}做得很利落，不过这里没有带出新的东西。"
     if goes_to and not one.roll:
@@ -961,27 +1001,7 @@ def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = ""
         return f"{one.name}四下找了找，没见着要找的人。"
     if re.search("揣|顺走|拿走|塞进|装进|偷|搜刮|值钱", one.action.text) and not hears:
         return f"{one.name}找了一圈，没有什么值得带走的。"
-    if talks:
-        return NO_ANSWER[turn % len(NO_ANSWER)].format(hears, one.name)
     return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
-
-
-def sentences(text: str) -> list[str]:
-    """Whole sentences with their ends. What stands between quotation marks is never torn apart."""
-    parts, start, quoted = [], 0, False
-    for index, sign in enumerate(text):
-        after = text[index + 1:index + 2]
-        if sign == "\n":
-            parts += [text[start:index], sign]
-            start, quoted = index + 1, False
-            continue
-        if sign in "“”":
-            quoted = sign == "“"
-        ends = sign in _ENDS and not quoted and after not in _ENDS or sign == "”" and text[index - 1:index] in _ENDS and after not in {*"，、；：,"}
-        if ends and after != "”":
-            parts.append(text[start:index + 1])
-            start = index + 1
-    return [part for part in [*parts, text[start:]] if part]
 
 
 def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "", theirs: Iterable[str] = ()) -> str:
@@ -995,8 +1015,8 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "",
 
     def nothing_new(part: str) -> bool:
         words = runs(part, size=3)
-        if any(plain_text(said) in spoken for said in _QUOTED.findall(part)):
-            return True  # The same answer word for word, whatever face goes with it this time.
+        if any(plain_text(said) in spoken for said in _QUOTED.findall(part)) or len(words & clue) < .4 * max(len(words), 1) and any(said_before(said, spoken) for said in _QUOTED.findall(part)):
+            return True  # The same answer, whatever face goes with it this time.
         if any(len(echo := runs(said, size=3)) >= 3 and len(echo & mouths) >= .6 * len(echo) for said in re.findall("[“「]([^“”「」]{5,})[”」]", part)):
             return True
         if re.search("[？?]$", part) and "“" not in part and len(words) >= 3 and len(words & own) >= .4 * len(words):
@@ -1048,6 +1068,11 @@ def _also_called(name: str) -> list[str]:
     """文森特·莫雷诺 is Moreno to some, and 柚木千鹤 is 千鹤 to her friends."""
     last = re.sub("(?:先生|太太|夫人|女士|小姐|医生|博士|教授|警官|警探|神父|老板|老师)$", "", re.split("[·・•]", name)[-1])
     return [word for word in (last, last[-2:] if re.fullmatch("[一-鿿]{3,5}", last) and last == name else "") if len(word) >= 2]
+
+
+def all_names(session: SessionState) -> list[str]:
+    """Everybody in the module, by every name they go by."""
+    return list(dict.fromkeys(word for npc in session.scenario.npcs for word in (npc.name, _short_name(npc.name), *_also_called(npc.name))))
 
 
 def _short_name(name: str) -> str:
@@ -1138,6 +1163,12 @@ def takes_it_back(one: Told, text: str) -> bool:
     """The dice said yes, and the telling says no: the door stays shut, or whoever was talked round still says “none of your business”."""
     talked = one.roll and re.search("话术|说服|取悦|恐吓|魅惑", str(one.roll.get("what")))
     return bool(one.roll and not one.missed and (_FAILS.search(_unquoted(text)) or talked and _REFUSES.search("".join(re.findall("“[^”]*”", text)))))
+
+
+def on_the_way(text: str, goes_to: str) -> str:
+    """They are going there, and the next thing they see is the place. “He thinks better of it” cannot stand before that."""
+    here = re.escape(goes_to)
+    return mended(part for part in sentences(text) if not re.search(f"不(?:去|往|想去)[^，。]{{0,4}}{here}|(?:改变|打消)了?(?:主意|念头)|(?:决定|打算)(?:先|还是)?(?:留|待|[去往](?![^，。]{{0,4}}{here}))", _unquoted(part)))
 
 
 def nothing_settled(text: str) -> str:

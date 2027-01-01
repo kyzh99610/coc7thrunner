@@ -31,7 +31,7 @@ def npc_context(session: SessionState, actor_id: str, audience: list[str], npc: 
                  visibility_scope=action.visibility_scope, visible_to=action.visible_to, viewer_id=actor,
                  viewer_role=ViewerRole.INVESTIGATOR) for actor in audience)]
     return {
-        "you_are": {"name": npc.name, "role": npc.role or "", "private_notes": [note[:400] for note in npc.keeper_notes[:6]],
+        "you_are": {"name": npc.name, "role": npc.role or "", "private_notes": [note[:400] for note in npc.keeper_notes[:6]], "glad_to_say": npc.tells[:6],
                     "attitude": session.canonical_state.npc_runtime[npc.npc_id].stance,
                     "attitude_to_speaker": session.personal_npc_attitudes().get(npc.npc_id, {}).get(actor_id)},
         "place": {"name": (scene := investigator_scene(session, actor_id)).title, "looks_like": scene.summary[:400]},
@@ -41,6 +41,27 @@ def npc_context(session: SessionState, actor_id: str, audience: list[str], npc: 
 
 def plain_text(text: str) -> str:
     return re.sub(r"[^\w]+", "", text)
+
+
+ENDS = "。！？!?…"
+
+
+def sentences(text: str) -> list[str]:
+    """Whole sentences with their ends. What stands between quotation marks is never torn apart."""
+    parts, start, quoted = [], 0, False
+    for index, sign in enumerate(text):
+        after = text[index + 1:index + 2]
+        if sign == "\n":
+            parts += [text[start:index], sign]
+            start, quoted = index + 1, False
+            continue
+        if sign in "“”":
+            quoted = sign == "“"
+        ends = sign in ENDS and not quoted and after not in ENDS or sign == "”" and text[index - 1:index] in ENDS and after not in {*"，、；：,"}
+        if ends and after != "”":
+            parts.append(text[start:index + 1])
+            start = index + 1
+    return [part for part in [*parts, text[start:]] if part]
 
 
 def runs(*texts: str, size: int = _RUN) -> set[str]:

@@ -20,6 +20,7 @@ from coc_runner.application.check_call import answer_check_call, check_call_bloc
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.application.combined_skill_check_workflow import pending_combined_skill_check_prompts
+from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, without_old_pictures
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer,
 )
@@ -273,6 +274,7 @@ def _time_to_end(session: SessionState) -> auto_table.Finale | None:
 
 
 SAID_BEFORE = "上一遍写给{}的，都是 recently 里讲过的话。这次写这一手带来的新变化：对方换了什么态度、松了什么口，或者为什么还是不肯。"
+SAID_NOTHING = "{}开口问了人，上一遍那个人只是躲闪，没说出东西来。这次让他写出原话，照 can_say 里最对得上的一条说；没有 can_say，就让他干脆地说知道还是不知道。"
 NOT_ANSWERED = "{}开口问了人，上一遍没写对方怎么回答。这次让被问的人用自己的话答上一句，推脱也行；这里没有这个人，就写明没人应声。"
 _IT_WORKED = "{}掷成功了，上一遍却写成没做成。这次照做成了写：他动手的那件事办到了；要是还差一步，就写清楚差在哪里。他是在套话、说服或者吓唬人，就让对方松口，说出一件具体的事。"
 LAST_CALL = "故事快走到头了。收尾之前还有一轮：还想做什么、问什么、跟谁说句话，现在来。"
@@ -575,6 +577,8 @@ class AutoTableService:
             roll = words.what_fits(session, source, offered.rolls[name], roll)
             if words.wants_a_bed(source.text):
                 roll, finds = words.NO_ROLL, ""  # Nobody has to be good at going to sleep.
+            if not finds and words.only_asks(session, source.text):
+                roll = words.NO_ROLL
             if gone := words.not_here(session, source.text):
                 roll = words.NO_ROLL  # There is nobody to talk round, and nothing he could hand over.
                 finds = "" if finds and words.has_to_do_with(offered.clues[finds], *gone) else finds
@@ -685,25 +689,32 @@ class AutoTableService:
         def silent(texts: Mapping[str, str], after: str) -> list[str]:
             return [one.name for one in told if texts.get(one.name) and words.left_unanswered(
                 one.action.text, f"{texts[one.name]}{after}", players, hears=words.listener(session, one.action.text))]
+        # A question deserves an answer. Whoever has just failed to talk somebody round may be sent away.
+        says = {one.name: words.can_say(session, one.action.text, name) for one in told if not one.missed and not one.learns and (name := words.asks_somebody(session, one.action.text))}
+
+        def evasive(texts: Mapping[str, str]) -> list[str]:
+            return [name for name, lines in says.items() if texts.get(name) and dodges(texts[name], lines)]
         texts, after = news(ruling), ruling.after
-        if "along" in then or not all(texts.get(one.name) for one in told) or silent(texts, after):
+        if "along" in then or not all(texts.get(one.name) for one in told) or silent(texts, after) or evasive(texts):
             context, schema = words.telling_context(session, told, then=then)
             telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
             texts, after = news(telling), telling.after if telling else ""
             stale = [one.name for one in told if telling and telling.results.get(one.name) and not texts.get(one.name)]
             wrong = [one.name for one in told if words.takes_it_back(one, texts.get(one.name, ""))]
             mute = silent(texts, after)
-            if (stale or wrong or mute) and still_on():
+            vague = [name for name in evasive(texts) if name not in mute]
+            if (stale or wrong or mute or vague) and still_on():
                 # Nothing but what was said a round ago, or a good roll told as a failure: once more, and told so.
-                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (NOT_ANSWERED, mute)) if names]
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (NOT_ANSWERED, mute), (SAID_NOTHING, vague)) if names]
                 again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, Telling, _LIVELY))
-                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute}}
+                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute, *vague}}
                 texts |= {one.name: "" for one in told if one.name in wrong and words.takes_it_back(one, texts[one.name])}
+            texts |= dict.fromkeys(evasive(texts), "")  # Twice nothing: then the module speaks for them.
         if not still_on():
             return
         audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to
         # Not what the players said themselves: a good guess at a secret is neither confirmed nor denied.
-        allowed = [ruling.decision, *(one.learns for one in told), *(clue.title for clue, _, passed in finds.values() if passed is not False)]
+        allowed = [ruling.decision, *(one.learns for one in told), *(line for lines in says.values() for line in lines), *(clue.title for clue, _, passed in finds.values() if passed is not False)]
         facts = [*allowed, *(source.text for source in sources), *before, *words.known_facts(session)]
 
         # Whoever is talked out of a key does hand it over.
@@ -714,14 +725,15 @@ class AutoTableService:
             return words.alive(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts)
         denied = [source.text for source in sources if called[source.actor_id] in ruling.claims]
         gone = {one.name: words.missing_here(session, one.action.text, ruling.goes_to) for one in told}
+        everybody, painted = [*players, *words.all_names(session)], lately(before)
 
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
-            text = words.meets_them(session, text, ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
-            text = words.not_so(denied, text)
+            text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
+            text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=before)
             # Somebody else has answered in his name, or nobody says that he is not there.
             return "" if who and not one.learns and "不在" not in text else text
-        said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays) for one in told}
+        said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.asks_somebody(session, one.action.text) or words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays, says=says.get(one.name, [])) for one in told}
         if len(session.participants) > 1:
             spoken_to = {one.name: words.listener(session, one.action.text) for one in told}
             said = {name: words.by_name(text, name, hears=spoken_to[name]) for name, text in said.items()}
@@ -732,7 +744,8 @@ class AutoTableService:
             after = words.to_all(after)
         if not ruling.goes_to and not ruling.decision:
             after = words.stays_put(session, words.nothing_settled(after))
-        after = words.cut(safe(after), 200)
+        painted = lately([*before, *said.values()])
+        after = words.cut(without_old_pictures(safe(after), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=everybody, keep=ruling.stays + ruling.decision, told=before), 200)
         after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
         self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
         self._rulings.pop(session_id, None)

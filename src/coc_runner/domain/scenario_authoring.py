@@ -243,6 +243,7 @@ class AuthoredNPC(AuthoringFields):
     role: str = Field(min_length=1, max_length=200)
     motive: str = Field(min_length=1, max_length=600)
     boundary: str = Field(min_length=1, max_length=600)
+    tells: str = Field(default="", max_length=600, exclude_if=lambda value: not value)  # One line for each thing they say when asked.
     initial_scene: int | None = Field(default=None, ge=1, le=ROW_LIMITS["scene"])
     initial_attitude: str = Field(default="", max_length=120)
     combat_profile: NpcCombatPreparation | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -726,6 +727,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             scenes=scenes, clues=clues, beats=beats,
             npcs=[ScenarioNPC(npc_id=f"{prefix}.npc.{npc.key}", name=npc.name,
                               role=npc.role, keeper_notes=[npc.motive, npc.boundary],
+                              tells=[line.strip() for line in npc.tells.splitlines() if line.strip()],
                               initial_attitude=npc.initial_attitude or "neutral",
                               combat_profile=npc.combat_profile.model_copy(deep=True) if npc.combat_profile else None,
                               initial_scene_id=scene_id(npc.initial_scene) if npc.initial_scene is not None else None)

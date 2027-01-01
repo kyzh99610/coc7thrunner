@@ -308,6 +308,11 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
                 name="秦老板",
                 role="旅店老板",
                 initial_attitude="戒备",
+                tells=[
+                    "煤是夜里送的，走后院，这几天雨大，送得比平时晚。",
+                    "账房平时锁着，要查账我陪着进去。",
+                    "这房子比我年纪还大，水管夜里爱响。",
+                ],
                 keeper_notes=[
                     "他知道那晚叫了魏临来修，但没看见架子塌。怕担责任，先说没人，再承认叫过人。里面的人怎么样，他说不准。",
                     "说清是要救人，他会交出账页和钥匙。就算被说动，他还是怕，也不会因此认罪。",
@@ -316,6 +321,11 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioNPC(
                 npc_id="npc.guesthouse_housekeeper", name="张嫂", role="旅店值夜人",
                 initial_attitude="谨慎",
+                tells=[
+                    "送煤的单子我都留着副联，要对时间找我。",
+                    "后院那截传声管早就不用了，以前前台靠它喊厨房。",
+                    "这几晚都是我值夜，雨一停就能听见管子里有风。",
+                ],
                 keeper_notes=[
                     "熟悉后院的传声管，留着送煤的副联，愿意帮忙核对。她只说自己看见的搬煤时间，不知道老板在瞒什么。",
                     "她不肯把住客的登记给外人看。被吓着了就不再开口，玩家可以改去找送货人，或者等修理的人来。",
@@ -324,6 +334,10 @@ def build_whispering_guesthouse_scenario() -> ScenarioScaffold:
             ScenarioNPC(
                 npc_id="npc.guesthouse_repairer", name="魏临", role="夜间维修工",
                 initial_attitude="心神不宁",
+                tells=[
+                    "架子塌了，我出不来，先找东西把它撑住。",
+                    "别一下子搬，先从上面那几袋煤卸起。",
+                ],
                 keeper_notes=[
                     "困在煤架后面，能顺着旧传声管断断续续地说话。先别报他的名字，等玩家问出来或把人救出来。",
                     "他要人先撑住架子，自己出不来。救没救成、伤得怎样，看玩家怎么做。",
@@ -631,6 +645,11 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 name="守夜人陆先生",
                 role="档案馆守夜人",
                 initial_attitude="紧张",
+                tells=[
+                    "这几夜楼下都有焦味，我一个人不敢下去看。",
+                    "借阅单的副联我收着，要看得等我找一找。",
+                    "我隔两个钟头走一圈，走到楼梯口就回来。",
+                ],
                 keeper_notes=[
                     "他看见代理借阅人闭馆后进来，没看见有人毁档。让他只说自己看见的。",
                     "他会先躲开放人进来的事。让他觉得安全，他就肯拿出副联和目录；要他一个人下楼，不行。",
@@ -639,6 +658,11 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioNPC(
                 npc_id="npc.archive_restorer", name="陶简", role="临时文书修复师",
                 initial_attitude="提防",
+                tells=[
+                    "他们请我来是烘纸的，受潮的卷宗一张张烘平。",
+                    "那支铜筒登记过，用完得还，我正找它。",
+                    "纸受了潮不能急，火大一点字就花了。",
+                ],
                 keeper_notes=[
                     "代理借阅人请他来修东西，他以为只是烘干受潮的纸。后来发现签收栏不一样，就悄悄留了一张压印副本。",
                     "他愿意拿出副本、说明设备，但不会替玩家去冒险，也不会把工具全交出来。谈崩了，保管间里还有原件可查。",
@@ -901,6 +925,11 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
                 name="许护士",
                 role="夜班护士",
                 initial_attitude="焦急",
+                tells=[
+                    "停电的时候我在前台，手电照着登记簿。",
+                    "病历室我没敢一个人进去，里头有铁碰铁的声音。",
+                    "病人的资料我不能给人看，别的你们尽管问。",
+                ],
                 keeper_notes=[
                     "她知道柜子被搬走了，不知道管理人在遮掩多收的钱。护住病人的资料是她的底线，再讨她喜欢也不会松口。",
                     "她慌，不等于她有罪，也不等于她糊涂。说清用途、不碰坏封条，她就配合；吓唬她，她会去叫主管或者别的证人。",
@@ -908,6 +937,11 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ),
             ScenarioNPC(
                 npc_id="npc.clinic_orderly", name="老余", role="临时护工", initial_attitude="戒备",
+                tells=[
+                    "我是来顶班的，推车搬柜子都归我。",
+                    "柜子带轮子，一个人推得动，就是过门槛费劲。",
+                    "交接单要两边签字，少一边我就不走。",
+                ],
                 keeper_notes=[
                     "他只管搬柜子。收到两个交接地点，就把第一张副联留下了。有没有人销毁记录，他没看见。",
                     "他怕被当成小偷，护士在场就愿意对编号。逼急了他不开口，玩家还能去查前台的复本。",
@@ -915,6 +949,11 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ),
             ScenarioNPC(
                 npc_id="npc.clinic_technician", name="唐芸", role="夜间维修电工", initial_attitude="谨慎",
+                tells=[
+                    "地上有水，没查清以前别送电。",
+                    "墙上那张线路图是老的，看着像，也得对着单子查。",
+                    "机房夜里就我一个人，有动静我听得见。",
+                ],
                 keeper_notes=[
                     "她不想别人乱动设备，愿意拿维修单、讲线路。谁干的她不猜，也不会为谁冒险去送电。",
                     "没人会修也没关系，她可以陪着看纸上的编号，不用检定。",
@@ -1355,6 +1394,11 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 name="阿岚",
                 role="潮线旅店夜班柜员",
                 initial_attitude="戒备",
+                tells=[
+                    "夜里十点以后进出，都要在柜上写名字。",
+                    "这几天钟一响，客人就下来问我几点了。",
+                    "沈青每晚都从门口过，他是送信的，你们去问他。",
+                ],
                 keeper_notes=[
                     "先报时间再说人。缺页的账册是她藏的，她还见过一枚湿纽扣。"
                 ],
@@ -1364,6 +1408,11 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 name="周伯",
                 role="退役灯塔看守",
                 initial_attitude="护着旧事，不愿多说",
+                tells=[
+                    "灯塔我看了三十年，潮水几点来不用翻书。",
+                    "钥匙我没有，早交上去了。",
+                    "雾大的时候别信眼睛，听水声走。",
+                ],
                 keeper_notes=["他说自己没有钥匙，却讲得出后门锁芯最近被海盐卡住的样子。"],
             ),
             ScenarioNPC(
@@ -1371,6 +1420,11 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 name="沈青",
                 role="巡夜邮差",
                 initial_attitude="愿意帮忙，但很紧张",
+                tells=[
+                    "我夜里送信，从码头走到钟楼，来回大半个钟头。",
+                    "那钟我听见了，每回都差不多是同一个时候。",
+                    "这两天雾大，码头上的灯像隔着一层棉花。",
+                ],
                 keeper_notes=["钟声的事，怎么问他都是一个说法；但他不提自己替林守潮送过短信。"],
             ),
             ScenarioNPC(
@@ -1378,6 +1432,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 name="林守潮",
                 role="失踪的潮汐记录员",
                 initial_attitude="被困，但还清醒",
+                tells=[
+                    "潮水要涨了，先带我出去，别的路上说。",
+                    "我管记潮位，一天四次，从没漏过。",
+                ],
                 keeper_notes=[
                     "他不肯再替搬货的人校钟，才被困在潮洞里。名单要等他被救出来才会说。"
                 ],
@@ -1387,6 +1445,10 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 name="贺凛",
                 role="潮洞搬运头目",
                 initial_attitude="敌对，已无退路",
+                tells=[
+                    "我就是个搬货的，给钱就干活。",
+                    "这洞一涨潮就进不来人，你们挑的好时候。",
+                ],
                 keeper_notes=[
                     "潮洞里才出场。他先吓唬人，再找路跑，不会一上来就动手。"
                 ],

@@ -1090,6 +1090,7 @@ class ScenarioNPC(BaseModel):
     initial_attitude: str = Field(default="neutral", min_length=1)
     initial_scene_id: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     keeper_notes: list[str] = Field(default_factory=list)
+    tells: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)  # What they say to anybody who asks, in their own words.
     combat_profile: ScenarioNpcCombatProfile | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

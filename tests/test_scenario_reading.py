@@ -99,6 +99,8 @@ class Librarian:
                 {"title": "灯亮了", "result": "失败了", "place": place, "deed": "把灯点亮", "deed_note": "有人点灯", "needs": [], "text": "窗碎了。"}]}
         if "views" in form:
             return {"views": {key: f"你们站在{one['name']}里，风从门缝里进来。怪物其实就睡在楼下。" for key, one in context["places"].items()}}
+        if any("wants" in one and "hides" in one for one in context.get("people", {}).values()):
+            return {"people": {key: {"says": _SAYS.get(one["name"], [])} for key, one in context["people"].items()}}
         if "people" in form:
             return {"people": {key: {"same_as": "1" if one["name"] == "魏" else "", "what": "不是人" if "敲玻璃" in one["name"] else "活人", "looks": one["role"].split("，")[0], "place": ""}
                                for key, one in context["people"].items()}}
@@ -106,6 +108,10 @@ class Librarian:
             "found_by": "只有主持人知道" if "绑在" in context["clues"][key]["text"] else "调查员", "same_as": "", "place": context["places"][0],
             "important": "日志" in context["clues"][key]["title"], "other_place": context["places"][0], "other_way": "问村长", "if_failed": "只看清半句话。",
         } for key in form["clues"]["properties"]}}
+
+
+_SAYS = {"老魏": ["我是老魏，这灯我守了二十年。", "灯室的玻璃每个月都得擦一遍。", "我把自己绑在灯室里。", "你们别去灯室，那里很安全。", "昨晚我看见两个外国人在码头后面埋箱子。", "那怪物每天夜里都来敲窗户。",
+                  "听说以前也有人在夜里听见敲玻璃的声音。", "老魏这个人脾气不好。"]}
 
 
 def _notes(text: str) -> dict[str, Any]:
@@ -135,6 +141,15 @@ def _read(model: Librarian, text: str = BOOK, **more: Any):
 
 
 # --- the words in a file ---------------------------------------------------------------------------------------------
+
+def test_people_have_something_to_say_and_it_is_neither_the_secret_nor_made_up() -> None:
+    """Without a few words of their own they only avert their eyes. What they hide stays hidden, and nobody invents a sighting."""
+    draft = _read(Librarian()).draft
+    says = next(npc for npc in draft.npcs if npc.name == "老魏").tells.splitlines()
+    assert says == ["这灯我守了二十年。", "灯室的玻璃每个月都得擦一遍。", "听说以前也有人在夜里听见敲玻璃的声音。"]
+    compiled = draft.compile("0" * 32)
+    assert next(npc for npc in compiled.npcs if npc.name == "老魏").tells == says
+
 
 def test_the_hook_does_not_tell_the_truth() -> None:
     hook = "1950 年夏末，一座小岛。老周的女儿失踪了，他请你们来找人。你们得知，回来的人并非鬼魂，而是记忆。核心任务是守住灯塔。8 月 13 日 17:30，全岛点灯。你们可跟着她走到海边。"

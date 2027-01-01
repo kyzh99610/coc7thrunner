@@ -219,6 +219,8 @@ def _npc(row: _Fields, prefix: str) -> str:
         _pair(row.text("name", "名字"), row.text("role", "对外身份", example="例如：旅店账房"))
         + row.text("motive", "想要什么、知道什么（只给主持人）", large=True)
         + row.text("boundary", "不会轻易承认的事（只给主持人）", large=True, rows=2)
+        + row.text("tells", "有人问就肯说的话（一行一句）", large=True, rows=3, example="例如：账本从不离开柜台，钥匙只有掌柜有。",
+                   hint="AI 主持照这里回答，人物就不会一问三不知。别写秘密。")
         + _pair(row.pick("initial_scene", "一开始在哪里", empty="开团后由主持人安排",
                          hint="只是安排位置，要由主持人介绍后玩家才认识。"),
                 row.text("initial_attitude", "表面上的态度（玩家看得到）", example="例如：客气但防备"))

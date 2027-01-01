@@ -36,8 +36,8 @@
      "primary_scene": 3, "primary_method": "隔着窗户比对两道反光", "alternate_scene": 1, "alternate_method": "请售票员用手电向队尾打信号", "fail_forward": "雨中看不清灯色，仍能看见有人回应手势。绕到遮棚下，暂时看不到船。"}
   ],
   "npcs": [
-    {"key": 1, "name": "许弦", "role": "船侧录音员", "initial_scene": 2, "motive": "想把最后一班的真实靠岸声带回家。", "boundary": "允许静音，不愿销毁唯一的母带。"},
-    {"key": 2, "name": "关望", "role": "岸侧引导员", "initial_scene": 3, "motive": "要让队尾也看得到指路的灯。", "boundary": "没有替代信号时不肯关灯。"}
+    {"key": 1, "name": "许弦", "role": "船侧录音员", "initial_scene": 2, "motive": "想把最后一班的真实靠岸声带回家。", "boundary": "允许静音，不愿销毁唯一的母带。", "tells": "我录了十几年靠岸的声音，每条船都不一样。\n要静音我来按，母带得留着。\n这一班的人我数过，都下船了。"},
+    {"key": 2, "name": "关望", "role": "岸侧引导员", "initial_scene": 3, "motive": "要让队尾也看得到指路的灯。", "boundary": "没有替代信号时不肯关灯。", "tells": "灯不能关，队尾的人看不见路。\n人多的时候我就站高一点，让后头也看得见。\n广播一响他们就往后退，喊名字也不回头。"}
   ],
   "npc_investigation_plans": [
     {"key": 4, "npc": 1, "scene": 2, "title": "辨出船侧倒放的声轨", "assignment": "在总台停播的一刻听辨两轨，只让正向的一轨留下。", "skill": "聆听", "skill_value": 65, "difficulty": "hard", "duration_minutes": 3, "reply_delay_minutes": 1},

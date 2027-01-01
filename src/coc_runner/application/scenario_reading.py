@@ -16,7 +16,7 @@ from coc_runner.application.auto_table_words import sentences, tidy
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.reading_notes import (
-    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, words, worth_noting,
+    NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, what_they_say, words, worth_noting,
 )
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft
@@ -148,6 +148,7 @@ class _Person:
     role: str = ""
     wants: list[str] = field(default_factory=list)
     wont: list[str] = field(default_factory=list)
+    tells: list[str] = field(default_factory=list)
     place: str = ""
     mentions: int = 0
     looks: str = ""
@@ -168,7 +169,7 @@ class ScenarioReader(Reader):
     _book: str = ""
 
     def read(self, pieces: Sequence[str], name: str = "") -> Reading:
-        steps, self._book = len(pieces) + 6, "\n".join(pieces)
+        steps, self._book = len(pieces) + 7, "\n".join(pieces)
         lost = 0
         for number, piece in enumerate(pieces):
             self.tell(number, steps, f"在读第 {number + 1} 段，一共 {len(pieces)} 段")
@@ -189,6 +190,8 @@ class ScenarioReader(Reader):
         clues = self._sort_clues(places, story)
         self.tell(len(pieces) + 5, steps, "在理结局")
         endings = self._choose_endings(places, clues, story)
+        self.tell(len(pieces) + 6, steps, "在写人物肯说的话")
+        self._let_them_talk(clues, story)
         return Reading(self._draft(name, story, places, clues, endings), self._remarks)
 
     def _take_notes(self, piece: str, again: bool = True) -> bool:
@@ -384,6 +387,16 @@ class ScenarioReader(Reader):
             sorted_ones = sorted(sorted_ones, key=lambda pair: not pair[1].important)[:MOST_CLUES]
         return sorted_ones
 
+    def _let_them_talk(self, clues: list[tuple[ClueNote, SortedClue]], story: Story) -> None:
+        talkers = [one for one in sorted(self._people.values(), key=lambda one: -one.mentions)[:MOST_PEOPLE] if one.what in ("", _ALIVE, _CROWD)]
+        said = what_they_say(self, {one.name: {"who": one.looks or one.role, "place": one.place, "wants": cut_to(joined(one.wants[:2], 120), 120), "hides": cut_to(joined(one.wont[:2], 120), 120)}
+                                    for one in talkers}, truth=story.truth, book=self._book,
+                             secrets=[story.truth, *(text for one in talkers for text in one.wont)], finds=[clue.text for clue, _ in clues])
+        for one in talkers:
+            one.tells = said.get(one.name, [])
+        if any(said.values()):
+            self._remarks.append("人物“有人问就肯说的话”是照着书拟的。开团前看一眼，说多了的删掉。")
+
     def _choose_endings(self, places: list[ChosenPlace], clues: list[tuple[ClueNote, SortedClue]], story: Story) -> list[ChosenEnding]:
         names, needed = [place.name for place in places], list(dict.fromkeys(clue.title for clue, one in clues if one.important))[:16]
         answer = self.ask("scenario_endings", {
@@ -440,7 +453,7 @@ class ScenarioReader(Reader):
                     person.name, other.name, [person.role, *person.wants, *person.wont], [other.role, *other.wants, *other.wont], self._book)), "")
             about = f"和{mask}是同一个人，眼下用{mask}这个名字。身份揭开以前，别让他以{person.name}的名字出场。" if mask else {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
-                           "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
+                           "tells": "\n".join(person.tells), "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
                            "initial_scene": None if about or not seen or not person.what and _MONSTROUS.search(person.name + person.role) else seen_at(person.name, [(scene["key"], scene["summary"]) for scene in scenes]) or homes.get(find_name(person.place, homes) if person.place else "")})
         endings = endings[:MOST_ENDINGS]
         if endings and not any(one.result == "解决了" for one in endings):

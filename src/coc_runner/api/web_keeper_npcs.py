@@ -129,6 +129,8 @@ def _card(snapshot: Mapping[str, Any], npc: Mapping[str, Any]) -> tuple[int, str
         if scene:
             lines.append(f'<p class="meta-line">人在：{escape(str(scene.get("title") or scene["scene_id"]))}</p>')
     lines.extend(f'<p class="keeper-only">{escape(str(note))}</p>' for note in npc.get("keeper_notes") or [])
+    if npc.get("tells"):
+        lines.append(f'<p class="keeper-only">有人问就肯说：{escape("".join(f"“{line}”" for line in npc["tells"]))}</p>')
     personal = str((snapshot.get("personal_attitude_controls") or {}).get(npc_id) or "")
     body = "".join(lines)
     if snapshot.get("status") in {"active", "paused"}:
