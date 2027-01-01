@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind, Next
-from coc_runner.application.auto_table_words import PlayerTurns, as_declaration, cut, same_again, tidy
+from coc_runner.application.auto_table_words import PlayerTurns, as_declaration, by_name, cut, fresh, same_again, tidy, together
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -306,7 +306,7 @@ class DndAutoService:
                 **({"finds_things": "、".join([*reward.items, *([f"{reward.gold} 金币"] if reward.gold else [])])} if reward else {}),
                 **({"rest": ruling.rest} if words.RESTS.get(ruling.rest) else {}), **({"ending": ending.title} if ending else {})}
         answer: DndTelling | None = DndTelling(results=ruling.results, after=ruling.after)
-        if any(one.roll for one in told) or not all(ruling.results.get(one.name) for one in told):
+        if any(one.roll for one in told) or not all(_news(table, one, ruling.results) for one in told):
             context, schema = words.telling_context(table, told, then=then)
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
         if not still_on():
@@ -442,17 +442,26 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
                                      "gives": ruling.gives if ruling.gives in offered.rewards else "", "rest": ruling.rest if ruling.rest in offered.rests else "不休息", "ending": ending})
 
 
+def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
+    before = [each.text for each in table.log if each.kind in {"say", "scene"}][-6:]
+    return fresh(tidy(results.get(one.name, "")), does=one.does, before=before, learns=f"{one.learns}{one.missed or ''}")
+
+
 def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:
     """What the players hear: every result, nothing they have not earned, and all of what they have."""
     open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *(one.does for one in told), *then.values()]
     lines = []
     for one in told:
-        text = cut(words.withhold(table, tidy(answer.results.get(one.name, "")), allowed=open_words), 320) if answer else ""
+        text = cut(words.withhold(table, _news(table, one, answer.results), allowed=open_words), 320) if answer else ""
+        if len(told) > 1:
+            text = by_name(text, one.name)
         if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
             text = f"{text}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
         lines.append(text or words.plain_result(one))
-    after = cut(words.withhold(table, tidy(answer.after), allowed=open_words), 160) if answer else ""
-    return "\n".join([*lines, *([after] if after else [])])
+    before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
+    after = fresh(tidy(answer.after), does="".join(one.does for one in told), before=before) if answer else ""
+    after = cut(words.withhold(table, after, allowed=open_words), 160)
+    return "\n".join([*together(lines), *([after] if after else [])])
 
 
 __all__ = ["DndAutoService", "all_ai", "check_name", "next_step"]

@@ -34,6 +34,8 @@ _TALK = {"skill:话术", "skill:说服", "skill:魅惑", "skill:恐吓", "skill:
 _PRESENTABLE = 20
 # Looking about where there is nothing left to find is not worth a roll: a success would have to be paid out in made-up evidence.
 _SEARCHING = {"skill:侦查", "skill:聆听", "skill:图书馆使用", "skill:追踪", "attribute:intelligence", "attribute:education"}
+_ENDS = "。！？!?…"
+NO_CHANGE = "照着做了，眼前暂时没有别的变化。"
 _TELLTALE = 6  # So many characters in a row are no coincidence.
 FRIGHTS = {"不用": None, "吓一跳": ("0", "1"), "毛骨悚然": ("1", "1d3")}  # Kept small: madness is the Keeper's own business.
 _SPOKEN = {EventType.MANUAL_ACTION, EventType.REVIEWED_ACTION, EventType.PLAYER_ACTION}
@@ -287,7 +289,7 @@ def _scene(session: SessionState, actor_id: str) -> dict[str, Any]:
             "keeper_notes": [cut(note, 260) for note in (authored.keeper_notes if authored else [])[:3]]}
 
 
-def _told_so_far(session: SessionState, sources: Sequence[AuthoritativeAction], most: int) -> list[str]:
+def told_lately(session: SessionState, sources: Sequence[AuthoritativeAction], most: int) -> list[str]:
     """What these players have been told, without what they are asking for now."""
     now = {source.canonical_event_id for source in sources}
     seen = [event for event in session.timeline if event.event_id not in now and all(
@@ -343,7 +345,7 @@ def ruling_context(
         "decisions": list(offered.decisions),
         "may_enter": [_person(session, npc) for npc in offered.entering.values()][:3],
         "known": [{"title": clue.title, "text": cut(clue.text, 120)} for clue in _known(session, sources)][-8:],
-        "recently": _told_so_far(session, sources, 6),
+        "recently": told_lately(session, sources, 6),
         "actions": [{"who": called[source.actor_id], "does": cut(source.text, 300),
                      "can_roll": {label: own[source.actor_id].get(key, 0) for label, key in offered.rolls[called[source.actor_id]].items()}}
                     for source in sources],
@@ -374,7 +376,7 @@ def telling_context(
         "place": _scene(session, sources[0].actor_id),
         "people_here": [_person(session, npc) for npc in voices_here(session, sources[0].actor_id)[:4]],
         "known": [clue.title for clue in _known(session, sources)][-8:],
-        "recently": _told_so_far(session, sources, 5),
+        "recently": told_lately(session, sources, 5),
         "actions": [{"who": one.name, "does": cut(one.action.text, 300), "roll": one.roll,
                      "learns": cut(one.learns, 300)} for one in told],
         **({"then": dict(then)} if then else {}),
@@ -415,7 +417,50 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
 def plain_result(one: Told) -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
-    return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}照着做了，眼前暂时没有别的变化。"
+    return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE}"
+
+
+def sentences(text: str) -> list[str]:
+    """Whole sentences with their ends. What stands between quotation marks is never torn apart."""
+    parts, start, quoted = [], 0, False
+    for index, sign in enumerate(text):
+        after = text[index + 1:index + 2]
+        if sign == "\n":
+            parts += [text[start:index], sign]
+            start, quoted = index + 1, False
+            continue
+        if sign in "“”":
+            quoted = sign == "“"
+        ends = sign in _ENDS and not quoted and after not in _ENDS or sign == "”" and text[index - 1:index] in _ENDS
+        if ends and after != "”":
+            parts.append(text[start:index + 1])
+            start = index + 1
+    return [part for part in [*parts, text[start:]] if part]
+
+
+def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "") -> str:
+    """Leave out sentences that only give the players their own words back, or say once more what was said a moment ago."""
+    own, told, clue = runs(does, size=3), runs(*before, size=3), runs(learns, size=3)
+
+    def nothing_new(part: str) -> bool:
+        words = runs(part, size=3)
+        if len(words) < 4 or len(words & clue) >= .4 * len(words):
+            return False
+        return len(words & own) >= .7 * len(words) or len(words & told) >= .8 * len(words)
+
+    return re.sub(r"\n{2,}", "\n", "".join(part for part in sentences(text) if not nothing_new(part))).strip()
+
+
+def by_name(text: str, name: str) -> str:
+    """With several people at the table, “你” is nobody in particular."""
+    return re.sub(r"^[你我](?!们)", name, text)
+
+
+def together(lines: Sequence[str]) -> list[str]:
+    """One line for everybody who got nowhere, instead of one each."""
+    idle = [line.removesuffix(NO_CHANGE) for line in lines if line.endswith(NO_CHANGE)]
+    told = [line for line in lines if line and not line.endswith(NO_CHANGE)]
+    return [*told, f"{'、'.join(idle)}{NO_CHANGE}"] if idle else told
 
 
 def withhold(session: SessionState, audience: Sequence[str], text: str, *, allowed: Iterable[str]) -> str:
@@ -430,6 +475,5 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
                   *(note for scene in session.scenario.scenes for note in scene.keeper_notes), size=_TELLTALE) - fair
     open_words = plain_text("".join(allowed))
     titles = [title for clue in hidden if len(title := plain_text(clue.title)) >= 4 and title not in open_words]
-    sentences = re.findall(r"[^。！？!?\n]*[。！？!?]+[”」』]?|[^。！？!?\n]+|\n", text)
-    kept = [part for part in sentences if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))]
+    kept = [part for part in sentences(text) if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))]
     return re.sub(r"\n{2,}", "\n", "".join(kept)).strip()

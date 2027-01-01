@@ -203,3 +203,19 @@ def test_offers_hold_the_ending_back_until_the_road_ends(tables) -> None:
     _, table_id = _open(tables)
     table = tables.table(table_id)
     assert not words.offers(table).endings
+
+
+def test_several_heroes_are_told_apart_and_not_given_their_own_words_back(tables) -> None:
+    auto, table_id = _open(tables, 0, 3)
+
+    def says(key: str, context) -> str:
+        if "you_play" in context:
+            return f"我拿长矛的柄去捅第{len(model.asked)}块石板，听底下是不是空的" if key == "does" else ""
+        does = next((one["does"] for one in context["actions"] if one["who"] == key), "")
+        return f"{does}。你听见底下有水声，一滴一滴的{len(model.asked)}。" if does else "火把噼啪响了一下。"
+
+    model = StandIn(3, says=says, picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "goes_to": "", "fight": "否", "gives": "", "rest": "不休息"}.get(key))
+    _play(auto, table_id, model, steps=4)
+    table = tables.table(table_id)
+    told = next(one.text for one in table.log if "水声" in one.text)
+    assert "石板" not in told and all(f"{hero.name}听见底下有水声" in told for hero in table.heroes)

@@ -109,6 +109,11 @@ def test_every_module_plays_itself_to_an_ending(app, template, players, nonsense
     if template != "three_minute_tide":
         assert now.scenario_resolution.outcome == ScenarioConclusionOutcome.RESOLVED
     assert done.count(Kind.TELL) <= 45
+    # What the ending hangs on is always said out loud, whatever the model leaves out.
+    said = words.runs(*(event.text for event in now.timeline), size=2)
+    for beat in now.scenario.beats:
+        if beat.keeper_outcome and beat.beat_id in now.progress_state.completed_beats:
+            assert len(words.runs(beat.title, size=2) & said) >= .6 * len(words.runs(beat.title, size=2)), beat.title
     page = Seat(app, "主持人").open(f"/app/sessions/{session_id}/recap")
     assert now.scenario_resolution.conclusion_title in page.text
 
@@ -446,3 +451,31 @@ def test_speech_and_sentences_are_tidied() -> None:
     assert words.tidy("老板说‘没什么’，又说\"真没有\"。") == "老板说“没什么”，又说“真没有”。"
     assert words.cut("第一句。第二句。第三句说到一半", 10) == "第一句。第二句。"
     assert words.same_again("我去柜台问老板昨晚的事。", ["我去柜台问老板昨晚的事"]) and not words.same_again("我去后院看管子。", ["我去柜台问老板"])
+
+
+def test_the_keeper_does_not_read_the_players_their_own_words() -> None:
+    does = "我走到罗阿坤面前，拿放大镜扫他的袖口：“罗阿坤，你袖口上沾了盐壳，昨晚从哪儿进来的？”"
+    told = "林舟走到罗阿坤面前，问：“罗阿坤，你袖口上沾了盐壳，昨晚从哪儿进来的？”罗阿坤张了张嘴，只挤出一声闷响。"
+    assert words.fresh(told, does=does) == "罗阿坤张了张嘴，只挤出一声闷响。"
+    assert words.fresh("壶里的水还在冒热气。门开了。", does="", before=["她没有接话。\n壶里的水还在冒热气。"]) == "门开了。"
+    # A clue is told even if somebody guessed it word for word.
+    assert words.fresh("票根背面写着三点一刻。", does="我看票根背面是不是写着三点一刻。", learns="票根背面写着三点一刻，墨水是新的。") == "票根背面写着三点一刻。"
+    assert words.sentences("老板说：“别去。别回头。”灯灭了！\n没人应") == ["老板说：“别去。别回头。”", "灯灭了！", "\n", "没人应"]
+    assert words.by_name("你沿着扶手摸过去。", "小满") == "小满沿着扶手摸过去。" and words.by_name("你们听见钟声。", "小满") == "你们听见钟声。"
+    assert words.together([f"林舟{words.NO_CHANGE}", "门开了。", f"江宁{words.NO_CHANGE}"]) == ["门开了。", f"林舟、江宁{words.NO_CHANGE}"]
+
+
+def test_a_keeper_that_only_parrots_still_answers_everybody(app) -> None:
+    _, session_id = _open_table(app, "fog_harbor_bells", 2)
+    table = _seat(app, session_id)
+
+    def says(key: str, context: dict[str, Any]) -> str:
+        if "you_play" in context:
+            return f"我去敲{len(model.asked)}号铺子的门板，再绕到码头后面数一数停着的船" if key == "does" else ""
+        return next((one["does"] for one in context["actions"] if one["who"] == key), "")
+
+    model = StandIn(7, says=says, picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "decision": "", "goes_to": ""}.get(key))
+    _play(table, session_id, model, steps=6)
+    told = [event.text for event in _saved(app, session_id).timeline if words.NO_CHANGE in event.text]
+    assert told and not any("号铺子的门板" in text for text in told)
+    assert all(name in told[0] for name in NAMES[:2]) and told[0].count(words.NO_CHANGE) == 1
