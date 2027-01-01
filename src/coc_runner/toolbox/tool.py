@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 Rules = Literal["coc7", "dnd5"]
 Chair = Literal["keeper", "player"]
 LONGEST_ANSWER = 1500
+NOT_HERE = "资料里没有"  # How a tool begins when the thing asked for is not on its shelf. That is an answer too.
 
 
 class Given(BaseModel):

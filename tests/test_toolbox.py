@@ -16,7 +16,7 @@ from coc_runner.config import Settings
 from coc_runner.application.local_llm_service import LocalLLMService, LocalTurnDraftUnavailable, OllamaLocalLLMProvider
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.rules import CALLINGS, STATES
-from coc_runner.dnd.spells import SPELLS
+from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED
 from coc_runner.main import create_app
 from coc_runner.toolbox import asking
 from coc_runner.toolbox.asking import ask
@@ -79,10 +79,14 @@ def test_dnd_rolls_and_facts() -> None:
     assert "重击" in use("dnd_attack", bonus=4, ac=30, roll=20) and "必定不中" in use("dnd_attack", bonus=20, ac=5, roll=1)
     assert "劣势" in use("dnd_attack", bonus=4, ac=12, target=["倒地"], ranged=True) and "优势" in use("dnd_attack", bonus=4, ac=12, target=["倒地"])
     assert use("dnd_attack", bonus=4, ac=12, attacker=["中毒"], target=["倒地"]).startswith("这次攻击正常")
+    assert use("dnd_attack", attacker=["中毒"]).startswith("这次攻击有劣势") and use("dnd_attack", attacker=["中毒"], target=["束缚"]).startswith("这次攻击正常")
     assert "伤害 10d6火焰" in use("dnd_spell", name="火球", slot=5) and "共 5 发" in use("dnd_spell", name="飞弹术", slot=3)
     assert "伤害 2d10火焰" in use("dnd_spell", name="火焰箭", level=5) and "3 环 2 个" in use("dnd_hero", calling="法师", level=5)
     assert "法术豁免 DC 14" in use("dnd_hero", calling="牧师", level=5, casting_score=16)
     assert "650 经验" in use("dnd_fight", foes=["哥布林 x4", "食人魔"], levels=[2, 2, 2, 2])
+    # Two words that share one character are not the same word.
+    assert "3 级攻击和豁免也有劣势" in use("dnd_state", name="力竭") and "三次失败死亡" in use("dnd_state", name="死亡豁免")
+    assert TOOLBOX.use("dnd_state", {"name": "力气"})[1] is False
     # What is not on the shelf is said to be missing, and nothing is made up.
     said, worked = TOOLBOX.use("dnd_monster", {"name": "霜火巨龙王"})
     assert not worked and "别编数字" in said
@@ -125,12 +129,15 @@ def test_looking_up_without_a_model() -> None:
 
 
 class Scripted:
-    """A model that says what it was told to say, one turn after the other."""
+    """A model that says what it was told to say, one turn after the other, and fills in forms from ``forms``."""
 
-    def __init__(self, *turns: dict[str, Any], tools: bool = True) -> None:
-        self.turns, self.tools, self.heard = list(turns), tools, []
+    def __init__(self, *turns: dict[str, Any], tools: bool = True, forms: tuple[dict[str, Any], ...] = ()) -> None:
+        self.turns, self.tools, self.forms, self.heard, self.asked = list(turns), tools, list(forms), [], []
 
-    def converse(self, messages, *, tools, temperature, max_output_tokens):
+    def converse(self, messages, *, tools, temperature, max_output_tokens, form=None):
+        if form is not None:
+            self.asked.append((messages[-1]["content"], form))
+            return {"content": json.dumps(self.forms.pop(0) if self.forms else {"tool": "都用不上"}, ensure_ascii=False)}
         if tools and not self.tools:
             raise asking.CannotUseTools
         self.heard.append((json.loads(json.dumps(messages)), [one["function"]["name"] for one in tools]))
@@ -149,15 +156,47 @@ def test_a_question_goes_through_the_tools() -> None:
     assert "01 到 05" in first[0]["content"] and "{{" not in first[0]["content"] and last[-1]["role"] == "tool" and last[-1]["tool_call_id"] == "a"
 
 
-def test_an_answer_off_the_top_of_its_head_is_sent_back_once() -> None:
-    model = Scripted({"content": "8d6，体质豁免。"}, call("dnd_spell", {"name": "火球术", "slot": 5}), {"content": "10d6，敏捷豁免。"})
+def test_an_answer_off_the_top_of_its_head_is_worked_out_after_all() -> None:
+    # Small models say they used a tool when they did not. Then it is put to them as a form: which one, and its numbers.
+    model = Scripted({"content": "工具算过了，8d6，体质豁免。"}, {"content": "10d6，敏捷豁免。"}, forms=({"tool": "dnd_spell"}, {"name": "火球术", "slot": 5}))
     answer = ask(model, "用 5 环放火球术伤害多少？", rules="dnd5")
     assert answer.text == "10d6，敏捷豁免。" and [one.tool for one in answer.used] == ["dnd_spell"]
     assert "火球术：3 环" in model.heard[0][0][0]["content"]  # The facts are on its desk before it is asked.
+    assert "10d6" in model.heard[1][0][-1]["content"] and "体质" not in model.heard[1][0][-1]["content"]
+    assert set(model.asked[0][1]["properties"]["tool"]["enum"]) == {tool.name for tool in TOOLBOX.for_chair("dnd5")} - {"roll_dice"} | {"都用不上"}
+
     stubborn = Scripted({"content": "就是 8d6。"})
-    assert ask(stubborn, "用 5 环放火球术伤害多少？", rules="dnd5").text == "就是 8d6。" and len(stubborn.heard) == 2
+    assert ask(stubborn, "用 5 环放火球术伤害多少？", rules="dnd5").text == "就是 8d6。" and len(stubborn.heard) == len(stubborn.asked) == 1
     chatty = Scripted({"content": "先讲清楚换了什么办法。"})
-    assert ask(chatty, "孤注一掷怎么用？", rules="coc7").text and len(chatty.heard) == 1
+    assert ask(chatty, "孤注一掷怎么用？", rules="coc7").text and not chatty.asked
+
+
+def test_a_number_nobody_said_is_not_taken() -> None:
+    forms = ({"tool": "coc_check"}, {"skill": 75, "roll": 40, "need": "普通", "bonus": 2})
+    answer = ask(Scripted({"content": "八十。"}, {"content": "37 和 15。"}, forms=forms), "75 的困难和极难界线在哪？", rules="coc7")
+    assert "困难看 37，极难看 15" in answer.used[0].said and "工具掷出" in answer.used[0].said
+    nothing = Scripted({"content": "永久疯狂。"}, forms=({"tool": "coc_sanity"}, {"sanity": 5, "lost": 5}, {"sanity": 5, "lost": 5}))
+    assert ask(nothing, "理智到 0 了怎么办？", rules="coc7").text == "永久疯狂。" and "问题里没有这几个数：sanity、lost" in nothing.asked[2][0]
+    in_words = Scripted({"content": "？"}, {"content": "13。"}, forms=({"tool": "coc_read_dice"}, {"ones": 3, "tens": [50, 10], "kind": "奖励"}))
+    assert ask(in_words, "个位三，十位 50 和 10，奖励骰", rules="coc7").used
+
+
+def test_what_is_not_on_the_shelf_is_said_to_be_missing() -> None:
+    model = Scripted({"content": "460 点。"}, {"content": "资料里没有霜火巨龙王。"}, forms=({"tool": "dnd_monster"}, {"name": "霜火巨龙王"}))
+    assert ask(model, "霜火巨龙王生命 460 对吗？", rules="dnd5").text == "资料里没有霜火巨龙王。" and "别编数字" in model.heard[1][0][-1]["content"]
+    assert "治愈真言：" in use("dnd_spell", name="治疗真言", slot=3) and "4 发" in use("dnd_spell", name="魔法飞弹", slot=2)
+    assert all(name in SPELLS and other not in SPELLS for other, name in SPELLS_ALSO_CALLED.items())
+    assert find("魔法飞弹打几发", rules="dnd5")[0][1].startswith("飞弹术：") and "伤害一半" in find("专注时受伤", rules="dnd5")[0][1]
+    picky = Scripted({"content": "？"}, {"content": "3d8。"}, forms=({"tool": "dnd_spell"}, {"name": "疗伤术", "slot": 3, "edition": "2024"}))
+    assert "3 环放恢复 3d8" in ask(picky, "疗伤术3 环放恢复多少？", rules="dnd5").used[0].said
+
+
+def test_a_form_filled_in_wrongly_comes_back_once() -> None:
+    forms = ({"tool": "coc_check"}, {"skill": 400}, {"skill": 45, "roll": 25})
+    model = Scripted({"content": "失败。"}, {"content": "普通成功。"}, forms=forms, tools=False)
+    answer = ask(model, "潜行 45 掷了 25", rules="coc7", chair="player")
+    assert "25 是普通成功" in answer.used[0].said and "刚才填得不对" in model.asked[2][0] and answer.text == "普通成功。"
+    assert ask(Scripted({"content": "失败。"}, forms=({"tool": "coc_check"}, {}, {})), "潜行 45 掷了 25", rules="coc7").text == "失败。"
 
 
 def test_a_model_that_never_stops_asking_is_stopped() -> None:

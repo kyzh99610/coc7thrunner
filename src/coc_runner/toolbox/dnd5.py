@@ -10,16 +10,23 @@ from pydantic import Field
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.models import FoeAttack, FoeKind
 from coc_runner.dnd.rules import (
-    ABILITIES, CALLINGS, CASTING, MODES, SKILLS, STATES, D20, FairDice, attack_mode, average_hp, how_hard, modifier, proficiency,
+    ABILITIES, CALLINGS, CASTING, MODES, SKILLS, STATES, TIRED_2014, D20, FairDice, attack_mode, average_hp, how_hard, modifier, proficiency,
     rating, read_amount, roll_amount, roll_d20, signed, spell_slots,
 )
-from coc_runner.dnd.spells import SPELLS, spell_facts
-from coc_runner.toolbox.tool import Given, Tool
+from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED, spell_facts
+from coc_runner.toolbox.tool import NOT_HERE, Given, Tool
 
 DICE = FairDice()
 Level = Annotated[int, Field(ge=1, le=20)]
 Edition = Literal["2014", "2024"]
-
+_DYING = ("生命到 0，昏迷。自己的回合开始时掷 d20，10 以上算成功：三次成功稳住，三次失败死亡。掷出 20 回 1 点生命醒过来，掷出 1 算两次失败。"
+          "这时再挨打算一次失败，重击算两次。得到一点治疗就醒。")
+# Not states the table keeps on a creature, but people ask for them in the same breath.
+TROUBLES = {**STATES,
+    "力竭": "一级一级加，" + "；".join(f"{level} 级{cost}" for level, cost in enumerate(TIRED_2014) if level) + "；6 级死亡，前面几级的坏处都还在。长休减一级。"
+            "2024 版改成每级让掷 d20 减 2、速度少 5 尺，6 级死亡。",
+    "专注": "一次只能维持一个专注的法术。受伤时掷体质豁免，DC 是 10 和伤害一半里大的那个，失败法术就断；昏迷、失能也会断。",
+    "濒死": _DYING, "死亡豁免": _DYING}
 
 
 def _named(name: str, known: Collection[str], what: str) -> str:
@@ -28,10 +35,12 @@ def _named(name: str, known: Collection[str], what: str) -> str:
     for whole in (wanted, f"{wanted}术"):  # “火球” is how people say it.
         if whole in known:
             return whole
-    near = [one for one in known if wanted and (wanted in one or one in wanted)] or get_close_matches(wanted, known, n=3, cutoff=.5)
-    if len(near) == 1:
-        return near[0]
-    raise LookupError(f"资料里没有叫“{wanted}”的{what}。" + (f"相近的有：{chr(0x3001).join(near[:6])}。" if near else "") + "别编数字。")
+    inside = [one for one in known if wanted and (wanted in one or one in wanted)]
+    near = inside or get_close_matches(wanted, known, n=3, cutoff=.5)
+    close = inside or get_close_matches(wanted, known, n=2, cutoff=.7)  # “治疗真言” is “治愈真言”; “力竭” is not “抗力”.
+    if len(close) == 1:
+        return close[0]
+    raise LookupError(f"{NOT_HERE}叫“{wanted}”的{what}。" + (f"相近的有：{chr(0x3001).join(near[:6])}。" if near else "") + "别编数字。")
 
 
 class Check(Given):
@@ -62,8 +71,8 @@ def check(given: Check) -> str:
 
 
 class Attack(Given):
-    bonus: int = Field(ge=-10, le=30, description="命中加值")
-    ac: int = Field(ge=1, le=40, description="目标的护甲等级")
+    bonus: int | None = Field(None, ge=-10, le=30, description="命中加值。只问优势还是劣势就不填")
+    ac: int | None = Field(None, ge=1, le=40, description="目标的护甲等级。只问优势还是劣势就不填")
     roll: int | None = Field(None, ge=1, le=20, description="d20 已经掷出的点数。没掷过就不填")
     damage: str = Field("", max_length=40, description="伤害骰，例如 1d8+3。填了就把伤害也掷出来")
     ranged: bool = Field(False, description="是不是远程攻击")
@@ -76,7 +85,9 @@ def attack(given: Attack) -> str:
     states = [[_named(one, STATES, "状态") for one in side if one.strip()] for side in (given.attacker, given.target)]
     chosen = next(key for key, name in MODES.items() if name == given.mode)
     mode = attack_mode(chosen, attacker=states[0], target=states[1], ranged=given.ranged)
-    said = f"这次攻击{'有' if mode != 'normal' else ''}{MODES[mode]}。" if any(states) or mode != "normal" else ""
+    said = f"这次攻击{'有' if mode != 'normal' else ''}{MODES[mode]}。" if any(states) or mode != "normal" or given.ac is None else ""
+    if given.bonus is None or given.ac is None:
+        return said + "".join(f"{one}：{STATES[one]}" for one in dict.fromkeys([*states[0], *states[1]]))
     rolled = D20((given.roll,), given.roll, given.bonus) if given.roll else roll_d20(given.bonus, DICE, mode=mode)
     close = not given.ranged and {"麻痹", "昏迷"} & set(states[1])
     lands = rolled.kept == 20 or rolled.kept != 1 and rolled.total >= given.ac
@@ -93,14 +104,14 @@ class SpellAsked(Given):
     name: str = Field(max_length=40, description="法术的中文名，例如 火球术")
     slot: int = Field(0, ge=0, le=9, description="用几环法术位来放，不填就是法术本来的环位")
     level: Level = Field(1, description="施法者等级，看戏法伤害时要")
-    edition: Edition = Field("2014", description="哪一版规则")
+    edition: Edition = Field("2014", description="哪一版规则；没提就是 2014")
 
 
 _HOW = {"attack": "掷法术命中", "save": "目标掷豁免", "heal": "恢复生命", "hit": "必定命中", "sleep": "按生命总数放倒", "effect": "没有伤害，看效果"}
 
 
 def spell(given: SpellAsked) -> str:
-    one = spell_facts(_named(given.name, SPELLS, "法术"), given.edition)
+    one = spell_facts(_named(SPELLS_ALSO_CALLED.get(given.name, given.name), SPELLS, "法术"), given.edition)
     slot = max(one.level, given.slot)
     parts = [f"{one.name}：{f'{one.level} 环' if one.level else '戏法'}，{one.cast}", f"距离 {one.reach}" if one.reach else "", "要专注" if one.concentration else "不用专注",
              "可以当仪式" if one.ritual else "", f"{ABILITIES[one.save]}豁免" if one.save else _HOW.get(one.how, "")]
@@ -166,8 +177,8 @@ class StateAsked(Given):
 
 
 def state(given: StateAsked) -> str:
-    name = _named(given.name, STATES, "状态")
-    return f"{name}：{STATES[name]}"
+    name = _named(given.name, TROUBLES, "状态")
+    return f"{name}：{TROUBLES[name]}"
 
 
 class FightAsked(Given):
@@ -191,7 +202,7 @@ class HeroAsked(Given):
     level: Level = Field(1, description="等级")
     constitution: int = Field(10, ge=1, le=30, description="体质")
     casting_score: int | None = Field(None, ge=1, le=30, description="施法属性值，要算法术 DC 时填")
-    edition: Edition = Field("2014", description="哪一版规则")
+    edition: Edition = Field("2014", description="哪一版规则；没提就是 2014")
 
 
 def hero(given: HeroAsked) -> str:
@@ -219,9 +230,9 @@ def dice(given: DiceAsked) -> str:
 _DND = ("dnd5",)
 TOOLS = (
     Tool("dnd_check", "《龙与地下城》：掷或者判一次属性检定、技能检定、豁免，算好加值，和 DC 比。", Check, check, _DND),
-    Tool("dnd_attack", "《龙与地下城》：判一次攻击中不中、是不是重击。双方的状态会不会带来优势劣势，它来算。", Attack, attack, _DND),
+    Tool("dnd_attack", "《龙与地下城》：判一次攻击中不中、是不是重击。双方的状态会不会带来优势劣势，它来算；只问优势还是劣势，填两边的状态就行。", Attack, attack, _DND),
     Tool("dnd_spell", "《龙与地下城》：查一个法术的环位、动作、距离、豁免、伤害和效果，升环也会算。", SpellAsked, spell, _DND),
-    Tool("dnd_state", "《龙与地下城》：查一种状态或增益有什么影响，例如麻痹、倒地、祝福。", StateAsked, state, _DND),
+    Tool("dnd_state", "《龙与地下城》：查一种状态或增益有什么影响，例如麻痹、倒地、祝福，也管力竭和濒死时的死亡豁免。", StateAsked, state, _DND),
     Tool("dnd_hero", "《龙与地下城》：查一个职业在某一级的熟练加值、生命、法术位和法术 DC。", HeroAsked, hero, _DND),
     Tool("dnd_monster", "《龙与地下城》：查一种怪物的护甲、生命、攻击和本事。只给主持人。", FoeAsked, monster, _DND, keeper_only=True),
     Tool("dnd_fight", "《龙与地下城》：一场遭遇对这队人有多难，值多少经验。只给主持人。", FightAsked, fight, _DND, keeper_only=True),

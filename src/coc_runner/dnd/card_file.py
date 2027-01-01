@@ -14,11 +14,11 @@ from xml.etree import ElementTree as ET
 from coc_runner.dnd.cards import known_spell, make_hero, refresh_ac
 from coc_runner.dnd.models import LONG_TEXT, Attack, Feature, Hero, Item, Slots, Spell
 from coc_runner.dnd.rules import ABILITIES, ARMOR, CALLINGS, DAMAGE_TYPES, PEOPLES, SKILLS, WEAPONS, Refusal, modifier, proficiency, read_amount
+from coc_runner.dnd.spells import SPELLS_ALSO_CALLED
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _LINK = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _OTHER_NAMES = {"圣骑士": "圣武士", "盗贼": "游荡者", "诗人": "吟游诗人", "契术师": "邪术师", "半身人（霍比特人）": "半身人"}
-_OTHER_SPELLS = {"魔法飞弹": "飞弹术", "法术反制": "反制法术", "次级幻影": "次级幻象", "不谐低语": "嘶声低语"}
 _OTHER_DAMAGE = {"暗蚀": "黯蚀", "死灵": "黯蚀", "寒冷": "冷冻", "冰冷": "冷冻", "酸蚀": "强酸", "酸性": "强酸", "毒性": "毒素", "雷电": "闪电", "精神": "心灵"}
 _EMPTY = frozenset({"", "-", "x", "X", "×", "╳", "无", ">", "<", "/", "+"})
 _TITLES = frozenset({"账本笔记", "次元袋/载具", "次元袋/载具重量", "属性值加成", "属性值提升"})
@@ -257,7 +257,7 @@ def _magic(hero: Hero, main: Sheet, casting: Sheet) -> None:
             if name in _EMPTY or name == "法术名" or not re.fullmatch(r"\d(\.0)?", ring) or name in spells or len(spells) >= 80:
                 continue
             here = {label: casting.at(line, column) for label, column in columns.items()}
-            known = _OTHER_SPELLS.get(name, name)
+            known = SPELLS_ALSO_CALLED.get(name, name)
             try:
                 spells[name] = known_spell(known)
             except KeyError:

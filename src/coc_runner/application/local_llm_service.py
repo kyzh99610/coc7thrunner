@@ -199,8 +199,7 @@ class OpenAICompatibleLocalLLMProvider:
             max_output_tokens=max_output_tokens,
         )
         if answer_schema is not None:
-            payload["response_format"] = {
-                "type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": answer_schema}}
+            payload["response_format"] = _to_fit(answer_schema)
         content = self._send(payload).get("content")
         if isinstance(content, list):
             content = "".join(
@@ -227,10 +226,13 @@ class OpenAICompatibleLocalLLMProvider:
 
     def converse(
         self, messages: Sequence[Mapping[str, Any]], *, tools: Sequence[Mapping[str, Any]], temperature: float, max_output_tokens: int,
+        form: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """One turn of a talk in which the model may ask for tools instead of answering."""
+        """One turn of a talk in which the model may ask for tools instead of answering, or has to fill in ``form``."""
         payload = self._build_request_payload(system_prompt="", user_prompt="", temperature=temperature, max_output_tokens=max_output_tokens)
         payload.pop("response_format", None)
+        if form is not None:
+            payload["response_format"] = _to_fit(form)
         payload["messages"] = list(messages)
         if tools:
             payload["tools"] = list(tools)
@@ -240,6 +242,10 @@ class OpenAICompatibleLocalLLMProvider:
             if tools and exc.response.status_code in {400, 422, 500, 501} and "tool" in exc.response.text.lower():
                 raise CannotUseTools from exc
             raise
+
+
+def _to_fit(schema: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
 
 
 def _normalize_ollama_chat_base_url(base_url: str) -> str:

@@ -37,7 +37,7 @@ def _steps(skill: int) -> str:
 class Check(Given):
     skill: Skill = Field(description="技能值或属性值")
     roll: Points | None = Field(None, description="已经掷出的点数，00 写 100。没掷过就不填，由工具来掷")
-    need: Literal["普通", "困难", "极难"] = Field("普通", description="主持人定的难度")
+    need: Literal["普通", "困难", "极难"] = Field("普通", description="主持人定的难度；没提就是普通")
     bonus: int = Field(0, ge=0, le=3, description="几颗奖励骰")
     penalty: int = Field(0, ge=0, le=3, description="几颗惩罚骰")
     luck: int | None = Field(None, ge=0, le=99, description="他现在的幸运，想知道能不能花幸运时才填")
@@ -51,12 +51,12 @@ def check(given: Check) -> str:
         die = roll_d100(given.skill, bonus_dice=bonus, penalty_dice=penalty)
         points = die.total
         faces = f"，十位掷出 {'、'.join(f'{face}0' for face in die.tens_dice)}，{'奖励骰取小' if bonus else '惩罚骰取大'}" if bonus or penalty else ""
-        thrown = f"工具掷出 {points:02d}{faces}。"
+        thrown = f"没给点数，工具掷出 {points:02d}{faces}。"
     else:
         points = given.roll
     outcome = evaluate_d100_roll(points, given.skill, needed=needed)
     passed = outcome not in _LOST and (points <= needed or outcome == RollOutcome.CRITICAL_SUCCESS)
-    said = f"{thrown}{_steps(given.skill)}{points:02d} 是{GRADES[outcome]}。"
+    said = f"{_steps(given.skill)}{thrown}{points:02d} 是{GRADES[outcome]}。"
     said += f"这次要{given.need}，界线是 {needed}，{'过了' if passed else '没过'}。" if given.need != "普通" else "过了。" if passed else "没过。"
     if passed:
         return said
@@ -205,7 +205,7 @@ def growth(given: Growth) -> str:
 
 _COC = ("coc7",)
 TOOLS = (
-    Tool("coc_check", "《克苏鲁的呼唤》：判一次技能检定过没过、是哪一级成功，差几点、花多少幸运。没掷过可以替你掷，也管奖励骰和惩罚骰。", Check, check, _COC),
+    Tool("coc_check", "《克苏鲁的呼唤》：判一次技能检定过没过、是哪一级成功，普通、困难、极难的界线各在哪，差几点、花多少幸运。没掷过可以替你掷，也管奖励骰和惩罚骰。", Check, check, _COC),
     Tool("coc_read_dice", "《克苏鲁的呼唤》：个位和几颗十位都掷出来了，读出奖励骰或惩罚骰的结果。", DiceFaces, read_faces, _COC),
     Tool("coc_contest", "《克苏鲁的呼唤》：两个人较劲谁赢。近战里一方打、另一方闪避或反击也用它。", Contest, contest, _COC),
     Tool("coc_body", "《克苏鲁的呼唤》：从属性算伤害加值（DB）、体格、生命、魔法、理智和移动力。", Body, body, _COC),

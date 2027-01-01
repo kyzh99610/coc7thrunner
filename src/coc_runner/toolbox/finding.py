@@ -4,9 +4,9 @@ from __future__ import annotations
 import re
 
 from coc_runner.dnd.bestiary import BESTIARY
-from coc_runner.dnd.rules import STATES
-from coc_runner.dnd.spells import SPELLS
+from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED
 from coc_runner.toolbox.box import TOOLBOX
+from coc_runner.toolbox.dnd5 import TROUBLES
 from coc_runner.toolbox.skills import skill_for
 from coc_runner.toolbox.tool import Chair, Rules
 
@@ -25,9 +25,10 @@ def find(question: str, *, rules: Rules, chair: Chair = "keeper", limit: int = 5
 
 
 def facts(question: str, chair: Chair) -> list[tuple[str, str]]:
-    shelves = (("法术", "dnd_spell", SPELLS), ("状态", "dnd_state", STATES), *([("怪物", "dnd_monster", BESTIARY)] if chair == "keeper" else []))
+    shelves = (("法术", "dnd_spell", SPELLS), ("状态", "dnd_state", TROUBLES), *([("怪物", "dnd_monster", BESTIARY)] if chair == "keeper" else []))
     hits = [(label, tool, name) for label, tool, shelf in shelves for name in shelf
             if name in question or len(name) > 2 and name.removesuffix("术") in question]
+    hits += [("法术", "dnd_spell", name) for other, name in SPELLS_ALSO_CALLED.items() if other in question and ("法术", "dnd_spell", name) not in hits]
     # “闪电束” also holds “闪电”: only the longest name that stands there is meant.
     whole = [hit for hit in hits if not any(hit[2] != other[2] and hit[2] in other[2] and other[2] in question for other in hits)]
     return [(label, TOOLBOX.use(tool, {"name": name}, chair=chair)[0]) for label, tool, name in whole[:3]]
