@@ -184,6 +184,9 @@ class AdventureReader(Reader):
         self.tell(len(pieces), steps, "在理地点")
         places = self._choose_places()
         homes = {one: place.name for place in places for one in (place.name, *place.includes)}
+        nearest = places[0].name
+        for name in self._places:  # What was left out is played in the place before it, not forgotten.
+            nearest = homes.setdefault(name, nearest)
         self.tell(len(pieces) + 1, steps, "在写开场")
         story = self._tell_story(pieces[0][:600], name)
         self.tell(len(pieces) + 2, steps, "在理要查的事")
@@ -205,7 +208,7 @@ class AdventureReader(Reader):
             half = len(lines) // 2
             return bool(again and half) and all([self._take_notes("\n".join(lines[:half]), False), self._take_notes("\n".join(lines[half:]), False)])
         for place in notes.places:
-            place.name = re.sub(r"^[A-Z]{1,2}\d{1,3}[a-z]?[.．、：: ]*(?=.{2})", "", place.name.strip())
+            place.name = _numbered(place.name)
             if bare(place.name):
                 known = self._place(place.name)
                 known.seen.append(place.seen)
@@ -214,6 +217,10 @@ class AdventureReader(Reader):
             if bare(person.name) and not re.search("角色们|玩家|冒险者", person.name):
                 met = self._people.setdefault(find_name(person.name, self._people) or person.name, person)
                 met.role, met.wants, met.place = met.role or person.role, met.wants or person.wants, met.place or person.place
+        # Whatever is said to be in “E5” or nowhere at all is in the place this page was about.
+        about = next((known for one in reversed(notes.places) if (known := find_name(one.name, self._places))), "") or next(reversed(self._places), "")
+        for thing in (*notes.finds, *notes.foes, *notes.loot):
+            thing.place = find_name(_numbered(thing.place), self._places) or about
         self._finds += [one for one in notes.finds if one.title.strip() and one.text.strip() and not made_up(one.text, piece)]
         self._foes += [one for one in notes.foes if bare(one.name) and one.count]
         self._loot += [one for one in notes.loot if (one.what.strip() or one.gold) and (not one.gold or str(one.gold) in re.sub(r"[,，\s]", "", piece))]
@@ -311,7 +318,7 @@ class AdventureReader(Reader):
                     "调查" if _LOOKS.search(f"{note.how}{one.when}") else "游说" if _ASKS.search(f"{note.how}{one.when}") else "")
                 passed = plain(one.passed.strip() or note.text)
                 made[place].append(SceneCheck(
-                    what=_SKILLS.get(skill, "perception"), when=cut_to(re.sub("(?:的时候|时)$", "", plain(one.when or note.how or note.title)), 60), passed=passed,
+                    what=_SKILLS.get(skill, "perception"), when=cut_to(re.sub("(?:的时候|时)$", "", plain(next((said for said in (one.when, note.how) if said.strip() and "检定" not in said), note.title))), 60), passed=passed,
                     dc=(note.dc if 5 <= note.dc <= 25 else _HARD.get(one.how_hard, 13)) if skill else 5,
                     failed=(plain(one.failed.strip()) or "这一下没看出什么。") if skill else passed))  # What anybody would notice is never missed.
         return made
@@ -394,6 +401,11 @@ def fitting(foes: Sequence[tuple[FoeKind, int]], level: int) -> tuple[list[FoeGr
             break
     return ([FoeGroup(kind=kind.name, base=1, per_hero=0) if count == 1 else FoeGroup(kind=kind.name, base=0, per_hero=round(count / _PARTY, 2)) for kind, count in many],
             danger() == "几乎打不过")
+
+
+def _numbered(name: str) -> str:
+    """“E5.圣坛” is the shrine."""
+    return re.sub(r"^[A-Z]{1,2}\d{1,3}[a-z]?[.．、：: ]*(?=.{2})", "", name.strip())
 
 
 _ON_THE_MAP = r"(?<![A-Za-z0-9掷投])(?<![掷投] )[A-Z]{1,2}\d{1,3}[a-z]?(?![A-Za-z0-9])"

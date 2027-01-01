@@ -137,3 +137,22 @@ def test_the_host_hands_over_an_adventure_and_gets_a_table(host: TestClient) -> 
 def test_a_table_needs_players_and_not_too_many(host: TestClient, players: str) -> None:
     answer = _hand_over(host, players=players)
     assert "用顿号隔开" in answer.text and host.app.state.reading_room.job is None
+
+
+def test_nothing_is_lost_because_its_place_was_not_chosen() -> None:
+    class Hasty(Scribe):
+        """Puts the goblins in “E5”, and forgets the mill."""
+
+        def generate_text(self, **asked: Any) -> str:
+            said = json.loads(super().generate_text(**asked))
+            for foe in said.get("foes", []) if isinstance(said.get("foes"), list) else []:
+                foe["place"] = "E5"
+            if "includes" in json.dumps(said, ensure_ascii=False):
+                said["places"] = [{**one, "includes": [], "next": []} for one in said["places"][::2]]
+            return json.dumps(said, ensure_ascii=False)
+
+    plainly, hasty = (AdventureReader(LocalLLMService(model, enabled=True)).read([BOOK], "磨坊.txt").adventure for model in (Scribe(), Hasty()))
+
+    def all_of(adventure: Any) -> tuple[set[str], int]:
+        return {group.kind for scene in adventure.scenes for group in scene.foes}, sum(len(scene.checks) for scene in adventure.scenes)
+    assert len(hasty.scenes) < len(plainly.scenes) and all_of(hasty) == all_of(plainly)
