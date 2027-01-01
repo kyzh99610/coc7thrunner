@@ -298,3 +298,22 @@ def test_dnd_a_check_can_be_thought_over_until_the_dice_are_thrown(evening: Even
     assert "换个做法" not in evening.own(first).said, "a saving throw is nobody's idea"
     with pytest.raises(Refusal):
         _change(evening, lambda play: play.think_again(first))
+
+
+def test_the_keeper_is_nobody_in_the_story_and_settles_nothing_for_the_players() -> None:
+    assert words.told_by_keeper("林舟：夏普医师眼神躲闪。我把急救包塞进兜里，摸了摸我的口袋。“我不知道。”", "林舟") == "夏普医师眼神躲闪。林舟把急救包塞进兜里，摸了摸自己的口袋。“我不知道。”"
+    assert words.told_by_keeper("林舟：“走。”", "林舟") == "林舟：“走。”"
+    assert words.nothing_settled("走廊里没有声音。众人决定前往文森特酒馆，那里或许藏着线索。") == "走廊里没有声音。"
+    assert words.nothing_settled("他说：“你们决定好了没有？我可等不了。”") == "他说：“你们决定好了没有？我可等不了。”"
+
+
+def test_the_same_answer_twice_is_told_once_and_nothing_hangs_over() -> None:
+    before = ["他弹了个不协和的和弦：“爵士？那是风在吹，不是谁教的。”"]
+    assert words.fresh("黑锡人被拽了起来，袖口的锡皮冰凉粗糙，蹭了人一手灰：“爵士？那是风在吹，不是谁教的。”门外有人咳嗽。", does="", before=before) == "门外有人咳嗽。"
+    assert words.sentences("背面写着“别信任何人。”，字迹潦草。门开了。") == ["背面写着“别信任何人。”，字迹潦草。", "门开了。"]
+
+
+def test_a_temper_shows_a_different_side_every_round() -> None:
+    temper = words.tempers()["careful"]
+    first, later = words.one_side(temper, 0), {words.one_side(temper, turn) for turn in range(1, 4)}
+    assert temper["plays"] in first and len(later) == 3 and all(one.startswith(temper["label"]) and len(one) < len(first) for one in later)

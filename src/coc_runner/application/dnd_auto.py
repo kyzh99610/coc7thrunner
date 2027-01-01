@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind, Next
-from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, same_again, together, whole
+from coc_runner.application.auto_table_words import Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, nothing_settled, same_again, together, told_by_keeper, whole
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -490,7 +490,7 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
 
 def _news(table: Table, one: Told, results: Mapping[str, str]) -> str:
     before = [each.text for each in table.log if each.kind in {"say", "scene"}][-6:]
-    return fresh(whole(results.get(one.name, "")), does=one.does, before=before, learns=f"{one.learns}{one.missed or ''}")
+    return fresh(told_by_keeper(whole(results.get(one.name, "")), one.name), does=one.does, before=before, learns=f"{one.learns}{one.missed or ''}")
 
 
 def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then: Mapping[str, str]) -> str:
@@ -506,6 +506,8 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
         lines.append(text or words.plain_result(one, len(table.log)))
     before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
     after = fresh(whole(answer.after), does="".join(one.does for one in told), before=before) if answer else ""
+    if "goes_to" not in then:
+        after = nothing_settled(after)
     after = cut(words.withhold(table, after, allowed=open_words), 160)
     return "\n".join([*together(lines, [one.name for one in told]), *([after] if after else [])])
 

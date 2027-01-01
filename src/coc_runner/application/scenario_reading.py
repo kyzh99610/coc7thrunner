@@ -22,6 +22,8 @@ MOST_PLACES, MOST_CLUES, MOST_PEOPLE, MOST_ENDINGS = 12, 36, 20, 6
 _AT_ONCE = 6  # Clues sorted in one go.
 _FIRST, _LATER, _LAST = "一开始", "查到以后", "最后"
 _THEY, _NOBODY = "调查员", "只有主持人知道"
+_ALIVE, _CROWD, _THING, _DEAD, _PLAYED = "活人", "一群人", "不是人", "已经死了", "玩家的角色"
+_MOST_CORE = 8  # A case hangs on a handful of things. With twenty of them nobody ever gets to the end.
 _RESULTS = {"解决了": "resolved", "解决了一半": "partial", "失败了": "failed"}
 
 
@@ -81,6 +83,17 @@ class ChosenPlace(_Notes):
 
 class ChosenPlaces(_Notes):
     places: list[ChosenPlace] = Field(default_factory=list)
+
+
+class SortedPerson(_Notes):
+    same_as: str = ""
+    what: str = ""
+    looks: str = ""
+    place: str = ""
+
+
+class SortedPeople(_Notes):
+    people: dict[str, SortedPerson] = Field(default_factory=dict)
 
 
 class SortedClue(_Notes):
@@ -201,6 +214,8 @@ class _Person:
     wont: list[str] = field(default_factory=list)
     place: str = ""
     mentions: int = 0
+    looks: str = ""
+    what: str = ""
 
 
 # --- reading -------------------------------------------------------------------------------------------------------
@@ -220,7 +235,7 @@ class ScenarioReader:
     _remarks: list[str] = field(default_factory=list)
 
     def read(self, pieces: Sequence[str], name: str = "") -> Reading:
-        steps = len(pieces) + 4
+        steps = len(pieces) + 5
         lost = 0
         for number, piece in enumerate(pieces):
             self.tell(number, steps, f"在读第 {number + 1} 段，一共 {len(pieces)} 段")
@@ -233,9 +248,11 @@ class ScenarioReader:
         places = self._choose_places()
         self.tell(len(pieces) + 1, steps, "在写开场和真相")
         story = self._tell_story(pieces[0][:600], name)
-        self.tell(len(pieces) + 2, steps, "在理线索")
+        self.tell(len(pieces) + 2, steps, "在理人物")
+        self._sort_people(places, story)
+        self.tell(len(pieces) + 3, steps, "在理线索")
         clues = self._sort_clues(places, story)
-        self.tell(len(pieces) + 3, steps, "在理结局")
+        self.tell(len(pieces) + 4, steps, "在理结局")
         endings = self._choose_endings(places, clues, story)
         return Reading(self._draft(name, story, places, clues, endings), self._remarks)
 
@@ -274,7 +291,7 @@ class ScenarioReader:
                 known.seen.append(place.seen)
                 known.notes.append(place.notes)
         for person in notes.people:
-            if not _bare(person.name):
+            if not _bare(person.name) or re.search("调查员|玩家", person.name):
                 continue
             known = self._people.setdefault(_find(person.name, self._people) or person.name, _Person(person.name))
             known.role = known.role or person.role
@@ -338,6 +355,33 @@ class ScenarioReader:
 
         return max(self._truths, key=weight, default=("", ""))[1]
 
+    def _sort_people(self, places: list[ChosenPlace], story: Story) -> None:
+        """Who is the same person under two names, who is no person at all, and what anybody can see of them."""
+        homes = {name: place.name for place in places for name in (place.name, *place.includes)}
+        people = sorted(self._people.values(), key=lambda one: -one.mentions)[:MOST_PEOPLE + 8]
+        numbered = {str(number): one for number, one in enumerate(people, 1)}
+        for start in range(0, len(numbered), _AT_ONCE):
+            batch = dict(list(numbered.items())[start:start + _AT_ONCE])
+            before = [key for key in numbered if int(key) <= start + len(batch)]
+            answer = self._ask("people", {
+                "truth": _cut(story.truth, 300), "places": list(dict.fromkeys(homes.values())), "earlier": {key: numbered[key].name for key in before if key not in batch},
+                "people": {key: {"name": one.name, "role": one.role, "wants": _cut(_joined(one.wants[:2], 120), 120), "place": homes.get(_find(one.place, homes), "") or one.place} for key, one in batch.items()},
+            }, _form(people=_form(**{key: _form(
+                same_as=_pick(["", *(one for one in before if int(one) < int(key))]), what=_pick((_ALIVE, _CROWD, _THING, _DEAD, _PLAYED)), looks=_text(60), place=_pick(["", *homes.values()]))
+                for key in batch})), SortedPeople) or SortedPeople()
+            for key, one in batch.items():
+                sorted_one = answer.people.get(key) or SortedPerson()
+                twin = numbered.get(sorted_one.same_as)
+                # Two people share a name often enough in a family. Only a name that is part of the other one is the same person.
+                if twin and twin is not one and (_bare(one.name) in _bare(twin.name) or _bare(twin.name) in _bare(one.name)) and self._people.get(twin.name) is twin:
+                    twin.name, twin.mentions = max(one.name, twin.name, key=len), twin.mentions + one.mentions
+                    twin.wants, twin.wont, twin.place = [*twin.wants, *one.wants], [*twin.wont, *one.wont], twin.place or one.place
+                    self._people = {name: known for name, known in self._people.items() if known is not one}
+                    continue
+                one.looks, one.what = sorted_one.looks, sorted_one.what
+                one.place = homes.get(_find(one.place, homes), "") or (sorted_one.place if sorted_one.place in homes else "")
+        self._people = {name: one for name, one in self._people.items() if one.what != _PLAYED}
+
     def _sort_clues(self, places: list[ChosenPlace], story: Story) -> list[tuple[ClueNote, SortedClue]]:
         homes = {name: place.name for place in places for name in (place.name, *place.includes)}
         names = [place.name for place in places]
@@ -365,7 +409,7 @@ class ScenarioReader:
                 one = answer.clues.get(key) or SortedClue()
                 known = homes.get(_find(clue.place, homes), "")
                 one.place = known or (one.place if one.place in names else names[0])  # What the book says comes first.
-                if one.found_by == _NOBODY:
+                if one.found_by == _NOBODY or _nobody_finds(clue.text):
                     self._place(one.place).notes.append(clue.text)
                 elif not one.same_as and (found := as_found(clue.text)):
                     sorted_ones.append((clue.model_copy(update={"text": found}), one))
@@ -401,6 +445,11 @@ class ScenarioReader:
         if not rows:
             rows = [{"key": 1, "title": "第一条线索", "text": "（没读出线索，自己写一条。）", "core_clue_flag": False, "primary_scene": 1, "primary_method": "在这里找一找"}]
             self._remarks.append("没读出线索。")
+        wanted = [title for ending in endings for title in ending.needs]
+        for row in sorted((row for row in rows if row["core_clue_flag"]), key=lambda row: row["title"] not in wanted)[_MOST_CORE:]:
+            row["core_clue_flag"] = False
+            del row["alternate_scene"], row["alternate_method"], row["fail_forward"]
+            helped -= 1
         core_keys = {row["title"]: row["key"] for row in rows if row["core_clue_flag"]}
         scenes = []
         for key, place in enumerate(places, 1):
@@ -412,9 +461,14 @@ class ScenarioReader:
                            "entry_policy": "open" if key == 1 or place.opens == _FIRST else "keeper", "known_at_start": False})
         people = []
         for person in sorted(self._people.values(), key=lambda one: -one.mentions)[:MOST_PEOPLE]:
-            seen, hidden = _public(person.role)
-            people.append({"key": len(people) + 1, "name": _cut(person.name, 40), "role": _cut(seen, 120) or "剧本里的人", "motive": _joined([*person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
-                           "boundary": _joined(person.wont[:2], 300) or "没有特别要瞒的。", "initial_scene": homes.get(_find(person.place, homes) if person.place else "")})
+            if person.role.startswith(("调查员", "玩家")):
+                continue
+            seen, hidden = _public(person.looks or person.role)
+            hidden = person.role if person.looks else hidden
+            about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "")
+            people.append({"key": len(people) + 1, "name": _cut(person.name, 40), "role": _cut(seen, 120) or "剧本里的人", "motive": _joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
+                           "boundary": _joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
+                           "initial_scene": None if about or not person.what and _MONSTROUS.search(person.name + person.role) else homes.get(_find(person.place, homes) if person.place else "")})
         outcomes, finished = [], []
         for one in endings[:MOST_ENDINGS]:
             deed = _cut(one.deed, 60)
@@ -422,7 +476,7 @@ class ScenarioReader:
                 outcomes.append({"key": len(outcomes) + 1, "scene": number.get(one.place, len(places)), "title": deed, "keeper_note": _cut(one.deed_note, 300) or "有人真的动手去做，才算。"})
             elif not deed or any(row["title"] == deed for row in outcomes):
                 continue
-            finished.append({"key": len(finished) + 1, "title": _cut(one.title, 60), "outcome": _RESULTS.get(one.result, "resolved"), "epilogue": _cut(one.text, 800) or "故事到这里结束。",
+            finished.append({"key": len(finished) + 1, "title": _cut(one.title, 60), "outcome": _RESULTS.get(one.result, "resolved"), "epilogue": _cut(re.sub("(?:所有|全体)?调查员们?", "你们", one.text), 800) or "故事到这里结束。",
                              "required_outcomes": [outcomes[-1]["key"]],
                              "required_clues": sorted({core_keys[title] for title in one.needs if title in core_keys}) if one.result == "解决了" else []})
         if not finished:
@@ -462,15 +516,28 @@ def as_found(text: str) -> str:
 
 def _public(role: str) -> tuple[str, str]:
     """What anybody can see of a person, and what the book lets slip about them in the same breath."""
-    pieces = [piece for piece in re.split("[，,；;。]", role) if piece.strip()]
+    pieces = [piece.strip() for piece in re.split("[，,；;。]", role) if piece.strip()]
     secret = [piece for piece in pieces if _SECRET.search(piece)]
     seen = [piece for piece in pieces if piece not in secret and "调查员" not in piece]
     if not seen:  # “被囚禁并改造的十四岁修女” is still a nun of fourteen.
         seen = [rest for piece in secret if len(rest := piece.rpartition("的")[2]) >= 2 and rest != piece and not _SECRET.search(rest)]
-    return "，".join(seen), "，".join(secret)
+    kept = [piece for number, piece in enumerate(seen) if not number or len("，".join(seen[:number + 1])) <= 40]
+    return "，".join(kept), "，".join([*secret, *seen[len(kept):]])
 
 
-_SECRET = re.compile("幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被(?:附身|替换|侵蚀|囚禁|改造|误认)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格")
+_CARRIED = re.compile("书(?!房)|账本|本子|抄本|[一这那]本(?!质)|信(?:件|纸|中|里|上|封)|[封来写的]信(?!徒)|[剪日海]报|报[纸告道]|日记|日志|笔记|手稿|纸|卡片|档案|记录|文件|照片|录音|画|碑|刻|写|印|地图|图[纸案]|告诉|说|讲|承认|提到|口供|证词|传闻|传说")
+_LORE = re.compile("本质|化身|真身|第二人格|真实身份|幕后|旧日支配者|外神|实为|奈亚拉托提普|克苏鲁|犹格|莎布|哈斯塔")
+
+
+def _nobody_finds(text: str) -> bool:
+    """The truth itself, without anybody who says it or anything it is written on. Or the Keeper's own timetable."""
+    return bool(_LORE.search(text)) and not _CARRIED.search(text) or len(re.findall(r"\d+ ?月 ?\d+ ?日", text)) >= 3 and "调查员" in text
+
+
+_MONSTROUS = re.compile("怪物|怪兽|生物|触手|触须|幽灵|鬼魂|亡灵|尸体|神话|已故|死者|溺亡|被吃|机械造物|人形")
+
+
+_SECRET = re.compile("幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")
 
 
 def _first_look(seen: Sequence[str]) -> str:
@@ -479,7 +546,7 @@ def _first_look(seen: Sequence[str]) -> str:
 
 
 def _said(text: str) -> list[str]:
-    return [] if re.fullmatch(r"\W*(?:(?:无|没有|不详|未知|未提及|不明|暂无|已死亡|(?:文本|文中|原文|剧本)?(?:中)?(?:未|没有)(?:明确)?(?:说明|提及|提到))\W*)*", text) else [text]
+    return [] if re.fullmatch(r"\W*(?:(?:暂?无(?:具体|明确|特别|相关)?(?:的)?(?:信息|欲望|说明|描述|要求)|无|没有|不详|未知|未提及|不明|暂无|已死亡|(?:文本|文中|原文|剧本)?(?:中)?(?:未|没有)(?:明确)?(?:说明|提及|提到))\W*)*", text) else [text]
 
 
 def _made_up(text: str, piece: str) -> bool:

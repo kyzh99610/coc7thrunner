@@ -599,7 +599,7 @@ class AutoTableService:
 
         def news(answer: Ruling | Telling | None) -> dict[str, str]:
             return {one.name: words.in_nobodys_mouth(session, words.fresh(
-                words.whole(answer.results.get(one.name, "")), does=one.action.text, before=before, learns=one.learns), one.name, learns=one.learns)
+                words.told_by_keeper(words.whole(answer.results.get(one.name, "")), one.name), does=one.action.text, before=before, learns=one.learns), one.name, learns=one.learns)
                     for one in told} if answer else {}
         texts, after = news(ruling), ruling.after
         if not all(texts.get(one.name) for one in told):
@@ -619,6 +619,8 @@ class AutoTableService:
         if len(told) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         after = words.fresh(words.whole(after), does="".join(one.action.text for one in told), before=[*before, *said.values()])
+        if not ruling.goes_to and not ruling.decision:
+            after = words.nothing_settled(after)
         after = words.cut(safe(after), 200)
         self._publish(session, sources, ruling, told=said, after=after, finds=finds)
         self._rulings.pop(session_id, None)

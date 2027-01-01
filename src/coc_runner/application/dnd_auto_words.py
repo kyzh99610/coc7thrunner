@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, sentences, tempers
+from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, tempers
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -87,12 +87,13 @@ def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]
     playing = []
     for hero, view in zip(heroes, views, strict=True):
         temper = tempers().get(given.get(hero.hero_id, ""))
+        deeds = [cut(one.text, 120) for one in view.log if one.kind == "deed" and one.who == hero.hero_id]
         playing.append({
-            "name": hero.name, **({"temper": f"{temper['label']}。{temper['plays']}"} if temper else {}), "calling": f"{hero.people} {hero.calling} {hero.level} 级",
+            "name": hero.name, **({"temper": one_side(temper, len(deeds))} if temper else {}), "calling": f"{hero.people} {hero.calling} {hero.level} 级",
             "state": health(hero), "good_at": [check_name(skill) for skill in hero.skills][:6],
             "spells": [one.name for one in view.me.spells][:10], "carries": [one.name for one in view.me.items][:10],
             "nature": [cut(text, 80) for text in (hero.look, hero.story) if text],
-            "done_before": [cut(one.text, 120) for one in view.log if one.kind == "deed" and one.who == hero.hero_id][-4:],
+            "done_before": deeds[-4:],
         })
     shown = next((one.text for one in reversed(first.log) if one.kind == "say" and one.entry_id not in private), "")
     context = {

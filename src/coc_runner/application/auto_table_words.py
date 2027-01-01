@@ -215,7 +215,7 @@ def player_context(
         background = state.background_dossier.current.model_dump() if state and state.background_dossier else {}
         temper = tempers().get(session.auto_table.tempers.get(actor, "") if session.auto_table else "")
         playing.append({
-            "name": called[actor], **({"temper": f"{temper['label']}。{temper['plays']}"} if temper else {}), "occupation": person.character.occupation, "age": person.character.age,
+            "name": called[actor], **({"temper": one_side(temper, len(_own_words(session, actor, 99)))} if temper else {}), "occupation": person.character.occupation, "age": person.character.age,
             "good_at": [name for name, _ in best if name != "母语"][:6], "carries": (state.inventory if state else [])[:8],
             "nature": [cut(value, 80) for value in background.values() if value][:4],
             "done_before": _own_words(session, actor, 4),
@@ -238,6 +238,12 @@ def player_context(
     schema = _object({called[actor]: _object({"does": {"type": "string"}, "says": {"type": "string"}, "goes_to": _one_of(["", *(scene.title for scene in exits)])})
                       for actor in actors})
     return context, schema
+
+
+def one_side(temper: Mapping[str, str], turn: int) -> str:
+    """All of somebody's temper the first time, one side of it from then on. Read out whole every round, each habit in it becomes a tic."""
+    sides = [part for part in re.split("(?<=[。；])", temper["plays"]) if part.strip()]
+    return f"{temper['label']}。{temper['plays'] if not turn else sides[turn % len(sides)]}"
 
 
 def _met(session: SessionState, npc: ScenarioNPC, actors: Sequence[str]) -> bool:
@@ -534,7 +540,7 @@ def sentences(text: str) -> list[str]:
             continue
         if sign in "“”":
             quoted = sign == "“"
-        ends = sign in _ENDS and not quoted and after not in _ENDS or sign == "”" and text[index - 1:index] in _ENDS
+        ends = sign in _ENDS and not quoted and after not in _ENDS or sign == "”" and text[index - 1:index] in _ENDS and after not in {*"，、；：,"}
         if ends and after != "”":
             parts.append(text[start:index + 1])
             start = index + 1
@@ -543,10 +549,14 @@ def sentences(text: str) -> list[str]:
 
 def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "") -> str:
     """Leave out sentences that only give the players their own words back, or say once more what was said a moment ago."""
+    before = list(before)
     own, told, clue = runs(does, size=3), runs(*before, size=3), runs(learns, size=3)
+    spoken = {plain_text(said) for said in _QUOTED.findall("\n".join(before))}
 
     def nothing_new(part: str) -> bool:
         words = runs(part, size=3)
+        if any(plain_text(said) in spoken for said in _QUOTED.findall(part)):
+            return True  # The same answer word for word, whatever face goes with it this time.
         if len(words) < 4 or len(words & clue) >= .4 * len(words):
             return False
         return len(words & own) >= .7 * len(words) or len(words & told) >= (.6 if len(words) >= 12 else .8) * len(words)
@@ -590,6 +600,31 @@ def in_nobodys_mouth(session: SessionState, text: str, name: str, *, learns: str
         return f"{name}弄明白了一件事：{said[1]}" if learns and runs(said[1], size=3) & runs(learns, size=3) else ""
 
     return "".join(map(told, sentences(text))).strip()
+
+
+_QUOTED = re.compile("“([^“”]{8,})”")
+_DECIDED = re.compile("(?:你们|众人|大家|一行人|[两二三四五六几]人|调查员们?)[^，。！？]{0,6}(?:决定|打算|准备(?!好))")
+
+
+def _unquoted(text: str) -> str:
+    return re.sub("“[^”]*”?", "“”", text)
+
+
+def told_by_keeper(text: str, name: str) -> str:
+    """No “林舟：” in front as if it were a play, and no “I” from somebody who is not in the story."""
+    text = re.sub(rf"(?m)^{re.escape(name)}[：:](?!“)", "", text)
+
+    def third(part: str) -> str:
+        pieces = re.split("(“[^”]*”?)", part)
+        for index in range(0, len(pieces), 2):
+            pieces[index] = re.sub("我(?!们)", "自己", re.sub("我(?!们)", name, pieces[index].replace("我们", "大家"), count=1))
+        return "".join(pieces)
+    return "".join(map(third, sentences(text)))
+
+
+def nothing_settled(text: str) -> str:
+    """Where everybody goes next, and what is worth a look, is for the players to say."""
+    return mended(part for part in sentences(text) if not ((open_part := _unquoted(part)) and (_DECIDED.search(open_part) or re.search("线索|我(?!们)", open_part))))
 
 
 def by_name(text: str, name: str) -> str:

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
-from coc_runner.application.scenario_reading import ScenarioReader, _public, as_found
+from coc_runner.application.scenario_reading import ScenarioReader, _nobody_finds, _public, _said, as_found
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -92,8 +92,11 @@ class Librarian:
             needs = form["endings"]["items"]["properties"]["needs"]["items"]["enum"]
             place = form["endings"]["items"]["properties"]["place"]["enum"][-1]
             return {"endings": [
-                {"title": "天亮了", "result": "解决了", "place": place, "deed": "割断绳子，不点灯", "deed_note": "有人说不点灯", "needs": needs[:1], "text": "老魏得救。"},
+                {"title": "天亮了", "result": "解决了", "place": place, "deed": "割断绳子，不点灯", "deed_note": "有人说不点灯", "needs": needs[:1], "text": "调查员们救下了老魏。"},
                 {"title": "灯亮了", "result": "失败了", "place": place, "deed": "把灯点亮", "deed_note": "有人点灯", "needs": [], "text": "窗碎了。"}]}
+        if "people" in form:
+            return {"people": {key: {"same_as": "1" if one["name"] == "魏" else "", "what": "不是人" if "敲玻璃" in one["name"] else "活人", "looks": one["role"].split("，")[0], "place": ""}
+                               for key, one in context["people"].items()}}
         return {"clues": {key: {
             "found_by": "只有主持人知道" if "绑在" in context["clues"][key]["text"] else "调查员", "same_as": "", "place": context["places"][0],
             "important": "日志" in context["clues"][key]["title"], "other_place": context["places"][0], "other_way": "问村长", "if_failed": "只看清半句话。",
@@ -115,7 +118,10 @@ def _notes(text: str) -> dict[str, Any]:
     if "守秘人须知" in text:
         made["truth"] = "老魏把自己绑在灯室里。"
         made["clues"].append({"title": "老魏的安排", "text": "老魏把自己绑在灯室里，怕自己去开窗。", "place": "灯室", "how": ""})
-        made["people"].append({"name": "老魏", "role": "守塔人，其实已经听见了它", "wants": "熬到天亮", "wont": "怕开窗", "place": "灯室"})
+        made["people"] += [{"name": "老魏", "role": "守塔人，其实已经听见了它", "wants": "熬到天亮", "wont": "怕开窗", "place": "灯室"},
+                           {"name": "敲玻璃的东西", "role": "没人见过", "wants": "进来", "wont": "", "place": "灯室"}]
+    if "割断绳子" in text:
+        made["people"] += [{"name": "魏", "role": "被绑着的守塔人", "wants": "别点灯", "wont": "", "place": "灯室"}, {"name": "调查员", "role": "村长请来的人", "wants": "", "wont": "", "place": ""}]
     return made
 
 
@@ -179,8 +185,8 @@ def test_a_book_becomes_a_draft_that_can_be_played() -> None:
     assert clues["湿脚印"].text == "窗台上有一串往外走的湿脚印。"
     assert clues["航海日志"].core_clue_flag and clues["航海日志"].alternate_scene and not clues["湿脚印"].core_clue_flag
     assert "老魏把自己绑在灯室里" in "".join(scene.keeper_notes for scene in draft.scenes)
-    assert [(one.name, one.role) for one in draft.npcs] == [("老魏", "守塔人")] and "其实已经听见了它" in draft.npcs[0].motive
-    assert [ending.title for ending in draft.endings] == ["天亮了", "灯亮了"] and any("AI 补的" in line for line in reading.remarks)
+    assert [(one.name, one.role) for one in draft.npcs] == [("老魏", "守塔人"), ("敲玻璃的东西", "没人见过")] and "其实已经听见了它" in draft.npcs[0].motive
+    assert [ending.title for ending in draft.endings] == ["天亮了", "灯亮了"] and draft.endings[0].epilogue == "你们救下了老魏。" and any("AI 补的" in line for line in reading.remarks)
 
 
 def test_a_model_that_talks_nonsense_leaves_a_plain_answer_and_no_draft() -> None:
@@ -203,6 +209,9 @@ def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("地下密医，教团幕后推手") == ("地下密医", "教团幕后推手")
     assert _public("被囚禁并改造的十四岁修女")[0] == "十四岁修女"
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
+    assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
+    assert _public("矿镇治安官，曾是拦路劫匪，被大亨招安") == ("矿镇治安官", "曾是拦路劫匪，被大亨招安")
+    assert not any(map(_said, ("暂无具体信息。", "无明确信息", "文中未提及", "无"))) and _said("想要回那枚戒指")
 
 
 # --- on the page -----------------------------------------------------------------------------------------------------
@@ -287,3 +296,14 @@ def test_nothing_of_the_book_is_kept_but_the_draft(app, tmp_path) -> None:
     saved = b"".join(path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
     assert "航海日志".encode() in saved or re.search(rb"\\u822a\\u6d77", saved)
     assert "海风一直没有停".encode() not in saved and rb"\u6d77\u98ce\u4e00\u76f4" not in saved
+
+
+def test_the_truth_itself_is_not_lying_around_as_a_clue() -> None:
+    assert _nobody_finds("那条等式本质上是古神的化身。") and _nobody_finds("11 月 23 日调查员抵达；11 月 24 日他去上班；11 月 26 日仪式开始。")
+    assert not _nobody_finds("日记里写着，老板的真实身份是逃兵。") and not _nobody_finds("账本上 9 月 1 日、9 月 3 日、9 月 8 日都有他的名字。")
+
+
+def test_people_are_known_by_what_anybody_can_see() -> None:
+    old, thing = _read(Librarian()).draft.npcs
+    assert (old.name, old.role, thing.initial_scene) == ("老魏", "守塔人", None) and old.initial_scene
+    assert "其实已经听见了它" in old.motive and "别点灯" in old.motive and thing.motive.startswith("不是人。")
