@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import WAITING, Kind, Next
 from coc_runner.application.auto_table_words import PlayerTurns, as_declaration, by_name, cut, fresh, same_again, tidy, together
-from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told
+from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
 from coc_runner.dnd import tactics
@@ -112,10 +112,6 @@ def next_step(table: Table, rulings: Mapping[tuple[str, ...], DndRuling] | None 
 
 def _may_heal(hero: Hero) -> bool:
     return hero.fate == "up" and 0 < hero.hp < hero.max_hp * .7 and hero.hit_dice_left > 0
-
-
-def all_ai(table: Table) -> bool:
-    return table.auto is not None and table.auto.dm and all(hero.hero_id in table.auto.seats for hero in table.heroes)
 
 
 @dataclass(slots=True)
@@ -399,11 +395,24 @@ def _wake_everybody(play: Play) -> None:
 def _pace(table: Table, offered: Offers) -> str:
     """A nudge for the Dungeon Master when nothing has come of the last few rounds."""
     quiet = table.auto.quiet if table.auto else 0
+    if offered.fight and not any(foe.fights for foe in table.foes) and _rounds_here(table) >= 2:
+        # A small model likes to describe a raised claw round after round.
+        return "foes 已经在旁边看了两轮。keeper_notes 或 fight_note 里写着他们会动手，而且没有人把他们稳住，现在就动手：fight 写“是”。"
     if quiet < PATIENCE:
         return ""
     new = words.way_to_something_new(table)
     hints = [*([f"让他们碰上“{next(iter(offered.checks))}”这条路子"] if offered.checks else []), *([f"把他们引向{new}"] if new else []), *(["让敌人现身"] if offered.fight else [])]
     return "已经好几轮没有进展。这一轮要往前走一步：" + "，或者".join(hints or ["让故事收尾"]) + "。"
+
+
+def _rounds_here(table: Table) -> int:
+    """How often the Dungeon Master has spoken since everybody came in."""
+    count = 0
+    for one in reversed(table.log):
+        if one.kind == "scene":
+            break
+        count += one.kind == "say" and one.only is None
+    return max(0, count - 1)  # The first thing said in a place is what it looks like.
 
 
 def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuling) -> DndRuling:
@@ -426,8 +435,6 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
     goes_to = ruling.goes_to if ruling.goes_to in offered.ways and not fighting else ""
     ending = ruling.ending if ruling.ending in offered.endings else ""
     quiet = table.auto.quiet if table.auto else 0
-    if quiet >= 2 * PATIENCE and goes_to and all_ai(table) and offered.ways[goes_to].scene_id in table.visited:
-        goes_to = ""  # Round and round the rooms everybody has seen. People may do that, a table of AI would never stop.
     if quiet >= 2 * PATIENCE and not (fighting or goes_to or ending or any(one.finds for one in rulings.values())) and not batch[0].private:
         if offered.checks:
             rulings[next(iter(rulings))] = HeroRuling(finds=next(iter(offered.checks)))

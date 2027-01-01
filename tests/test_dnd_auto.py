@@ -219,3 +219,26 @@ def test_several_heroes_are_told_apart_and_not_given_their_own_words_back(tables
     table = tables.table(table_id)
     told = next(one.text for one in table.log if "水声" in one.text)
     assert "石板" not in told and all(f"{hero.name}听见底下有水声" in told for hero in table.heroes)
+
+
+def test_enemies_who_have_waited_long_enough_are_pointed_out_to_the_dungeon_master(tables) -> None:
+    auto, table_id = _open(tables, 0, 2)
+    place = next(scene for scene in built_in()[0].scenes if scene.foes)
+    tables.change(table_id, lambda play: play.go_to(place.scene_id, place.read_aloud), label="走")
+    model = StandIn(2, picks=lambda key, choices: {"finds": "", "roll": words.NO_ROLL, "goes_to": "", "fight": "否", "gives": "", "rest": "不休息", "ending": ""}.get(key))
+    for _ in range(12):
+        auto.advance(table_id, LocalLLMService(model, enabled=True))
+    paces = [context.get("pace", "") for who, context in model.asked if who == "主持" and "can_be_found" in context]
+    assert "现在就动手" not in "".join(paces[:2]) and "现在就动手" in paces[2]
+
+
+def test_a_table_of_ai_only_turns_back_towards_something_new(tables) -> None:
+    auto, table_id = _open(tables, 0, 2)
+    scenes = built_in()[0].scenes
+    first, second = scenes[0], next(scene for scene in scenes if scene.scene_id == scenes[0].exits[0].to)
+    tables.change(table_id, lambda play: play.go_to(second.scene_id, second.read_aloud), label="走")
+    table = tables.table(table_id)
+    assert first.title in {exit_scene.title for one in second.exits if (exit_scene := built_in()[0].scene(one.to))}
+    assert first.title not in words.offers(table).ways or words.way_to_something_new(table) == first.title
+    with_people = table.model_copy(update={"auto": Sitting(dm=True, seats=[])})
+    assert first.title in words.offers(with_people).ways

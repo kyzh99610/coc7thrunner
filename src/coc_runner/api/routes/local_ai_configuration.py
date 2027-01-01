@@ -21,6 +21,12 @@ from coc_runner.domain.errors import ConflictError
 
 HERE = "/app/local-ai"
 router = APIRouter(prefix=HERE, tags=["web-app"])
+# What came of running and playing whole games with them on one computer.
+TRIED = {
+    "qwen4:35b-a3b": "试过：讲得最好，判得最准。显存 24 GB 的显卡才跑得顺",
+    "qwen3.5:9b": "试过：又快又稳，推荐先用它。显存 8 GB 就够",
+    "qwen3:14b": "试过：情节通顺，慢一些",
+}
 PROVIDERS = {"ollama": "Ollama", "openai_compatible": "LM Studio 等兼容 OpenAI 的软件", "llamacpp": "llama.cpp"}
 
 
@@ -31,11 +37,11 @@ def _hidden(values: Mapping[str, str]) -> str:
 def _choices(models: Sequence[InstalledModel], where: Mapping[str, str], in_use: str) -> str:
     if not models:
         return ('<section class="surface"><h2>连上了，但里面还没有能用的模型</h2>'
-                "<p>先在那个软件里下载一个会说中文的模型，再回来找一次。</p></section>")
+                "<p>先在那个软件里下载一个会说中文的模型，再回来找一次。用 Ollama 的话，打开命令提示符，输入 <code>ollama pull qwen3.5:9b</code>，下载 6.6 GB。</p></section>")
     cards = "".join(
         f'<button class="choice-card" type="submit" name="model" value="{escape(model.name, quote=True)}" '
         f'aria-pressed="{str(model.name == in_use).lower()}"><strong>{escape(model.name)}</strong>'
-        f"<span>{escape(model.note)}</span></button>" for model in models)
+        f"<span>{escape('。'.join(part for part in (model.note, TRIED.get(model.name, '')) if part))}</span></button>" for model in models)
     return (f'<section class="surface"><h2>点一个就开始用</h2><p class="helper">大的通常写得更好，也更慢。</p>'
             f'<form method="post" action="{HERE}">{_hidden({**where, "operation": "enable"})}<div class="choice-grid">{cards}</div></form></section>')
 
@@ -68,7 +74,7 @@ def _page(
             '<button name="operation" value="inspect" type="submit" class="button-button{tone}">{label}</button></form>')
     if active.enabled:
         now = (
-            f"<h2>正在用 {escape(active.model)}</h2>{f'<p>AI 玩家用的是 {escape(active.player_model)}。</p>' if active.player_model else ''}<p>主持台上点“用 AI 起草”，写出来的先给主持人看。克苏鲁的团还能让它主持或补位，在开新团时或主持台上选。第一次用要多等一会儿。</p>"
+            f"<h2>正在用 {escape(active.model)}</h2>{f'<p>AI 玩家用的是 {escape(active.player_model)}。</p>' if active.player_model else ''}<p>主持台上点“用 AI 起草”，写出来的先给主持人看。两个游戏都能让它主持或补位，在开新团时或主持台上选。第一次用要多等一会儿。</p>"
             f'<div class="toolbar">{find.format(tone=" secondary", label="换一个模型")}'
             f'<form method="post" action="{HERE}">{_hidden(revision)}'
             '<button name="operation" value="disable" type="submit" class="button-button ghost">不用了</button></form></div>')

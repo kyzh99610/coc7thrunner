@@ -101,19 +101,27 @@ def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]
 
 
 def spare_deed(table: Table, hero: Hero, taken: Sequence[str]) -> str:
-    before = "".join([*(one.text for one in table.log if one.kind == "deed"), *taken])
+    before = "".join([*[one.text for one in table.log if one.kind == "deed"][-12:], *taken])
     ideas = [f"我把{table.scene.title}从头到尾仔细看一遍，留意不对劲的地方。", "我问问在场的人，这里最近出过什么怪事。", "我守在门口听着外面的动静，让同伴先忙。",
-             "我们换个地方看看吧，这里差不多了。"]
+             "我把刚才看到的、听到的从头想一遍，说说还漏了哪儿。", "我站到最前面，拿好家伙，替大家挡着。", "我们换个地方看看吧，这里差不多了。"]
     return next((one for one in ideas if one not in before), ideas[-1])
 
 
 # --- the Dungeon Master ----------------------------------------------------------------------------------------------
+
+def all_ai(table: Table) -> bool:
+    return table.auto is not None and table.auto.dm and all(hero.hero_id in table.auto.seats for hero in table.heroes)
+
 
 def offers(table: Table) -> Offers:
     scene, auto = table.scene, table.auto
     met = auto is not None and scene.scene_id in auto.met
     ways = {target.title: target for one in scene.exits if (target := table.adventure.scene(one.to))}
     new = [one for one in ways.values() if one.scene_id not in table.visited]
+    if all_ai(table):
+        # People may wander through rooms they have seen. A table of AI would never stop, so it only turns back towards something new.
+        towards = way_to_something_new(table)
+        ways = {title: one for title, one in ways.items() if one in new or title == towards}
     return Offers(
         checks={one.when or check_name(one.what): one for one in scene.checks if one.check_id not in table.done_checks},
         ways=ways, rewards={one.where or "、".join(one.items): one for one in scene.rewards if one.reward_id not in table.given},
@@ -278,4 +286,4 @@ def withhold(table: Table, text: str, *, allowed: Iterable[str]) -> str:
     return re.sub(r"\n{2,}", "\n", "".join(part for part in sentences(text) if not runs(part, size=_TELLTALE) & secret)).strip()
 
 
-__all__ = ["DndRuling", "DndTelling", "HARD", "HeroRuling", "NO_ROLL", "Offers", "Person", "RESTS", "Result", "RoundTold", "Told", "YES"]
+__all__ = ["DndRuling", "DndTelling", "HARD", "HeroRuling", "NO_ROLL", "Offers", "Person", "RESTS", "Result", "RoundTold", "Told", "YES", "all_ai"]
