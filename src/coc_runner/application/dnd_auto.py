@@ -19,7 +19,7 @@ from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRul
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, no_shrugs, without_old_pictures
-from coc_runner.application.what_stands import NOTHING, OUT_OF_TURN, STEADY, Steady, could_clash, in_his_own_words, insists, somebody, steady_context, without_bystanders, worth_checking
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -385,7 +385,7 @@ class DndAutoService:
             again = self._ask(llm, "dnd_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, DndTelling, _LIVELY)
             better = {name: text for name, text in news(again).items() if name in odd}
             still = unsteady(better)
-            insisted = {name: line for name in still if (line := insists(still[name], asked[name]))}
+            insisted = {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name]))}
             fine = {name: again.results[name] for name, text in better.items() if again and text and name not in {*still, *evasive(better)}}
             answer = DndTelling(results={**{name: text for name, text in answer.results.items() if name not in odd}, **fine}, after=answer.after)
         if answer and answer.after and self._clashes(llm, table, batch, answer.after, "".join(asked_for.values())):
@@ -426,11 +426,8 @@ class DndAutoService:
 
     def _clashes(self, llm: LocalLLMService, table: Table, batch: Sequence[Deed], text: str, does: str, who: str = "") -> str:
         """What the heroes have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
-        if not worth_checking(text) or not (stands := could_clash(text, [*words.own_lines(table, text, who), *words.stands(table, [deed.hero_id for deed in batch], f"{does}{text}", who)])):
-            return ""
-        context, schema = steady_context(text, does, stands, words.here(table))
-        answer = self._ask(llm, "steady", "核对一句话", context, schema, Steady, _SURE)
-        return context["stands"].get(answer.clash, "") if answer and answer.clash != NOTHING else ""
+        return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
+                     text, does, [*words.own_lines(table, text, who), *words.stands(table, [deed.hero_id for deed in batch], f"{does}{text}", who)], words.here(table))
 
     def _tell_round(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
         context, schema = words.round_context(table, _untold(table))
@@ -570,9 +567,13 @@ def _sound(table: Table, batch: Sequence[Deed], offered: Offers, ruling: DndRuli
     late = quiet >= 2 * _patience(table) + _TRIES  # A lock that has held this long is no reason to stay.
     if quiet >= 2 * _patience(table) and not (fighting or goes_to or ending or not late and any(one.finds for one in rulings.values())) and not batch[0].private:
         new = words.way_to_something_new(table)
-        if offered.checks and (not late or not (new in offered.ways or offered.fight or offered.endings)):
+        # Somebody who is asking a question wants it answered, and not to find his hand in the chest.
+        free = {called[deed.hero_id] for deed in batch if not people or not words.only_asks(table, deed.text)}
+        if not free:
+            pass
+        elif offered.checks and (not late or not (new in offered.ways or offered.fight or offered.endings)):
             tried = words.nearest(offered, "".join(deed.text for deed in batch))
-            best = max((hero for hero in table.heroes if hero.name in rulings), key=lambda hero: _knack(hero, offered.checks[tried].what))
+            best = max((hero for hero in table.heroes if hero.name in rulings and hero.name in free), key=lambda hero: _knack(hero, offered.checks[tried].what))
             rulings[best.name] = HeroRuling(finds=tried)
         elif new in offered.ways and not people:  # Nobody who is really at the table is dragged along.
             goes_to = new

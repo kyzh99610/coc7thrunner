@@ -6,8 +6,9 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words
+from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, addressed, bearing_on, could_clash, in_his_own_words, insists, somebody, speeches, statements, steady_context, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, tables  # noqa: F401
@@ -47,13 +48,13 @@ def test_it_is_clear_who_is_asked(text: str, who: str) -> None:
 def test_he_has_a_name_again_when_the_sentence_with_it_is_gone() -> None:
     assert in_his_own_words("张嫂抢着说：“我来讲。”他搁下账本，说：“秦某人不赖账。”", "秦老板", [*_PEOPLE[:1]]) .startswith("张嫂")
     left = in_his_own_words("张嫂抢着说：“我来讲！”秦老板皱眉。", "秦老板", _PEOPLE)
-    assert left == "秦老板皱眉。"
+    assert left == "秦老板皱眉。" and in_his_own_words("他搁下账本，说：“我不赖账。”", "秦老板", _PEOPLE).startswith("秦老板搁下账本")
 
 
 def test_the_same_words_twice_are_no_contradiction() -> None:
     line = "秦老板说：「昨晚我数过，住店的一共七个人。」"
     assert could_clash("秦老板说：“昨晚我数过，住店的一共七个人。”", [line, line, "张嫂说：「后门没锁。」"]) == ["张嫂说：「后门没锁。」"]
-    assert insists(line, "秦老板") == "秦老板说：“还是那句话：昨晚我数过，住店的一共七个人。”" and not insists(line, "张嫂") and not insists("雨停了。", "张嫂")
+    assert insists(line, "秦老板", "你昨晚数过住店的人吗？") == "秦老板说：“还是那句话：昨晚我数过，住店的一共七个人。”" and not insists(line, "张嫂", "几个人住店？") and not insists("雨停了。", "张嫂", "雨停了吗？") and not insists(line, "秦老板", "煤放在哪儿？")
 
 
 _TOLD = ["林舟推开门。", "秦老板说：“昨晚我数过，住店的一共七个人。”雨还在下。", "张嫂擦着锅：“腌鱼放在后院的缸里。”", "墙角坐着一个穿灰雨衣的房客，面前的汤一口没动。", "从“码头”来到“雾港旅店”。大堂的钟停在两点十分。"]
@@ -69,23 +70,39 @@ def test_what_has_been_said_about_it_is_at_hand() -> None:
 
 def test_only_what_claims_something_is_held_against_the_record() -> None:
     assert worth_checking("秦老板说：“他今早才进的门。”") and worth_checking("后院的缸里没有鱼。") and not worth_checking("林舟推开窗，把伞收好。")
-    context, schema = steady_context("张嫂说：“他走了。”", "我问张嫂。", ["墙角坐着一个房客。"], ["张嫂", "第七位房客"])
-    assert context["stands"] == {"1": "现在就在这里的人：张嫂、第七位房客。", "2": "墙角坐着一个房客。"} and schema["properties"]["clash"]["enum"] == [NOTHING, "1", "2"]
+
+
+def test_a_suspicion_is_looked_at_twice() -> None:
+    """Asked which line it contradicts, a small model points at one even where two people agree."""
+    asked, answers = [], {"steady": Steady(clash="2"), "steady_pair": SideBySide(about="他在不在", before_says="坐在墙角", now_says="走了", verdict="只能有一个是真的")}
+
+    def ask(key: str, context: dict[str, Any], schema: dict[str, Any], shape: Any) -> Any:
+        asked.append((key, context, schema))
+        return answers[key]
+    found = lambda: clash(ask, "张嫂说：“他早就走了。”", "我问张嫂。", ["墙角坐着一个房客。"], ["张嫂", "第七位房客"])  # noqa: E731
+    assert found() == "墙角坐着一个房客。"
+    assert asked[0][1]["stands"] == {"1": "现在就在这里的人：张嫂、第七位房客。", "2": "墙角坐着一个房客。"} and asked[0][2]["properties"]["clash"]["enum"] == [NOTHING, "1", "2"]
+    assert asked[1][1] == {"before": "墙角坐着一个房客。", "does": "我问张嫂。", "now": "张嫂说：「他早就走了。」"}
+    for change in ({"verdict": "都能是真的"}, {"about": NOTHING}, {"before_says": "没有提到"}, {"now_says": "她说记不清了"}, {"before_says": "把抹布往肩上一搭", "now_says": "把抹布往肩头一搭"}):
+        answers["steady_pair"] = SideBySide(**{"about": "他在不在", "before_says": "坐在墙角", "now_says": "走了", "verdict": "只能有一个是真的", **change})
+        assert found() == ""
+    answers["steady"], asked[:] = Steady(), []
+    assert found() == "" and len(asked) == 1 and clash(ask, "林舟推开窗，把伞收好。", "", ["墙角坐着一个房客。"]) == "" and len(asked) == 1
 
 
 # --- at the table ------------------------------------------------------------------------------------------------------
 
-def _keeper(app, tells: list[str], clash: Any = NOTHING, **answers: Any):  # noqa: F811
+def _keeper(app, tells: list[str], fault: Any = NOTHING, **answers: Any):  # noqa: F811
     """A Keeper that says these lines one after the other, and finds fault with what the test says is wrong."""
     lines, now = list(tells), {"text": ""}
 
     def says(key: str, context: dict[str, Any]) -> str:
-        return "" if key == "after" or not lines else lines.pop(0) if len(lines) > 1 else lines[0]
+        return "" if key == "after" or not lines else "说法不同" if key in {"about", "before_says", "now_says"} else lines.pop(0) if len(lines) > 1 else lines[0]
     table, session_id, model, llm = _alone(app, says=says, **answers)
     plain = model.picks
 
     def picks(key: str, choices: list[str]) -> str | None:
-        return (clash(model.asked[-1][1]) if callable(clash) else clash) if key == "clash" else plain(key, choices)
+        return (fault(model.asked[-1][1]) if callable(fault) else fault) if key == "clash" else choices[-1] if key == "verdict" else plain(key, choices)
     model.picks = picks
     return lambda text: _say(app, table, session_id, llm, text), model, lambda: _rolls(app, table, session_id, llm), now
 
@@ -106,9 +123,9 @@ def test_a_bystander_who_is_quicker_is_not_heard(app) -> None:  # noqa: F811
 def test_the_opposite_of_what_was_told_is_told_again(app) -> None:  # noqa: F811
     first, wrong, right = "秦老板说：“地下室锁了三年，钥匙在我身上。”", "秦老板说：“地下室从来不锁，谁都能下去。”", "秦老板说：“锁是我亲手挂上去的。”"
 
-    def clash(context: dict[str, Any]) -> str:
+    def fault(context: dict[str, Any]) -> str:
         return next((at for at, line in context["stands"].items() if "锁了三年" in line), NOTHING) if "从来不锁" in context["new"] else NOTHING
-    say, model, _, _ = _keeper(app, [first, wrong, wrong, right], clash)
+    say, model, _, _ = _keeper(app, [first, wrong, wrong, right], fault)
     assert "锁了三年" in say("我问秦老板：地下室能进去吗？").timeline[-1].text
     told = say("我问秦老板：地下室平时锁着吗？").timeline[-1].text
     assert "从来不锁" not in told and "谁都能下去" not in told
@@ -158,6 +175,27 @@ def test_half_a_speech_is_closed_before_the_other_half() -> None:
     assert words.whole("秦老板说：「来了十二个人。他压低声音：「都还没走。」") == "秦老板说：“来了十二个人。”他压低声音：“都还没走。”"
 
 
+def test_how_long_somebody_has_been_here_is_no_secret(app) -> None:  # noqa: F811
+    """No module says it, and “I cannot tell” is a strange answer. What they said about the coal does not help either."""
+    say, model, _, _ = _keeper(app, ["秦老板说：“开了十一年了，头三年光修屋顶。”"])
+    assert "十一年" in say("我问秦老板：你开这家店几年了？").timeline[-1].text
+    shown = next(one for _, context in model.asked for one in context.get("people_here", []) if one["name"] == "秦老板")
+    assert "具体的数" in shown["everyday"] and "by_the_way" not in shown and "can_say" not in shown
+
+
+def test_nobody_finds_a_drawer_by_asking_how_old_somebody_is(app) -> None:  # noqa: F811
+    table, session_id, model, llm = _alone(app, says=lambda key, context: "" if key == "after" else "秦老板说：“四十三了，显老吧。”")
+    plain, given = model.picks, []
+
+    def picks(key: str, choices: list[str]) -> str | None:
+        return (given.append(choices[-1]) or choices[-1]) if key == "finds" and len(choices) > 1 else plain(key, choices)
+    model.picks = picks
+    found = len(auto_table.unseen(_saved(app, session_id)))
+    for _ in range(4):
+        told = _say(app, table, session_id, llm, "我问秦老板：你多大年纪了？")
+    assert given and len(auto_table.unseen(told)) == found, "not even after a long while in which nothing was found"
+
+
 def test_bluffing_alone_leaves_nothing_to_tell(app) -> None:  # noqa: F811
     say, _, _, _ = _keeper(app, [""])
     assert say("我掏出保险柜的钥匙，把它打开。").timeline[-1].text.startswith("林舟，")
@@ -170,10 +208,10 @@ def test_the_inn_stays_as_it_was_told(tables) -> None:  # noqa: F811
 
     def picks(key: str, choices: list[str]) -> str | None:
         if key != "clash":
-            return chosen.get(key)
+            return choices[-1] if key == "verdict" else chosen.get(key)
         context = model.asked[-1][1]
         return next((at for at, line in context["stands"].items() if "数过三遍" in line), NOTHING) if "今早" in context["new"] else NOTHING
-    model = StandIn(2, says=lambda key, context: "" if key == "after" else next(lines), picks=picks)
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else "说法不同" if key in {"about", "before_says", "now_says"} else next(lines), picks=picks)
     assert "都是十三个" in _asks(tables, auto, table_id, hero, "我问伊芙琳：昨晚数人头，数到几个？", model).log[-1].text
     told = _asks(tables, auto, table_id, hero, "我问伊芙琳：裹大衣的客人是什么时候来的？", model).log[-1].text
     assert "今早才进" not in told and told.startswith("伊芙琳") and "数过三遍" in _reminders(model)

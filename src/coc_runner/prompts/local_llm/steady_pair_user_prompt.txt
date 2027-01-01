@@ -1,0 +1,5 @@
+当前任务：{{task_label}}
+
+{{context_json}}
+
+只返回 JSON。

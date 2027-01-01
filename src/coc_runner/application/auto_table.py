@@ -35,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import NOTHING, OUT_OF_TURN, STEADY, Steady, could_clash, in_his_own_words, insists, somebody, steady_context, without_bystanders, worth_checking
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -579,8 +579,9 @@ class AutoTableService:
             roll = words.what_fits(session, source, offered.rolls[name], roll)
             if words.wants_a_bed(source.text):
                 roll, finds = words.NO_ROLL, ""  # Nobody has to be good at going to sleep.
-            if not finds and words.only_asks(session, source.text):
-                roll = words.NO_ROLL
+            if words.only_asks(session, source.text):
+                finds = finds if finds and words.by_talking(session, offered.clues[finds], source.text) else ""
+                roll = roll if finds else words.NO_ROLL
             if gone := words.not_here(session, source.text):
                 roll = words.NO_ROLL  # There is nobody to talk round, and nothing he could hand over.
                 finds = "" if finds and words.has_to_do_with(offered.clues[finds], *gone) else finds
@@ -599,9 +600,10 @@ class AutoTableService:
                 its.finds = finds
                 its.roll = words.NO_ROLL if _tried_before(session, offered.clues[finds]) else its.roll
                 taken.add(finds)
-        if lost and not taken and spare and not decision:
-            first = called[honest[0].actor_id]
-            rulings[first] = ActionRuling(finds=words.nearest(offered, spare, "".join(source.text for source in sources)))
+        # Somebody who is asking a question wants it answered. What lies about here can wait until he looks up.
+        looking = [source for source in honest if words.all_ai(session) or not words.only_asks(session, source.text)]
+        if lost and not taken and spare and not decision and looking:
+            rulings[called[looking[0].actor_id]] = ActionRuling(finds=words.nearest(offered, spare, "".join(source.text for source in sources)))
         goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways else "", ""
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
@@ -733,7 +735,7 @@ class AutoTableService:
             again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, Telling, _LIVELY))
             better = {name: again.get(name, "") for name in odd}
             still = unsteady(better)
-            insisted = {name: line for name in still if (line := insists(still[name], asked[name]))}
+            insisted = {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name]))}
             texts |= better | dict.fromkeys([*still, *evasive(better)], "")
         if not still_on():
             return
@@ -781,11 +783,9 @@ class AutoTableService:
 
     def _clashes(self, llm: LocalLLMService, session: SessionState, sources: Sequence[AuthoritativeAction], text: str, does: str, who: str = "") -> str:
         """What the players have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
-        if not worth_checking(text) or not (stands := could_clash(text, [*words.own_lines(session, text, who), *words.stands(session, sources, f"{does}{text}", who)])):
-            return ""
-        context, schema = steady_context(text, does, stands, [npc.name for npc in words.voices_here(session, sources[0].actor_id) if npc.name not in words.lost(session)])
-        answer = self._ask(llm, "steady", "核对一句话", context, schema, Steady, _SURE)
-        return context["stands"].get(answer.clash, "") if answer and answer.clash != NOTHING else ""
+        here = [npc.name for npc in words.voices_here(session, sources[0].actor_id) if npc.name not in words.lost(session)]
+        return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
+                     text, does, [*words.own_lines(session, text, who), *words.stands(session, sources, f"{does}{text}", who)], here)
 
     def _publish(
         self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,

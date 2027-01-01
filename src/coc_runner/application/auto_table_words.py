@@ -484,6 +484,14 @@ def some_people(text: str) -> str:
     return found[1] if (found := _SOME_PEOPLE.search(text)) else ""
 
 
+def by_talking(session: SessionState, clue: ScenarioClue, text: str) -> bool:
+    """Something the one who is asked may come out with. Nobody finds a briefcase by asking how old somebody is."""
+    who = asks_somebody(session, text)
+    called = next(((npc.name, _short_name(npc.name), *_also_called(npc.name)) for npc in session.scenario.npcs if npc.name == who), (who,))
+    about = "\n".join([clue.title, clue.text, *clue.alternate_paths])
+    return any(word in about for word in called if word) or has_to_do(text, clue.title, clue.text, but=called) >= 2
+
+
 def only_asks(session: SessionState, text: str) -> bool:
     """A civil question to somebody who bears them no grudge. Nobody rolls dice to be told the time."""
     name = asks_somebody(session, text)
@@ -843,9 +851,10 @@ def called_by(npc: Any, text: str) -> str:
 def listener(session: SessionState, text: str) -> str:
     """Whom somebody is speaking to: a person they have met, who is standing right here."""
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
-    here = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.known_to_investigators
-            and one.active_scene_id == session.current_scene.scene_id]
-    to = addressed(text)
+    there = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.active_scene_id == session.current_scene.scene_id]
+    here, to = [npc for npc in there if runtimes[npc.npc_id].known_to_investigators], addressed(text)
+    if by_name := next((npc.name for npc in there if any(word in to for word in (npc.name, _short_name(npc.name), *_also_called(npc.name)))), ""):
+        return by_name  # Even if nobody has pointed him out yet.
     if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, to or text))]:
         return min(named)[1]
     if to and (to in "".join(event.text for event in session.timeline if event.actor_type != ActorType.INVESTIGATOR) or any(word in to for word in all_names(session))):
@@ -966,7 +975,8 @@ def has_to_do_with(clue: ScenarioClue, npc: ScenarioNPC, called: str) -> bool:
 def asked_for(said: Iterable[str], waiting: Iterable[ScenarioNPC]) -> str:
     """Somebody the players speak to who is about, and has not been introduced yet."""
     waiting = list(waiting)
-    return next((npc.name for text in said for npc in waiting if (word := re.escape(called_by(npc, text))) and re.search(f"(?:问|找|喊|叫|跟|对|向|给|骗|诈|唬|吓唬?|威胁|劝|求)(?:了|着)?{word}|^{word}[，,：:]", text)), "")
+    return next((npc.name for text in said for npc in waiting if called_by(npc, addressed(text))
+                 or (word := re.escape(called_by(npc, text))) and re.search(f"(?:问|找|喊|叫|跟|对|向|给|骗|诈|唬|吓唬?|威胁|劝|求)(?:了|着)?{word}|^{word}[，,：:]", text)), "")
 
 
 def whereabouts(session: SessionState, npc: ScenarioNPC) -> str:

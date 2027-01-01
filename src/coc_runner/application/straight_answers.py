@@ -42,9 +42,18 @@ def has_to_do(asked: str, *texts: str, but: Iterable[str] = ()) -> int:
 def offer(lines: Sequence[str], asked: str, name: str) -> dict[str, Any]:
     """For the model: lines that answer, or a line to add once the question has been answered. Shown the second kind as the first, it reads them out instead of an answer."""
     if not lines:
-        return {}
+        return {"everyday": EVERYDAY} if everyday(asked) else {}
     fits = lines[0].startswith(LEAD[:5]) or has_to_do(asked, lines[0], but=(name, name.split("·")[0]))
-    return {"can_say": list(lines)} if fits else {"by_the_way": lines[0]}
+    return {"can_say": list(lines)} if fits else {"everyday": EVERYDAY} if everyday(asked) else {"by_the_way": lines[0]}
+
+
+EVERYDAY = "问的是剧本没写的寻常小事，他自己当然知道：照他的身份编一个平常的答案，说出具体的数、地方或者名字。"
+_EVERYDAY = re.compile("几年|多少年|多久|多大(?:年纪|岁数|了|？|$)|几岁|年纪|哪里人|哪儿人|什么地方人|老家|姓什么|贵姓|结婚|成家|几个孩子|几口人|睡得|睡好|吃[的过了]|哪一?行|(?:做|干|靠)什么(?:的|活|营生|过)|忙什么|生意|买卖|累不累|身体|爱[吃喝看听]|喜欢|天气|平时|平常")
+
+
+def everyday(asked: str) -> bool:
+    """“How long have you run this inn?” Nobody has to look that up, and no module says it. “I cannot tell” is a strange answer to it."""
+    return bool(_EVERYDAY.search(asked))
 
 
 LEAD = "这我说不准，你们去{}看看，兴许有用。"

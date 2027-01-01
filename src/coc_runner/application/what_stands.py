@@ -6,7 +6,7 @@ held against the record once more before anybody hears it."""
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 import math
 import re
@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from coc_runner.application.npc_voice import runs, sentences
-from coc_runner.application.straight_answers import _about, plain_facts
+from coc_runner.application.straight_answers import _about, has_to_do, plain_facts
 
 _TRADE = re.compile("[院校馆社所局镇村族船队警店会]长|警[察官探员]|巡[查警]|老板娘?|店主|店员|掌柜|伙计|医生|大夫|护士|神父|牧师|修女|管家|司机|保镖|护卫|侦探|记者|秘书|助手|经理|园丁|厨[师子]|护工|保安|灵媒|房东|服务员|侍者|酒保|教授|老师|守卫|门卫|商人|铁匠|渔夫|猎人|向导")
 _STRANGER = re.compile(f"(?:一[个位名]|那[个位名]?|这[个位名]?|旁边的?|另一[个位名])*[^，。“”]{{0,8}}?(?:{_TRADE.pattern}|[客工村]人|[房旅酒乘]客|男人|女人|老人|孩子|小伙子?|姑娘|邻居|街坊|学生|水手)")
@@ -103,10 +103,9 @@ def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Seq
             continue  # “He taps his foot”: that goes with him.
         dropped, answered = False, answered or bool(one.words and one.who in {who, ""})
         kept.append(one.sentence)
-    left = "".join(kept).strip()
+    left, called = "".join(kept).strip(), next(each.called for each in cast if each.name == who)
     if left == text.strip():
-        return text
-    called = next(each.called for each in cast if each.name == who)
+        return by_his_name(text, called[0])
     return by_his_name(left, called[0]) if answered or any(word in left for word in called) else ""
 
 
@@ -136,15 +135,16 @@ def by_his_name(text: str, name: str) -> str:
 # --- what has been told ----------------------------------------------------------------------------------------------
 
 _MOVES = re.compile("^(?:从“|你们(?:决定|动身|离开)|这里有个人|[^，。]{2,8}动身)")
+_NO_IDEA = re.compile("^(?:还是那句话：|(?:这个?|这事)?我(?:真的?)?(?:答不上来|不知道|说不准|没留意过?)。(?:要说别的，)?)")  # Whoever did not know yesterday may know today.
 _SAYS_SOMETHING = re.compile("[零一两二三四五六七八九十百千\\d]+[个年天点次岁位人枚块条只间层号月日]|今[早天晚]|昨[天晚夜]|前天|去年|上[周个]|从[来没]|没有?|不[在见是认会]|一直|只有|已经|早就|走了|死")
 
 
 def statements(told: Iterable[str], cast: Sequence[Somebody], players: Sequence[str] = ()) -> list[tuple[str, str]]:
     """(who said it, the words): everything the players have been told, sentence by sentence, without the candles."""
     made: dict[str, str] = {}
-    for text in plain_facts(told):
+    for text in told:
         for one in speeches(text.replace("「", "“").replace("」", "”"), cast, players):
-            line = one.words if one.words else one.sentence.strip()
+            line = _NO_IDEA.sub("", one.words) if one.words else "".join(plain_facts([one.sentence])).strip()
             if len(line) < 6 or one.who in players or not one.words and (_MOVES.match(line) or any(line.startswith(name) for name in players)):
                 continue
             line = f"{one.who or '有人'}说：「{line[:70]}」" if one.words else line[:80]
@@ -176,6 +176,13 @@ class Steady(BaseModel):
     clash: str = NOTHING
 
 
+class SideBySide(BaseModel):
+    about: str = NOTHING
+    before_says: str = ""
+    now_says: str = ""
+    verdict: str = ""
+
+
 def worth_checking(text: str) -> bool:
     """Something somebody says, or a figure, a day, an absence. “He pushes the door open” is no claim."""
     return bool(re.search("“[^”]{5,}", text) or _SAYS_SOMETHING.search(text))
@@ -187,15 +194,41 @@ def could_clash(new: str, stands: Iterable[str]) -> list[str]:
     return [line for line in dict.fromkeys(stands) if len((words := runs(re.sub("^[^「]{1,12}说：", "", line), size=2)) & said) < .7 * max(1, len(words))]
 
 
-def insists(line: str, who: str) -> str:
-    """Twice the model had him say something else. Then he says again what he has said before, if it was he who said it."""
-    found = re.match("([^「]{1,12})说：「(.+)」$", line)
-    return f"{who}说：“还是那句话：{found[2]}”" if found and who and who == found[1] else ""
+def insists(line: str, who: str, asked: str) -> str:
+    """Twice the model had him say something else. Then he says again what he has said before, if it was he who said it, and about this."""
+    found = re.match("([^「]{1,14})说：「(.+)」$", line)
+    return f"{who}说：“还是那句话：{found[2]}”" if found and who and who == found[1] and has_to_do(asked, found[2], but=(who,)) else ""
 
 
-def steady_context(new: str, does: str, stands: Sequence[str], here: Sequence[str] = ()) -> tuple[dict[str, Any], dict[str, Any]]:
-    """One line of the Keeper's against what has been told. ``here``: who stands in the room, whatever somebody says about it."""
-    lines = [*([f"现在就在这里的人：{'、'.join(here)}。"] if here else []), *stands]
-    context = {"stands": {str(at): line for at, line in enumerate(lines, 1)}, "does": does, "new": new.replace("“", "「").replace("”", "」")}
-    schema = {"type": "object", "properties": {"clash": {"type": "string", "enum": [NOTHING, *context["stands"]]}}, "required": ["clash"], "additionalProperties": False}
-    return context, schema
+_BOTH, _ONE = "都能是真的", "只能有一个是真的"
+_FIGURES = re.compile("[零一两二三四五六七八九十百千\\d]|[没不未无]")
+_SILENT = re.compile("没有?[提说]|未[提说]|不(?:知道|清楚|确定|记得)|记不清")
+
+
+def clash(ask: Callable[[str, dict[str, Any], dict[str, Any], type[BaseModel]], Any], new: str, does: str, stands: Sequence[str], here: Sequence[str] = ()) -> str:
+    """The line of what has been told that cannot be true if this is, or nothing. ``here``: who stands in the room, whatever somebody says about it.
+
+    A small model that is asked “which of these does it contradict?” finds one far too often, even where two people agree.
+    Shown that one line and the new one side by side, it takes most of it back."""
+    if not worth_checking(new) or not (stands := could_clash(new, stands)):
+        return ""
+    lines = {str(at): line for at, line in enumerate([*([f"现在就在这里的人：{'、'.join(here)}。"] if here else []), *stands], 1)}
+    new = new.replace("“", "「").replace("”", "」")
+    found = ask("steady", {"stands": lines, "does": does, "new": new}, _asked_for(clash=[NOTHING, *lines]), Steady)
+    if not found or found.clash not in lines:
+        return ""
+    pair = ask("steady_pair", {"before": lines[found.clash], "does": does, "now": new}, _asked_for(about=[], before_says=[], now_says=[], verdict=[_BOTH, _ONE]), SideBySide)
+    if not pair or pair.verdict != _ONE or pair.about == NOTHING or _SILENT.search(pair.before_says) or _SILENT.search(pair.now_says):
+        return ""
+    return "" if _alike(pair.before_says, pair.now_says) else lines[found.clash]
+
+
+def _alike(one: str, other: str) -> bool:
+    """“She throws the cloth over her shoulder”, twice: that cannot be at odds with itself."""
+    first, second = runs(one, size=2), runs(other, size=2)
+    return sorted(_FIGURES.findall(one)) == sorted(_FIGURES.findall(other)) and len(first & second) >= .7 * max(1, min(len(first), len(second)))
+
+
+def _asked_for(**fields: Sequence[str]) -> dict[str, Any]:
+    return {"type": "object", "properties": {name: {"type": "string", **({"enum": list(choices)} if choices else {})} for name, choices in fields.items()},
+            "required": list(fields), "additionalProperties": False}
