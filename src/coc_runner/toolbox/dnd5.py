@@ -14,7 +14,7 @@ from coc_runner.dnd.rules import (
     rating, read_amount, roll_amount, roll_d20, signed, spell_slots,
 )
 from coc_runner.dnd.spells import SPELLS, SPELLS_ALSO_CALLED, spell_facts
-from coc_runner.toolbox.tool import NOT_HERE, Given, Tool
+from coc_runner.toolbox.tool import NOT_HERE, ONLY_IF_SAID, Given, Tool
 
 DICE = FairDice()
 Level = Annotated[int, Field(ge=1, le=20)]
@@ -51,7 +51,7 @@ class Check(Given):
     bonus: int | None = Field(None, ge=-20, le=40, description="总加值，知道就填这个，不用再填属性值")
     dc: int | None = Field(None, ge=1, le=40, description="难度（DC）")
     roll: int | None = Field(None, ge=1, le=20, description="d20 已经掷出的点数。没掷过就不填，由工具来掷")
-    mode: Literal["正常", "优势", "劣势"] = Field("正常", description="优势和劣势同时有就是正常")
+    mode: Literal["正常", "优势", "劣势"] = Field("正常", description="没提就是正常，优势和劣势同时有也是正常", json_schema_extra=ONLY_IF_SAID)
 
 
 def check(given: Check) -> str:
@@ -71,14 +71,14 @@ def check(given: Check) -> str:
 
 
 class Attack(Given):
-    bonus: int | None = Field(None, ge=-10, le=30, description="命中加值。只问优势还是劣势就不填")
-    ac: int | None = Field(None, ge=1, le=40, description="目标的护甲等级。只问优势还是劣势就不填")
+    bonus: int | None = Field(None, ge=-10, le=30, description="命中加值，例如 +5 写 5。只问优势还是劣势才不填")
+    ac: int | None = Field(None, ge=1, le=40, description="目标的护甲等级。只问优势还是劣势才不填")
     roll: int | None = Field(None, ge=1, le=20, description="d20 已经掷出的点数。没掷过就不填")
     damage: str = Field("", max_length=40, description="伤害骰，例如 1d8+3。填了就把伤害也掷出来")
     ranged: bool = Field(False, description="是不是远程攻击")
     attacker: list[str] = Field(default_factory=list, max_length=6, description="出手的人身上的状态，例如 [\"中毒\"]")
     target: list[str] = Field(default_factory=list, max_length=6, description="目标身上的状态，例如 [\"倒地\"]")
-    mode: Literal["正常", "优势", "劣势"] = Field("正常", description="别的原因带来的优势或劣势")
+    mode: Literal["正常", "优势", "劣势"] = Field("正常", description="问题里说了的优势或劣势，状态带来的不算；没提就是正常", json_schema_extra=ONLY_IF_SAID)
 
 
 def attack(given: Attack) -> str:
@@ -87,6 +87,8 @@ def attack(given: Attack) -> str:
     mode = attack_mode(chosen, attacker=states[0], target=states[1], ranged=given.ranged)
     said = f"这次攻击{'有' if mode != 'normal' else ''}{MODES[mode]}。" if any(states) or mode != "normal" or given.ac is None else ""
     if given.bonus is None or given.ac is None:
+        if given.roll or given.bonus is not None or given.ac is not None:
+            raise ValueError("要判中没中，bonus（命中加值）和 ac（护甲等级）都要填。")
         return said + "".join(f"{one}：{STATES[one]}" for one in dict.fromkeys([*states[0], *states[1]]))
     rolled = D20((given.roll,), given.roll, given.bonus) if given.roll else roll_d20(given.bonus, DICE, mode=mode)
     close = not given.ranged and {"麻痹", "昏迷"} & set(states[1])
@@ -193,8 +195,8 @@ def fight(given: FightAsked) -> str:
         name, count = (name, int(many)) if name and many.strip().isdigit() else (text, 1)
         there += [BESTIARY[_named(name, BESTIARY, "怪物")]] * min(count, 30)
     xp = sum(one.xp for one in there)
-    return (f"{len(there)} 个敌人一共 {xp} 经验，对 {len(given.levels)} 个人（{'、'.join(map(str, given.levels))} 级）来说：{how_hard(xp, given.levels)}。"
-            f"赢了每人得 {xp // len(given.levels)} 经验。" + ("敌人比人物多一倍以上，实际会更难。" if len(there) > 2 * len(given.levels) else ""))
+    return (f"{len(there)} 个敌人对 {len(given.levels)} 个人（{'、'.join(map(str, given.levels))} 级）来说：{how_hard(xp, given.levels)}。"
+            f"赢了一共 {xp} 经验，每人分到 {xp // len(given.levels)}。" + ("敌人比人物多一倍以上，实际会更难。" if len(there) > 2 * len(given.levels) else ""))
 
 
 class HeroAsked(Given):

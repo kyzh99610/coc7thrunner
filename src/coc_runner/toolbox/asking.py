@@ -1,7 +1,7 @@
 """Somebody at the table asks a rules question in plain words. The model looks things up and the program does the sums."""
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
@@ -72,7 +72,7 @@ def _look_up(model: Talks, system: Mapping[str, Any], question: str, tools: Sequ
     fields = "\n".join(f"- {name}{'' if name in form['required'] else '（问题里没说就不写）'}：{part.get('description', '')}" for name, part in form["properties"].items())
     for _ in range(2):
         given = filled(f"先别回答。用工具 {tool.name}（{tool.what}）来算。从问题里把这几项抄出来，没给的数字别编：\n{fields}{wrong}", {**form, "additionalProperties": False})
-        given, missing = _only_what_was_said(question, given)
+        given, missing = _only_what_was_said(question, given, tool.only_if_said())
         said, worked = TOOLBOX.use(tool.name, given, chair=chair)
         if worked or said.startswith(NOT_HERE):
             return Used(tool.name, said)
@@ -80,7 +80,7 @@ def _look_up(model: Talks, system: Mapping[str, Any], question: str, tools: Sequ
     return None
 
 
-def _only_what_was_said(question: str, given: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def _only_what_was_said(question: str, given: dict[str, Any], named: Collection[str] = ()) -> tuple[dict[str, Any], list[str]]:
     """A form tempts a small model to fill every line. A number that is not in the question is not taken."""
     said = {int(number) for number in re.findall(r"\d+", question)} | ({100} if re.search(r"(?<!\d)00(?!\d)", question) else set())
     in_words = bool(re.search("[一二两三四五六七八九十]", question))
@@ -92,6 +92,7 @@ def _only_what_was_said(question: str, given: dict[str, Any]) -> tuple[dict[str,
             return all(heard(int(number)) for number in re.findall(r"\d+", value))
         return not isinstance(value, int) or isinstance(value, bool) or abs(value) in said or in_words and 0 < value <= 20
 
+    given = {name: value for name, value in given.items() if name not in named or str(value) in question}
     return {name: value for name, value in given.items() if heard(value)}, [name for name, value in given.items() if not heard(value)]
 
 
@@ -108,7 +109,7 @@ def ask(model: Talks, question: str, *, rules: Rules, chair: Chair = "keeper", n
     messages: list[dict[str, Any]] = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
     at_hand = TOOLBOX.for_chair(rules, chair)
     tools, used = offered(at_hand), []
-    unsure = bool(looked_up or re.search(r"\d", question))  # Something to work out: an answer off the top of its head will not do.
+    unsure = bool(looked_up or re.search(r"\d|多少|几", question))  # Something to work out: an answer off the top of its head will not do.
     for turn in range(ROUNDS + 1):
         try:
             said = model.converse(messages, tools=tools if turn < ROUNDS else [], temperature=.1, max_output_tokens=400)

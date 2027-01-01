@@ -80,10 +80,11 @@ def test_dnd_rolls_and_facts() -> None:
     assert "劣势" in use("dnd_attack", bonus=4, ac=12, target=["倒地"], ranged=True) and "优势" in use("dnd_attack", bonus=4, ac=12, target=["倒地"])
     assert use("dnd_attack", bonus=4, ac=12, attacker=["中毒"], target=["倒地"]).startswith("这次攻击正常")
     assert use("dnd_attack", attacker=["中毒"]).startswith("这次攻击有劣势") and use("dnd_attack", attacker=["中毒"], target=["束缚"]).startswith("这次攻击正常")
+    assert "bonus（命中加值）" in TOOLBOX.use("dnd_attack", {"roll": 7, "ac": 12})[0]
     assert "伤害 10d6火焰" in use("dnd_spell", name="火球", slot=5) and "共 5 发" in use("dnd_spell", name="飞弹术", slot=3)
     assert "伤害 2d10火焰" in use("dnd_spell", name="火焰箭", level=5) and "3 环 2 个" in use("dnd_hero", calling="法师", level=5)
     assert "法术豁免 DC 14" in use("dnd_hero", calling="牧师", level=5, casting_score=16)
-    assert "650 经验" in use("dnd_fight", foes=["哥布林 x4", "食人魔"], levels=[2, 2, 2, 2])
+    assert "一共 650 经验" in use("dnd_fight", foes=["哥布林 x4", "食人魔"], levels=[2, 2, 2, 2])
     # Two words that share one character are not the same word.
     assert "3 级攻击和豁免也有劣势" in use("dnd_state", name="力竭") and "三次失败死亡" in use("dnd_state", name="死亡豁免")
     assert TOOLBOX.use("dnd_state", {"name": "力气"})[1] is False
@@ -177,6 +178,8 @@ def test_a_number_nobody_said_is_not_taken() -> None:
     assert "困难看 37，极难看 15" in answer.used[0].said and "工具掷出" in answer.used[0].said
     nothing = Scripted({"content": "永久疯狂。"}, forms=({"tool": "coc_sanity"}, {"sanity": 5, "lost": 5}, {"sanity": 5, "lost": 5}))
     assert ask(nothing, "理智到 0 了怎么办？", rules="coc7").text == "永久疯狂。" and "问题里没有这几个数：sanity、lost" in nothing.asked[2][0]
+    eager = Scripted({"content": "没中。"}, {"content": "中了。"}, forms=({"tool": "dnd_attack"}, {"bonus": 9, "ac": 12, "roll": 7, "mode": "劣势"}))
+    assert ask(eager, "命中 +9 打护甲 12，掷了 7，中了没？", rules="dnd5").used[0].said.endswith("命中。") and "劣势" not in eager.heard[1][0][-1]["content"]
     in_words = Scripted({"content": "？"}, {"content": "13。"}, forms=({"tool": "coc_read_dice"}, {"ones": 3, "tens": [50, 10], "kind": "奖励"}))
     assert ask(in_words, "个位三，十位 50 和 10，奖励骰", rules="coc7").used
 

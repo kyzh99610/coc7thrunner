@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 Rules = Literal["coc7", "dnd5"]
 Chair = Literal["keeper", "player"]
 LONGEST_ANSWER = 1500
+ONLY_IF_SAID = {"only_if_said": True}  # On a choice nobody fills in unasked: a form tempts a small model to find a disadvantage.
 NOT_HERE = "资料里没有"  # How a tool begins when the thing asked for is not on its shelf. That is an answer too.
 
 
@@ -33,9 +34,13 @@ class Tool:
                 "required": made.get("required", [])}
 
 
+    def only_if_said(self) -> set[str]:
+        return {name for name, part in self.given.model_json_schema().get("properties", {}).items() if part.get("only_if_said")}
+
+
 def _plain(part: Mapping[str, Any]) -> dict[str, Any]:
     """No titles, no nulls: less to read, and nothing a small model trips over."""
-    kept = {key: value for key, value in part.items() if key not in {"title", "default"}}
+    kept = {key: value for key, value in part.items() if key not in {"title", "default", *ONLY_IF_SAID}}
     choices = [one for one in kept.pop("anyOf", []) if one.get("type") != "null"]
     for one in choices[:1]:
         kept = {**_plain(one), **kept}

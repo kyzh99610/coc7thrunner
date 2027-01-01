@@ -13,7 +13,7 @@ from coc_runner.domain.dice import (
     evaluate_d100_roll, evaluate_melee_attack_resolution, evaluate_opposed_rolls, evaluate_wound_aftermath, roll_d100, select_d100_digits,
 )
 from coc_runner.domain.san_int import resolve_san_int
-from coc_runner.toolbox.tool import Given, Tool
+from coc_runner.toolbox.tool import ONLY_IF_SAID, Given, Tool
 
 GRADES = {RollOutcome.CRITICAL_SUCCESS: "大成功", RollOutcome.EXTREME_SUCCESS: "极难成功", RollOutcome.HARD_SUCCESS: "困难成功",
           RollOutcome.SUCCESS: "普通成功", RollOutcome.FAILURE: "失败", RollOutcome.FUMBLE: "大失败"}
@@ -37,7 +37,7 @@ def _steps(skill: int) -> str:
 class Check(Given):
     skill: Skill = Field(description="技能值或属性值")
     roll: Points | None = Field(None, description="已经掷出的点数，00 写 100。没掷过就不填，由工具来掷")
-    need: Literal["普通", "困难", "极难"] = Field("普通", description="主持人定的难度；没提就是普通")
+    need: Literal["普通", "困难", "极难"] = Field("普通", description="主持人定的难度；没提就是普通", json_schema_extra=ONLY_IF_SAID)
     bonus: int = Field(0, ge=0, le=3, description="几颗奖励骰")
     penalty: int = Field(0, ge=0, le=3, description="几颗惩罚骰")
     luck: int | None = Field(None, ge=0, le=99, description="他现在的幸运，想知道能不能花幸运时才填")
