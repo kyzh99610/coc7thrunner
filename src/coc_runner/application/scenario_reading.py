@@ -307,10 +307,10 @@ class ScenarioReader(Reader):
                 for key in batch})), SortedPeople) or SortedPeople()
             for key, one in batch.items():
                 sorted_one = answer.people.get(key) or SortedPerson()
-                twin = numbered.get(sorted_one.same_as)
+                twin = self._by_title(one.name) or numbered.get(sorted_one.same_as)
                 # Two people share a name often enough in a family. Only a name that is part of the other one is the same person, or “a stranger” who has one.
                 if twin and twin is not one and self._people.get(twin.name) is twin and (
-                        bare(one.name) in bare(twin.name) or bare(twin.name) in bare(one.name) or bool(_NAMELESS.match(one.name)) != bool(_NAMELESS.match(twin.name))):
+                        _untitled(one.name) in bare(twin.name) or _untitled(twin.name) in bare(one.name) or bool(_NAMELESS.match(one.name)) != bool(_NAMELESS.match(twin.name))):
                     twin.name, twin.mentions = max(one.name, twin.name, key=lambda name: (not _NAMELESS.match(name), len(name))), twin.mentions + one.mentions
                     twin.wants, twin.wont, twin.place = [*twin.wants, *one.wants], [*twin.wont, *one.wont], twin.place or one.place
                     self._people = {name: known for name, known in self._people.items() if known is not one}
@@ -318,6 +318,12 @@ class ScenarioReader(Reader):
                 one.looks, one.what = sorted_one.looks, _DEAD if sorted_one.what not in (_DEAD, _PLAYED) and _LONG_GONE.search(one.role) else sorted_one.what
                 one.place = homes.get(find_name(one.place, homes), "") or (sorted_one.place if sorted_one.place in homes else "")
         self._people = {name: one for name, one in self._people.items() if one.what != _PLAYED}
+
+    def _by_title(self, name: str) -> _Person | None:
+        """“伯特总管” when the book has one 伯特·特纳 and no other 伯特. A family name alone could be any of the family."""
+        first = _untitled(name)
+        known = [one for one in self._people.values() if first != bare(name) and bare(re.split("[·•・ ]", one.name)[0]) == first and one.name != name]
+        return known[0] if len(known) == 1 else None
 
     def _sort_clues(self, places: list[ChosenPlace], story: Story) -> list[tuple[ClueNote, SortedClue]]:
         homes = {name: place.name for place in places for name in (place.name, *place.includes)}
@@ -445,12 +451,19 @@ class ScenarioReader(Reader):
 
 _LONG_GONE = re.compile(r"(?:^|[，,])(?:早?已|[一二三四五六七八九十百两几\d]+年前)?(?:遇害|遇难|去世|死去|身亡)|已故|死者|尸体|死于|世纪(?:的|前|贵族)")  # Not “whose husband died”.
 _NAMELESS = re.compile(r"^(?:那|这|一)?(?:个|名|位)?(?:神秘|陌生|无名|可疑|受伤|年轻|年老|黑衣|蒙面)?的?(?:男子|女子|男人|女人|男孩|女孩|小孩|老人|老头|老妇人?|青年|少年|少女|陌生人|人影|怪人|来客|委托人|凶手)$")
+_TITLE = re.compile("(?<=..)(?:总管|医生|大夫|博士|教授|警探|警官|探长|局长|巡官|神父|牧师|修女|院长|馆长|船长|先生|太太|夫人|小姐|女士|老板|经理|会长|编辑|律师|上尉|少校|中士)$")
+
+
+def _untitled(name: str) -> str:
+    return _TITLE.sub("", bare(name))
+
+
 _BY_DICE = re.compile(r"(?:如果|若|假如)?(?:调查员们?)?(?:可以?|能够?)?(?:通过|进行|成功)?(?:一次|一个)?(?:成功的)?[\u4e00-\u9fff/／或、]{0,14}?检定(?:成功)?(?:后|的话|时)?[，,]?(?:则|就)?(?:可以?|能够?|会)?(?:得知|发现|听出|看出|知道|注意到|意识到)?[：:，,]?")
 _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|会|将)?(?:得知|发现|看到|看见|听到|听见|注意到|了解到|知道|意识到)?(?:了(?=[一几个些两三本张封把件]))?[：:，]?")
 
 
 _IF_THEY = re.compile(r"(?:如果|若|当|假如)[^，。]{0,4}调查员[^，。]*，")
-_FOR_KEEPERS = re.compile(r"守秘人|主持人|\bKP\b|\d[dD]\d|理智值|\bSAN\b")
+_FOR_KEEPERS = re.compile(r"守秘人|主持人|\bKP\b|\d[dD]\d|理智值|\b(?:SAN|[Ss]an ?[Cc]heck)\b|技能(?:值)?[为是]? ?[+＋]? ?\d{2}")
 
 
 _THERE_IS = re.compile(r"([中里上下内旁边])，?调查员们?(?:可以?|能够?|会)?(?:发现|看到|看见|找到)(?:到)?了?(?![，。：])")
@@ -494,4 +507,4 @@ def _nobody_finds(text: str) -> bool:
 _MONSTROUS = re.compile("怪物|怪兽|生物|触手|触须|幽灵|鬼魂|亡灵|尸体|神话|已故|死者|溺亡|被吃|机械造物|人形")
 
 
-_SECRET = re.compile("曾为|曾经|盲信|憎恨|害死|负罪|罪恶感|幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")
+_SECRET = re.compile("扮成|扮作|异化|招安|炼制|提取|尸体|进化|肢解|活化|曾为|曾经|盲信|憎恨|害死|负罪|罪恶感|幕后|真身|真凶|凶手|真实身份|实为|其实|伪装|冒充|化名|化身|黑手|教团|邪教|教徒|信徒|崇拜|怪物|被[^，]{0,8}(?:附身|替换|侵蚀|囚禁|改造|误认|吃|选中|招安|收买)|误认|意图|企图|试图|计划|知道.{0,12}(?:秘密|真相|弱点)|知晓|推手|打字机受害者|已故|已解体|死者|主谋|叛徒|卧底|间谍|第二人格|体内|浓度|偷(?!懒)|盗|窃|残害|杀(?:害|人|死)|谋杀|吞噬|异变|变异|机械化|疑似|受害者|实际|自称|曾[是犯获经被因]|现受|惊讶|并未|徘徊")

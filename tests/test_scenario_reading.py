@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import worth_noting
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _nobody_finds, _public, as_found, in_plain_sight
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _Person, _nobody_finds, _public, as_found, in_plain_sight
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -206,11 +206,13 @@ def test_what_is_found_is_written_for_the_table() -> None:
     assert as_found("若调查员询问，她会交出镜子。") == "她会交出镜子。"
     assert as_found("纸上写着「别回头」。看完损失 1D3 点理智。如果失败，守秘人可以让他晕倒。") == "纸上写着“别回头”。"
     assert as_found("三名高分玩家失踪。") == "三名高分玩家失踪。"
+    assert as_found("药水泛着红光，San Check 0/1。喝下去很暖和。") == "喝下去很暖和。" and as_found("他带着猎枪。斗殴技能 80。") == "他带着猎枪。"
 
 
 def test_who_somebody_really_is_stays_with_the_keeper() -> None:
     assert _public("地下密医，教团幕后推手") == ("地下密医", "教团幕后推手")
     assert _public("被囚禁并改造的十四岁修女")[0] == "十四岁修女"
+    assert _public("地下密医，扮成蒙面侠客") == ("地下密医", "扮成蒙面侠客") and _public("矿镇治安官，原劫匪受招安")[0] == "矿镇治安官"
     assert _public("酒馆老板娘，爱打听") == ("酒馆老板娘，爱打听", "")
     assert _public("地下密医，体内因子浓度极高") == ("地下密医", "体内因子浓度极高") and _public("惊讶于手术顺利，排异反应并未出现的医生")[0] == "医生"
     assert all(_LONG_GONE.search(role) for role in ("已遇害的冰淇淋贩子", "十四世纪贵族出身的主保圣人", "三年前去世的看守人")) and not _LONG_GONE.search("丈夫去世的老板娘，儿子遇害后不再说话")
@@ -335,6 +337,13 @@ def test_a_stranger_who_gets_a_name_later_is_one_person_and_one_ending_is_the_be
     names = [person.name for person in read.draft.npcs]
     assert "神秘男子" not in names and any("老魏" in name for name in names)
     assert [ending.outcome for ending in read.draft.endings].count("resolved") == 1 and any("当作最好的一种" in one for one in read.remarks)
+
+
+def test_a_title_and_a_first_name_are_enough_to_know_somebody_again() -> None:
+    reader = ScenarioReader(LocalLLMService(Librarian(), enabled=True))
+    reader._people = {name: _Person(name) for name in ("伯特·特纳", "莎拉·特纳", "伯特总管", "特纳太太", "艾伦·金", "艾伦·布朗", "艾伦医生", "警探")}
+    assert reader._by_title("伯特总管").name == "伯特·特纳"
+    assert not any(map(reader._by_title, ("特纳太太", "艾伦医生", "警探", "莎拉·特纳")))  # Which of them, the book has to say.
 
 
 def test_what_is_read_out_on_entering_gives_nothing_away() -> None:
