@@ -346,6 +346,8 @@ def test_failing_does_not_say_what_was_missed() -> None:
     assert missed("你们没注意到护符，或者只当它是一块普通的饰品，错过了这份纪念。") == ""
     assert missed("虽然没找到黏液，但医生会告诉你这里最近收治了不少人。") == "医生会告诉你这里最近收治了不少人。"
     assert missed("你们未能察觉埋伏，大门打开后，六只巨鼠涌了出来。") == "大门打开后，六只巨鼠涌了出来。"
+    assert missed("箱子空空如也，或者你们只看到残留的灰尘。你们一无所获。") == ""  # It is not empty. They did not find it.
+    assert missed("你们只摸到一堆废铁，根本找不到那根金属杆。") == "你们只摸到一堆废铁。"
     assert missed("脚下一滑，你们摔在底部。包扎花了些时间。") == "脚下一滑，你们摔在底部。包扎花了些时间。"
 
 

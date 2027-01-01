@@ -9,12 +9,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from coc_runner.application.adventure_reading import AdventureReader, fitting, plain
+from coc_runner.application.adventure_reading import AdventureReader, LootNote, _one_of_each, _reward, fitting, plain, told
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import paragraphs, parts
 from coc_runner.config import Settings
 from coc_runner.dnd.bestiary import BESTIARY
-from coc_runner.dnd.models import Adventure
+from coc_runner.dnd.models import Adventure, Reward, Scene
 from coc_runner.dnd.rules import how_hard
 from coc_runner.main import create_app
 
@@ -81,7 +81,7 @@ def test_an_adventure_becomes_scenes_checks_and_fights() -> None:
     assert [story.scene(one.to) for one in gate.exits] == [mill] and gate.exits[0].how == "沿着河走" and cave.scene_id in {one.to for one in mill.exits}, "no place is cut off"
     assert (gate.checks[0].dc, gate.checks[0].failed) == (5, gate.checks[0].passed), "what anybody can see is never missed"
     assert (mill.checks[0].what, mill.checks[0].dc, mill.checks[0].failed) == ("investigation", 12, "袋子太多了。")
-    assert [(one.items, one.gold) for one in cave.rewards] == [(["金币"], 120)], "a sum that is not in the book is not handed out"
+    assert [(one.items, one.gold) for one in cave.rewards] == [([], 120)], "a sum that is not in the book is not handed out"
     assert story.endings[0].text == "你们走出磨坊，河水安静了。" and (mill.meant_for, cave.meant_for) == (2, 3)
     boss = next(one for one in story.foe_kinds if one.name == "洞主蟾蜍")
     assert boss.hp == BESTIARY["巨蟾蜍"].hp and "巨蟾蜍" in boss.note and any("洞主蟾蜍（巨蟾蜍）" in one for one in remarks)
@@ -137,6 +137,37 @@ def test_the_host_hands_over_an_adventure_and_gets_a_table(host: TestClient) -> 
 def test_a_table_needs_players_and_not_too_many(host: TestClient, players: str) -> None:
     answer = _hand_over(host, players=players)
     assert "用顿号隔开" in answer.text and host.app.state.reading_room.job is None
+
+
+def test_the_players_hear_nothing_of_dice_and_handouts() -> None:
+    assert told("布袋里有 82sp 和一副夜视镜，鉴定后需将卡片交给玩家。") == "布袋里有 82 枚银币和一副夜视镜。"
+    assert told("箱子打开了，无论是用戒指、通过了 DC15 的敏捷检定，还是靠蛮力。") == "箱子打开了。"
+    assert told("石头每块值 10gp。") == "石头每块值 10 枚金币。" and told("进行力量（运动）检定。") == ""
+
+
+def test_coins_are_money_and_the_chairs_stay() -> None:
+    purse = _reward(LootNote(what="65gp、145sp、220cp", gold=65, where="小麻袋里"))
+    assert (purse.items, purse.gold) == ([], 81)
+    assert _reward(LootNote(what="桌子、椅子、简易床、银匕首")).items == ["银匕首"]
+
+
+def test_one_wand_is_found_once_where_it_lies() -> None:
+    def room(number: int, *items: str) -> Scene:
+        return Scene(scene_id=f"s{number}", title="房间", read_aloud="空的。", rewards=[Reward(where="箱子里", items=list(items))])
+    scenes = [room(1, "发条护符", "治疗药水"), room(2, "治疗药水"), room(3, "发条护符")]
+    _one_of_each(scenes)
+    assert [[item for one in scene.rewards for item in one.items] for scene in scenes] == [["治疗药水"], ["治疗药水"], ["发条护符"]]
+
+
+def test_what_the_host_rolls_for_is_not_for_the_players_to_find() -> None:
+    class Careless(Scribe):
+        def generate_text(self, **asked: Any) -> str:
+            said = json.loads(super().generate_text(**asked))
+            if said.get("places") and isinstance(said.get("finds"), list):
+                said["finds"].append({"title": "哪个桶", "text": "投掷一枚 d8 决定哪个桶是假的。", "place": "磨坊", "how": "看桶", "skill": "调查", "dc": 15})
+            return json.dumps(said, ensure_ascii=False)
+    made = AdventureReader(LocalLLMService(Careless(), enabled=True)).read([BOOK], "磨坊.txt").adventure
+    assert not [check for scene in made.scenes for check in scene.checks if "桶" in check.passed]
 
 
 def test_nothing_is_lost_because_its_place_was_not_chosen() -> None:

@@ -129,7 +129,7 @@ class Reader:
         return None
 
 
-_UNSEEN = re.compile("(?:没|未)(?:有|能)?(?:够|能)?(?:发现|察觉|(?:注意|找|看|意识|认|听|分辨)(?:到|出|清|见))|错过|忽略了")
+_UNSEEN = re.compile("(?:没|未)(?:有|能)?(?:够|能)?(?:发现|察觉|(?:注意|找|看|意识|认|听|分辨)(?:到|出|清|见))|(?:找|看|认|分|辨)不(?:到|着|出|清)|错过|忽略了|空空如也|空无一物|一无所获|(?:什么|啥)(?:都|也)没|没有任何|搜寻无果")
 
 
 def missed(text: str) -> str:
@@ -141,7 +141,7 @@ def missed(text: str) -> str:
             if _UNSEEN.search(part):
                 gone = True
             elif not (gone and re.match("或者|只当|只能把|以为|误以为|还以为", part)):
-                left.append(re.sub("^(?:但是?|不过|却|然而)", "", part) if gone else part)
+                left.append(re.sub("^(?:但是?|不过|却|然而|直到)", "", part) if gone else part)
                 gone = False
         if left:
             kept.append(re.sub("[，；。！？]$", "", "".join(left)) + "。")

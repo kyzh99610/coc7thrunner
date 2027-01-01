@@ -29,6 +29,11 @@ _SKILLS = {name: key for key, (name, _) in SKILLS.items()}
 _HARD = {"容易": 10, "普通": 13, "困难": 15}
 _LOOKS, _ASKS = re.compile("搜|翻|找|检查|查看|辨认|研究|拆"), re.compile("说服|劝|谈|讨价|安抚|求")
 _PARTY = 4
+_AT_THE_TABLE = re.compile(r"检定|豁免|投掷|掷骰|骰子|卡片|玩家|地下城主|(?<![A-Za-z])(?:DM(?![A-Za-z])|(?:DC|dc|[dD]) ?\d)|\d[dD]\d")
+_ROLLED_FOR = re.compile("随机(?:决定|选|确定|安排)|[投掷骰].{0,10}(?:决定|确定)")  # “Roll a d8 for which barrel it is.”
+_COINS = {"gp": ("金币", 100), "sp": ("银币", 10), "cp": ("铜币", 1), "ep": ("银金币", 50), "pp": ("铂金币", 1000)}
+_FURNITURE = re.compile("(?:空|旧|破|简易|木|石)*(?:家具|桌子?|椅子?|长椅|床|柜子?|架子?)")
+_MANY_OF = re.compile("药水|药剂|卷轴|箭|宝石|珠宝|口粮|火把|绳|圣水|油")
 
 
 class FindNote(Notes):
@@ -297,7 +302,7 @@ class AdventureReader(Reader):
     def _sort_finds(self, homes: dict[str, str], story: Story) -> dict[str, list[SceneCheck]]:
         unique: list[FindNote] = []
         for one in self._finds:
-            if find_name(one.place, homes) and not any(same_name(one.title, old.title) or alike(one.text, old.text) for old in unique):
+            if find_name(one.place, homes) and not _ROLLED_FOR.search(f"{one.how}。{one.text}") and not any(same_name(one.title, old.title) or alike(one.text, old.text) for old in unique):
                 unique.append(one)
         numbered = {str(number): one for number, one in enumerate(unique[:MOST_FINDS], 1)}
         made: dict[str, list[SceneCheck]] = {}
@@ -316,11 +321,11 @@ class AdventureReader(Reader):
                 # What the book asks a roll for comes first. Searching and talking somebody round is never for nothing either.
                 skill = next((name for name in (note.skill, one.skill) if name in _SKILLS), "") or (
                     "调查" if _LOOKS.search(f"{note.how}{one.when}") else "游说" if _ASKS.search(f"{note.how}{one.when}") else "")
-                passed = plain(one.passed.strip() or note.text)
+                passed = told(one.passed.strip()) or told(note.text) or plain(note.text)
                 made[place].append(SceneCheck(
-                    what=_SKILLS.get(skill, "perception"), when=cut_to(re.sub("(?:的时候|时)$", "", plain(next((said for said in (one.when, note.how) if said.strip() and "检定" not in said), note.title))), 60), passed=passed,
+                    what=_SKILLS.get(skill, "perception"), when=cut_to(re.sub("(?:的时候|时)$", "", plain(next((said for said in (one.when, note.how) if said.strip() and not _AT_THE_TABLE.search(said)), note.title))), 60), passed=passed,
                     dc=(note.dc if 5 <= note.dc <= 25 else _HARD.get(one.how_hard, 13)) if skill else 5,
-                    failed=(plain(missed(one.failed.strip())) or "这一下没看出什么。") if skill else passed))  # What anybody would notice is never missed.
+                    failed=(told(missed(one.failed.strip())) or "这一下没看出什么。") if skill else passed))  # What anybody would notice is never missed.
         return made
 
     def _sort_foes(self, homes: dict[str, str]) -> tuple[dict[str, dict[str, int]], dict[str, FoeKind]]:
@@ -365,13 +370,13 @@ class AdventureReader(Reader):
             group, hard = fitting([(kinds[name], count) for name, count in fights.get(place.name, {}).items()], level)
             grim += [place.name] if hard else []
             inside = [f"{one.name}：{cut_to(next(filter(None, one.seen), ''), 80)}" for one in known[1:] if any(one.seen)]
-            rewards = [Reward(where=cut_to(one.where, 60) or "在这里", items=[part.strip()[:60] for part in re.split("[、，,；;]", one.what) if part.strip() and not re.fullmatch("无|没有|暂无|未知|不明", part.strip())][:6], gold=min(one.gold, 9999))
-                       for one in self._loot if homes.get(find_name(one.place, homes)) == place.name]
+            rewards = [_reward(one) for one in self._loot if homes.get(find_name(one.place, homes)) == place.name]
             scenes.append(Scene(
                 scene_id=ids[place.name], title=place.name[:40], read_aloud=cut_to(plain(first_look([text for one in known[:1] for text in one.seen])), 500) or f"你们来到了{place.name}。",
                 notes=joined([*(text for one in known for text in one.notes), *inside], 1600), checks=checks.get(place.name, []), foes=group,
                 fight_note="照书上的写法，这一场四个人很难硬打。让他们有机会绕开、谈一谈，或者跑。" if hard else "", meant_for=level if group and story.to_level > story.from_level else 0,
                 rewards=_once(rewards)[:12], exits=[Exit(to=ids[name], how=cut_to(how.get((place.name, name), ""), 60)) for name in place.next if name in ids]))
+        _one_of_each(scenes)
         if grim:
             self._remarks.append(f"很凶的一场：{'、'.join(grim[:5])}。开团前想好退路。")
         quiet = [one.title for one in scenes if not one.checks and not one.foes and not one.rewards]
@@ -416,6 +421,42 @@ def plain(text: str) -> str:
     text = re.sub(rf" ?{_ON_THE_MAP} ?(?:到|至|和|、|-|–) ?{_ON_THE_MAP} ?的?(?:区域|房间)?", "这一带", text)
     text = re.sub(rf"在 ?{_ON_THE_MAP} ?号?(?:区域?|房间)?(?=[，。；！？]|$)", "在那里", text)
     return re.sub(rf"[（(]{_ON_THE_MAP}(?: ?号?(?:区域?|房间))?[）)]| ?{_ON_THE_MAP} ?(?:号?(?:区域|房间)的?)? ?", "", text).strip()
+
+
+def told(text: str) -> str:
+    """What is said to the players, without the dice and the handouts in it."""
+    kept = []
+    for sentence in sentences(text):
+        parts, gone = [], False
+        for part in re.findall("[^，；]+[，；]?", sentence):
+            gone = bool(_AT_THE_TABLE.search(part) or gone and re.match("还是|或者?|以及|并且?", part))  # “…, or by magic” goes with what it was the other half of.
+            parts += [] if gone else [part]
+        if parts:
+            kept.append(re.sub("[，；。！？]$", "", "".join(parts)) + (sentence[-1] if sentence[-1] in "。！？" else ""))
+    return plain(re.sub(r"(\d) ?(gp|sp|cp|ep|pp)(?![A-Za-z]) ?", lambda found: f"{found[1]} 枚{_COINS[found[2]][0]}", "".join(kept)))
+
+
+def _reward(note: LootNote) -> Reward:
+    """Coins are money, and nobody takes the chairs along."""
+    items, copper = [], 0
+    for part in (part.strip() for part in re.split("[、，,；;]", note.what)):
+        if coins := re.fullmatch(r"(\d+) ?(?:枚)?(gp|sp|cp|ep|pp|金币|银币|铜币|铂金币|银金币)", part):
+            copper += int(coins[1]) * next(worth for short, (name, worth) in _COINS.items() if coins[2] in (short, name))
+        elif part and not re.fullmatch("无|没有|暂无|未知|不明|(?:一些|若干)?(?:金|银|铜|钱)币", part) and not _FURNITURE.fullmatch(part):
+            items.append(part[:60])
+    return Reward(where=cut_to(note.where, 60) or "在这里", items=items[:6], gold=min(max(note.gold, copper // 100), 9999))
+
+
+def _one_of_each(scenes: list[Scene]) -> None:
+    """What the first pages promise lies somewhere in particular later on. It is handed over there, and once."""
+    later: set[str] = set()
+    for scene in reversed(scenes):
+        here: set[str] = set()
+        for reward in scene.rewards:
+            reward.items = [item for item in reward.items if item not in later or _MANY_OF.search(item)]
+            here |= set(reward.items)
+        later |= here
+        scene.rewards = [reward for reward in scene.rewards if reward.items or reward.gold]
 
 
 def _once(rewards: list[Reward]) -> list[Reward]:
