@@ -402,6 +402,21 @@ def test_a_false_name_and_the_man_behind_it_are_not_two_people_in_one_room() -> 
     assert not goes_by("沈默", "顾远山", [], ["写作老师"], "沈默用化名给顾远山写信。顾远山的笔名没人知道。")
 
 
+def test_it_begins_where_somebody_is_waiting_for_them() -> None:
+    class Waiting(Librarian):
+        @staticmethod
+        def _answer(context: dict[str, Any], form: dict[str, Any]) -> dict[str, Any]:
+            made = Librarian._answer(context, form)
+            return made | {"hook": "深秋的灯塔里，村长正焦急地等候你们。"} if "hook" in made else made
+    assert [scene.title for scene in _read(Librarian()).draft.scenes][0] == "渔村"
+    draft = _read(Waiting()).draft
+    assert draft.scenes[0].title == "灯塔" and draft.scenes[0].entry_policy == "open"
+
+
+def test_what_a_thing_is_worth_in_points_stays_with_the_keeper() -> None:
+    assert as_found("戒指冰凉。它能一次提供 50MP 的施法消耗。") == "戒指冰凉。"
+
+
 def test_people_are_where_the_players_see_them() -> None:
     scenes = [(1, "你们站在站台上。"), (2, "推开诊所门，沈莲正低头登记。"), (3, "远处传来顾远山的歌声。墙上的照片里顾远山站在河边。")]
     assert seen_at("沈莲", scenes) == 2 and seen_at("顾远山", scenes) is None and seen_at("老陈", scenes) is None

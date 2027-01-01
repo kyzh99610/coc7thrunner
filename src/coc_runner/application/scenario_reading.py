@@ -397,6 +397,10 @@ class ScenarioReader(Reader):
     # --- the draft -------------------------------------------------------------------------------------------------
 
     def _draft(self, name: str, story: Story, places: list[ChosenPlace], clues: list[tuple[ClueNote, SortedClue]], endings: list[ChosenEnding]) -> ScenarioAuthoringDraft:
+        # “At the manor, its master is waiting for you”: then that is where it begins.
+        begins = [place for place in places if re.search(f"{re.escape(place.name)}(?:内|里|中|门口)?[，,]?[^。]{{0,30}}(?:等待|等着|等候|迎接|接待)着?你们", story.hook)]
+        if len(begins) == 1:
+            places = sorted(places, key=lambda place: place is not begins[0])
         number = {place.name: key for key, place in enumerate(places, 1)}
         homes = {alias: number[place.name] for place in places for alias in (place.name, *place.includes)}
         rows, helped = [], 0
@@ -535,7 +539,7 @@ _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|�
 
 
 _IF_THEY = re.compile(r"(?:如果|若|当|假如)[^，。]{0,4}调查员[^，。]*，")
-_FOR_KEEPERS = re.compile(r"守秘人|主持人|需(?:要)?判断是否|玩家(?:们)?(?:有机会|可以?|需|若|如果)|\bKP\b")
+_FOR_KEEPERS = re.compile(r"守秘人|主持人|需(?:要)?判断是否|玩家(?:们)?(?:有机会|可以?|需|若|如果)|\bKP\b|\d+ ?(?:MP|HP|SAN)(?![A-Za-z])")
 _IN_NUMBERS = re.compile(r"[，,；;]?[^，,；;。！？]*(?:\d[dD]\d|理智值|奖励骰|惩罚骰|\b(?:SAN|[Ss]an ?[Cc]heck)\b|技能(?:值)?[为是]? ?[+＋]? ?\d{2})[^，,；;。！？]*")
 
 

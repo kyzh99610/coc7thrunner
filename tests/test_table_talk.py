@@ -331,6 +331,21 @@ def test_to_the_bar_and_to_the_fortune_teller(app) -> None:
     assert words.heads_for(now, f"我去找{npc.name}问清楚", ways) == way.title and not words.heads_for(now, f"我想问{npc.name}的下落", ways)
 
 
+def test_what_they_said_is_no_answer_with_the_pronouns_turned_round() -> None:
+    said = "我说我是她哥哥的同事，让他把信件给我看"
+    assert words.fresh("林舟说自己是她哥哥的同事，让他把信件给自己看。门房摇摇头。", does=said) == "门房摇摇头。"
+
+
+def test_miss_and_walking_up_to_somebody_are_ways_of_speaking_to_them(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    npc = now.scenario.npcs[0]
+    now.canonical_state.npc_runtime[npc.npc_id].present_in_scene = False
+    for said in (f"{npc.name}小姐，能带我们看看吗？", f"我走到{npc.name}面前", f"我叫上{npc.name}一起去"):
+        assert words.not_here(now, said), said
+    assert not words.not_here(now, f"我走到{npc.name}的房间门口")
+
+
 def test_a_surname_with_an_i_in_it_stays_whole() -> None:
     assert words.told_by_keeper("久我莲看了我一眼，久我没说话。", "林舟", ["久我莲", "老陈"]) == "久我莲看了林舟一眼，久我没说话。"
     assert words.mended(["“”", "。"]) == "" and words.mended(["他愣住了。", "“”"]) == "他愣住了。"
@@ -339,6 +354,8 @@ def test_a_surname_with_an_i_in_it_stays_whole() -> None:
 def test_a_night_passes_even_where_there_is_no_inn(app) -> None:
     table = Two(app, module="last_goodnight")
     table.until_it_waits()
+    way = auto_table.exits(table.now)[0].title
+    table.model.picks = lambda key, choices: way if key == "goes_to" and way in choices else None
     for number in (0, 1):
         table.seat(number).press("/action", action_text="算了，回旅馆睡觉，明天再说。")
     table.until_it_waits()

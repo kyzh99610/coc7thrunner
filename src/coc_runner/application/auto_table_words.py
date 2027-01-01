@@ -778,7 +778,7 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
 
     def sought(npc: ScenarioNPC) -> str:
         word = re.escape(called_by(npc, told))
-        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着]|约上?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸))|^{word}[，,：:]", told) else ""
+        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着住]|约上?|走到|走向|凑[到近]|靠近|看着|盯着|拍拍)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸|房|家|书|桌))|^{word}(?:小姐|先生|太太|夫人|女士|医生|警官|老板|老师|教授|神父)?[，,：:]", told) else ""
     wanted = [(npc, word) for npc in session.scenario.npcs if (word := sought(npc))]
     return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
 
@@ -975,7 +975,7 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "",
     ``theirs``: what the players have said lately. Nobody needs to hear it again in quotation marks."""
     before = list(before)
     mouths = runs(does, *theirs, size=3)
-    own, told, clue = runs(does, size=3), runs(*before, size=3), runs(learns, size=3)
+    own, told, clue = runs(does.replace("自己", "我"), size=3), runs(*before, size=3), runs(learns, size=3)
     spoken = {plain_text(said) for said in _QUOTED.findall("\n".join(before))}
 
     def nothing_new(part: str) -> bool:
@@ -988,7 +988,7 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "",
             return True  # “林舟分头行动？” answers nobody.
         if len(words) < 4 or len(words & clue) >= .4 * len(words):
             return False
-        return len(words & own) >= .7 * len(words) or len(words & told) >= (.6 if len(words) >= 12 else .8) * len(words)
+        return len(words & own) >= .7 * len(words) or len(in_their_words := runs(part.replace("自己", "我"), size=3)) >= 8 and len(in_their_words & own) >= .7 * len(in_their_words) or len(words & told) >= (.6 if len(words) >= 12 else .8) * len(words)
 
     return re.sub(r"\n{2,}", "\n", "".join(part for part in sentences(text) if not nothing_new(part))).strip()
 
@@ -1121,7 +1121,7 @@ def takes_it_back(one: Told, text: str) -> bool:
 
 def nothing_settled(text: str) -> str:
     """Where everybody goes next, and what is worth a look, is for the players to say."""
-    return mended(part for part in sentences(text) if not ((open_part := _unquoted(part)) and (_DECIDED.search(open_part) or re.search("线索|我(?!们)", open_part))))
+    return mended(part for part in sentences(text) if not ((open_part := _unquoted(part)) and (_DECIDED.search(open_part) or re.search("线索|我(?!们)|有人提议|等人提议|没人动身", open_part))))
 
 
 _BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细|检查|翻[开看到出了]|掀[开起]|走[到进近]|凑[近到上]|拿[起出着]|举[起着]|把(?!手[上是已])|将(?![军来近要])|侧[耳身]"

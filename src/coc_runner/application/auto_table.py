@@ -573,6 +573,8 @@ class AutoTableService:
             if ruling.goes_to and words.just_walks(session, source, offered, name, roll):
                 roll = words.NO_ROLL
             roll = words.what_fits(session, source, offered.rolls[name], roll)
+            if words.wants_a_bed(source.text):
+                roll, finds = words.NO_ROLL, ""  # Nobody has to be good at going to sleep.
             if gone := words.not_here(session, source.text):
                 roll = words.NO_ROLL  # There is nobody to talk round, and nothing he could hand over.
                 finds = "" if finds and words.has_to_do_with(offered.clues[finds], *gone) else finds
@@ -605,6 +607,8 @@ class AutoTableService:
         if not any(wanted) and (nobody_knows := words.names_one_of(
                 said, [scene.title for scene in auto_table.shut(session) if scene.title not in offered.ways], here=f"{session.current_scene.title}{session.current_scene.summary}")):
             goes_to, stays = "", f"有人想去{nobody_knows}，可是现在还没有人知道那里在哪、怎么进去。讲眼下缺什么，不说那里是什么样。谁也没有离开。"
+        elif said and not any(wanted) and all(words.wants_a_bed(text) for text in said):
+            goes_to, stays = "", words.NIGHT.format(session.current_scene.title)
         elif goes_to and not any(wanted) and any(words.already_here(text, session.current_scene.title, offered.ways) for text in said):
             goes_to, stays = "", f"大家已经在{session.current_scene.title}了，这一轮就在这里，谁也没有离开。"
         elif goes_to and people and not words.agreed_to_go(said, goes_to) and goes_to not in wanted:
@@ -612,8 +616,6 @@ class AutoTableService:
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
         elif astray := words.led_astray(said, goes_to, offered.ways[goes_to].summary) if goes_to and not any(wanted) else "":
             goes_to, stays = "", f"有人想去{astray}，可是眼下还没有找到去那里的路。编一个具体的缘由来讲，只说缺什么。谁也没有离开。"
-        elif said and not goes_to and all(words.wants_a_bed(text) for text in said):
-            stays = words.NIGHT.format(session.current_scene.title)
         elif off := next(filter(None, (words.off_the_map(text, near) for text in said)), ""):
             goes_to, stays = "", f"有人想{off}，那里不在这个故事里，这一轮走不成。讲是什么把人留住了：天气、末班车，或者这里的人和事。谁也没有离开。"
         everyone = words.all_ai(session)
@@ -714,9 +716,9 @@ class AutoTableService:
 
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
-            if who and not one.learns and "不在" not in text:
-                return ""  # Somebody else has answered in his name, or nobody says that he is not there.
-            return words.meets_them(session, text, ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
+            text = words.meets_them(session, text, ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
+            # Somebody else has answered in his name, or nobody says that he is not there.
+            return "" if who and not one.learns and "不在" not in text else text
         said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays) for one in told}
         if len(session.participants) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
