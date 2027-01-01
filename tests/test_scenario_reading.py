@@ -208,7 +208,7 @@ def test_what_is_found_is_written_for_the_table() -> None:
     assert as_found("三名高分玩家失踪。") == "三名高分玩家失踪。"
     assert as_found("她送来三顶帽子。需判断是否以恶意对待好意。玩家有机会捡到图纸。") == "她送来三顶帽子。"
     assert as_found("铭文很短，一看就懂，。医学。") == "铭文很短，一看就懂。"
-    assert as_found("药水泛着红光，San Check 0/1。喝下去很暖和。") == "喝下去很暖和。" and as_found("他带着猎枪。斗殴技能 80。") == "他带着猎枪。"
+    assert as_found("药水泛着红光，San Check 0/1。喝下去很暖和。") == "药水泛着红光。喝下去很暖和。" and as_found("他带着猎枪。斗殴技能 80。") == "他带着猎枪。"
 
 
 def test_who_somebody_really_is_stays_with_the_keeper() -> None:
