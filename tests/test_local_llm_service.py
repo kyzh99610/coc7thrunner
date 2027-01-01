@@ -7,6 +7,7 @@ from uuid import uuid4
 from unittest.mock import patch
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.local_llm_service import (
@@ -451,3 +452,11 @@ def test_create_app_builds_llamacpp_local_llm_service_without_promoting_it_to_ol
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
 
+
+@pytest.mark.parametrize(("error", "again"), [("prediction aborted, token repeat limit reached", True), ("out of memory", False)])
+def test_a_model_caught_in_one_word_may_be_asked_again(monkeypatch: pytest.MonkeyPatch, error: str, again: bool) -> None:
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: _HTTPXErrorResponse(status_code=500, payload={"error": error}))
+    service = LocalLLMService(OllamaLocalLLMProvider(base_url="http://127.0.0.1:11434", model="any"), enabled=True)
+    result = service.generate_assistant(_draft_request())
+    assert result.status == "unavailable" and result.unusable is again
+    assert ("再试一次" in str(result.error_message)) is again

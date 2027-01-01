@@ -143,6 +143,9 @@ class LocalLLMProvider(Protocol):
     ) -> str: ...
 
 
+_STUCK = "模型卡在同一个词上，没有写完。再试一次就好。"
+
+
 class OpenAICompatibleLocalLLMProvider:
     def __init__(
         self,
@@ -436,7 +439,8 @@ class LocalLLMService:
             return LocalLLMAssistantResult(
                 status="unavailable",
                 error_message=self._error_message(exc),
-                unusable=isinstance(exc, ValueError),  # It answered, with nothing in it.
+                # It answered, with nothing in it, or it got caught in one word and Ollama cut it off.
+                unusable=isinstance(exc, ValueError) or self._error_message(exc) == _STUCK,
                 provider_name=getattr(self.provider, "provider_name", None),
                 model=getattr(self.provider, "model", None),
                 **result_base,
@@ -508,6 +512,8 @@ class LocalLLMService:
                 error_message = " ".join(error_value.split())
             if error_message:
                 lowered = error_message.lower()
+                if "repeat limit" in lowered:
+                    return _STUCK
                 if "model" in lowered and "not found" in lowered:
                     return f"找不到这个模型：{error_message}"
                 return f"模型服务出错：{error_message}"
