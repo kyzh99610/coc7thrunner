@@ -296,6 +296,7 @@ def test_other_programs_reach_it_over_http(client) -> None:
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     assert client.get("/mcp").status_code == 405 and client.post("/mcp/nobody", json=request("ping")).status_code == 404
     assert client.post("/mcp", content=b"{").status_code == 400 and client.post("/mcp", content=b" " * 300_000).status_code == 413
+    assert client.post("/mcp", content=b"[" * 150_000).status_code == 400
 
 
 @pytest.mark.parametrize(("host", "origin", "status"), [

@@ -24,7 +24,7 @@ async def call(request: Request, seat: str = "") -> Response:
             return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Too long"}}, status_code=413)
     try:
         message = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
     answer = reply(message, seat=seat, headers=request.headers)
     return Response(status_code=answer.status) if answer.body is None else JSONResponse(answer.body, status_code=answer.status)

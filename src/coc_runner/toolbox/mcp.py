@@ -143,7 +143,7 @@ def serve_lines(heard: BinaryIO, says: BinaryIO, *, seat: str = "") -> None:
             continue
         try:
             answer = reply(json.loads(line), seat=seat).body if len(line) <= LONGEST_MESSAGE else None
-        except ValueError:
+        except (ValueError, RecursionError):
             answer = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         if answer is not None:
             says.write(json.dumps(answer, ensure_ascii=False).encode("utf-8") + b"\n")
