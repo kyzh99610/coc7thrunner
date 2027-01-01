@@ -598,13 +598,13 @@ class AutoTableService:
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
         said = ["" if called[source.actor_id] in offered.claims else words.own_way(source.text) for source in people]  # Being told that it is not so, nobody has agreed to go.
-        wanted = [words.where_to([text], offered.ways) or words.works_on(text, offered.ways) for text in said]
+        wanted = [words.where_to([text], offered.ways) or words.works_on(text, offered.ways) or words.shop_for(text, offered.ways, here=session.current_scene.summary) for text in said]
         if wanted and all(wanted) and len(set(wanted)) == 1 or goes_to and any(wanted) and goes_to not in wanted:
             goes_to = next(filter(None, wanted))
         near = [f"{scene.title}{scene.summary}" for scene in [session.current_scene, *offered.ways.values()]]
         if nobody_knows := words.names_one_of(said, [scene.title for scene in auto_table.shut(session) if scene.title not in offered.ways]):
             goes_to, stays = "", f"有人想去{nobody_knows}，可是现在还没有人知道那里在哪、怎么进去。讲眼下缺什么，不说那里是什么样。谁也没有离开。"
-        elif goes_to and people and not words.agreed_to_go(said, goes_to):
+        elif goes_to and people and not words.agreed_to_go(said, goes_to) and goes_to not in wanted:
             # An AI player may propose it. Nobody is dragged along.
             goes_to, stays = "", f"有人提议去{goes_to}，还没有都答应。这一轮大家都留在这里，没有人离开。"
         elif astray := words.led_astray(said, goes_to, offered.ways[goes_to].summary) if goes_to and not any(wanted) else "":
@@ -627,7 +627,7 @@ class AutoTableService:
         if decision:
             goes_to = ""
         other_way = goes_to != ruling.goes_to or decision != ruling.decision  # What was written does not lead there.
-        told = {} if stays or other_way or any(words.split_up(source.text) for source in people) or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
+        told = {} if stays or other_way or any(words.not_here(session, source.text) for source in honest) or any(words.split_up(source.text) for source in people) or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
         return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "decision": decision, "results": told, "claims": dict(offered.claims),
                                          "together": words.TOGETHER.format(goes_to) if goes_to and any(words.split_up(source.text) for source in people) else "",
                                          "enters": ruling.enters if ruling.enters in offered.entering else words.asked_for(said, offered.entering.values()),
@@ -693,20 +693,31 @@ class AutoTableService:
             return
         audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to
         # Not what the players said themselves: a good guess at a secret is neither confirmed nor denied.
-        allowed = [*(one.learns for one in told), *(clue.title for clue, _, passed in finds.values() if passed is not False)]
+        allowed = [ruling.decision, *(one.learns for one in told), *(clue.title for clue, _, passed in finds.values() if passed is not False)]
         facts = [*allowed, *(source.text for source in sources), *before, *words.known_facts(session)]
 
-        has = "\n".join([*allowed, *(fact for source in sources for fact in words.on_file(session, source)[0])])
+        # Whoever is talked out of a key does hand it over.
+        won = [one.action.text for one in told if one.roll and not one.missed and words.leans_on_somebody(one.action.text)]
+        has = "\n".join([*allowed, *won, *(fact for source in sources for fact in words.on_file(session, source)[0])])
 
         def safe(text: str) -> str:
             return words.alive(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts)
-        said = {one.name: words.cut(safe(texts.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text)) for one in told}
-        if len(sources) > 1:
+        gone = {one.name: words.missing_here(session, one.action.text, ruling.goes_to) for one in told}
+
+        def kept(one: words.Told) -> str:
+            text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
+            if who and who in text and "“" in text and "不在" not in text:
+                return ""  # Somebody else has answered in his name.
+            return text if ruling.goes_to else words.stays_put(session, text)
+        said = {one.name: words.cut(kept(one), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.listener(session, one.action.text), gone=gone[one.name][1]) for one in told}
+        if len(session.participants) > 1:
             said = {name: words.by_name(text, name) for name, text in said.items()}
         said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
         after = words.fresh(words.whole(after), does="".join(one.action.text for one in told), before=[*before, *said.values()])
+        if len(session.participants) > 1:
+            after = words.to_all(after)
         if not ruling.goes_to and not ruling.decision:
-            after = words.nothing_settled(after)
+            after = words.stays_put(session, words.nothing_settled(after))
         after = words.cut(safe(after), 200)
         self._publish(session, sources, ruling, told=said, after=after, finds=finds)
         self._rulings.pop(session_id, None)

@@ -465,7 +465,7 @@ def offers(
 ) -> Offers:
     called, done = names(session), set(rolled)
     actors = {source.actor_id for source in sources}
-    clues = {lead.clue.title: lead.clue for lead in auto_table.unseen(session) if actors & set(lead.here)}
+    clues = {lead.clue.title: lead.clue for lead in auto_table.within_reach(session, "".join(source.text for source in sources)) if actors & set(lead.here)}
     claims = empty_claims(session, sources)
     honest = "".join(source.text for source in sources if called[source.actor_id] not in claims)
     return Offers(
@@ -528,7 +528,7 @@ def telling_context(
         "recently": told_lately(session, sources, 5),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
                      "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
-                     **({"not_here": where_to_find(session, *gone)} if one.name not in hears and (gone := not_here(session, one.action.text)) else {})} for one in told],
+                     **({"not_here": gone} if one.name not in hears and (gone := missing_here(session, one.action.text, then.get("goes_to", ""))[1]) else {})} for one in told],
         **_settled(session), **({"then": dict(then)} if then else {}),
     }
     return context, _object({"results": _object({one.name: {"type": "string"} for one in told}), "after": {"type": "string"}})
@@ -590,14 +590,27 @@ _SPLITS = re.compile("分头|兵分[两二三]路|分开(?:走|行动|查|找)")
 _YOU_GO = re.compile("(?:让|要不)?[你您](?:们)?(?:俩|几个)?(?:就|先|也)*(?:去|到|上|回)(?!过)[^，。！？；“”]{2,14}[，。！？；]?")
 
 
+_THEY_STAY = re.compile("(?:让|叫|请|留)(?!我)[^，。！？；“”]{1,10}?(?:留在?|待在|等在|等着|守[着在]|盯[着住]|看[着住])[^，。！？；“”]{0,12}[，。；]?")
+
+
 def own_way(text: str) -> str:
     """“You take the hospital, I'll take the bookshop”: where the one who speaks is going."""
-    rest = _YOU_GO.sub("", text)
-    return rest if rest != text and re.search("我(?:们)?(?:自己|就|先)*(?:去|到|上|回)", rest) else text
+    rest = _THEY_STAY.sub("", _YOU_GO.sub("", text))
+    return rest if rest != text and re.search("我(?:们)?(?:自己|一个人|则|就|先)*(?:去|到|上|回)", rest) else text
 
 
 def split_up(text: str) -> bool:
-    return bool(_SPLITS.search(text)) or own_way(text) != text
+    return bool(_SPLITS.search(text)) or bool(_YOU_GO.search(text)) and own_way(text) != text
+
+
+def shop_for(text: str, ways: Mapping[str, ScenarioScene], *, here: str) -> str:
+    """“First some salt and candles” is a walk to the shop, if there is one shop that has them."""
+    found = re.search("(?<![不没别])买(?!通|账|单)[点些几]?([^，。！？；“”]{1,14})", _from_here_on(_unquoted(text)))
+    wares = [one for one in re.split("[和跟与、及]|[一两几三][包盒根把瓶袋个张]", found[1]) if one] if found else []
+    if not wares or any(one in here for one in wares):
+        return ""
+    shops = [title for title, scene in ways.items() if re.search("铺|店(?!长)|市场|集市|超市|商", title) and any(one in scene.summary for one in wares)]
+    return shops[0] if len(shops) == 1 else ""
 
 
 AT_A_COST = "{}这一下没做好，可人还是到了{}：写出代价，被人看见、弄出了声响或者耽误了工夫，别写他被拦住。"
@@ -638,7 +651,7 @@ def where_to(said: Sequence[str], ways: Iterable[str]) -> str:
     return best[0] if len(best) == 1 else ""
 
 
-_ANYBODY_FINDS = re.compile("墓地|公墓|墓园|坟场|医院|诊所|警察局|警局|警署|派出所|图书馆|档案馆|报社|教堂|学校|大学|码头|港口|车站|旅馆|旅店|酒店|宾馆|餐厅|饭店|酒吧|商店|药店|市场|邮局|银行|公园|博物馆|法院|市政厅")
+_ANYBODY_FINDS = re.compile("墓地|公墓|墓园|坟场|医院|诊所|警察局|警局|警署|派出所|图书馆|档案馆|报社|教堂|学校|大学|码头|港口|车站|旅馆|旅店|酒店|宾馆|餐厅|饭店|酒吧|酒馆|咖啡馆|书店|剧院|戏院|电影院|杂货铺|商店|药店|市场|邮局|银行|公园|博物馆|法院|市政厅")
 
 
 def _bound_for(said: Iterable[str]) -> list[str]:
@@ -665,7 +678,7 @@ def just_walks(session: SessionState, source: AuthoritativeAction, offered: Offe
 _PERSUADES = ("skill:恐吓", "skill:话术", "skill:说服", "skill:取悦", "skill:魅惑")
 
 
-_TRADES = re.compile("[院校馆社所局镇村族船队警店会]长|姐姐|妹妹|哥哥|弟弟|母亲|父亲|警察|巡查|婆婆|爷爷|奶奶|老板娘?|店主|掌柜|医生|大夫|护士|神父|牧师|修女|管家|司机|警[察官探]|房东|服务员|酒保|教授|老师|守卫|门卫")
+_TRADES = re.compile("[院校馆社所局镇村族船队警店会]长|姐姐|妹妹|哥哥|弟弟|母亲|父亲|警察|巡查|婆婆|爷爷|奶奶|老板娘?|店主|掌柜|医生|大夫|护士|神父|牧师|修女|管家|司机|警[察官探]|保镖|侦探|记者|秘书|经理|园丁|厨[师子]|护工|保安|灵媒|房东|服务员|酒保|教授|老师|守卫|门卫")
 
 
 def called_by(npc: Any, text: str) -> str:
@@ -716,6 +729,25 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
     return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
 
 
+def missing_here(session: SessionState, text: str, goes_to: str = "") -> tuple[str, str]:
+    """What the one they turn to is called, and where he is, unless that is where they are going."""
+    gone = not_here(session, text)
+    where = where_to_find(session, *gone) if gone else ""
+    return (gone[1], where) if gone and not (goes_to and where.endswith(f"在{goes_to}")) else ("", "")
+
+
+def stays_put(session: SessionState, text: str) -> str:
+    """“He hurries off to the shop”, when nobody has gone anywhere: the next round begins right here."""
+    here = session.current_scene
+    others = {word for scene in session.scenario.scenes if scene.scene_id != here.scene_id for word in (scene.title, *_ANYBODY_FINDS.findall(scene.title))
+              if word not in f"{here.title}{here.summary}"}
+    if not others:
+        return text
+    arrives = re.compile(f"(?:走到|来到|到了|转身去|赶到|走进|回到|跑到|赶往|前往|去了|[跟随]着[^，。“”]{{1,6}}[来去到])[^，。“”]{{0,6}}(?:{'|'.join(map(re.escape, others))})")
+    return mended(part for part in sentences(text) if not ((found := arrives.search(open_part := _unquoted(part)))
+                  and not re.search("想|要|打算|准备|提议|商量|[没不别]|等|再|能", re.split("[，。]", open_part[:found.start()])[-1])))
+
+
 def has_to_do_with(clue: ScenarioClue, npc: ScenarioNPC, called: str) -> bool:
     return any(word in text for word in (_short_name(npc.name), called) for text in (clue.text, *clue.alternate_paths))
 
@@ -723,7 +755,7 @@ def has_to_do_with(clue: ScenarioClue, npc: ScenarioNPC, called: str) -> bool:
 def asked_for(said: Iterable[str], waiting: Iterable[ScenarioNPC]) -> str:
     """Somebody the players speak to who is about, and has not been introduced yet."""
     waiting = list(waiting)
-    return next((npc.name for text in said for npc in waiting if (word := re.escape(called_by(npc, text))) and re.search(f"(?:问|找|喊|叫|跟|对)(?:了|着)?{word}|^{word}[，,：:]", text)), "")
+    return next((npc.name for text in said for npc in waiting if (word := re.escape(called_by(npc, text))) and re.search(f"(?:问|找|喊|叫|跟|对|向|给|骗|诈|唬|吓唬?|威胁|劝|求)(?:了|着)?{word}|^{word}[，,：:]", text)), "")
 
 
 def where_to_find(session: SessionState, npc: ScenarioNPC, called: str) -> str:
@@ -748,7 +780,7 @@ def what_fits(session: SessionState, source: AuthoritativeAction, choices: Mappi
     if not choices:
         return roll
     fitting = [label for key in suggested_checks(source.text, scores(session, source.actor_id)) for label, one in choices.items() if one == key]
-    if roll == NO_ROLL and leans_on_somebody(source.text) and listener(session, source.text):
+    if roll == NO_ROLL and leans_on_somebody(source.text) and (listener(session, source.text) or asked_for([source.text], auto_table.may_enter(session))):
         return next((label for label in [*fitting, *choices] if choices[label] in _PERSUADES), roll)
     if fitting and (roll == NO_ROLL and lays_hands_on(source.text) or roll != NO_ROLL and roll not in fitting and choices[roll].startswith("attribute:") and choices[roll] != "attribute:luck"):
         return fitting[0]
@@ -792,9 +824,11 @@ def guess_ruling(session: SessionState, sources: Sequence[AuthoritativeAction], 
 NO_ANSWER = ("{}看着{}，一时没有接话。", "{}把{}的话听完，只摇了摇头。", "{}没有马上回答{}，手上的事倒是停了下来。")
 
 
-def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "") -> str:
+def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", gone: str = "") -> str:
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
+    if gone:
+        return f"{one.name}四下看了看，{gone}。"
     if one.roll and lays_hands_on(one.action.text):
         return f"{one.name}这一下没有得手。" if one.missed else f"{one.name}得手了，对方一时动弹不得。"
     talks = hears and not lays_hands_on(one.action.text) and (_ASKED.search(one.action.text) or leans_on_somebody(one.action.text))
@@ -974,8 +1008,13 @@ _BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细
 def by_name(text: str, name: str) -> str:
     """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”."""
     text = re.sub(r"^[你我他她](?!们)", name, text)
+    text = re.sub("“[^”]*”?|你(?!们)", lambda found: name if found[0] == "你" else found[0], text)
     text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}", r"\1", text)
     return f"{name}{text}" if _BUSY.match(text) else text
+
+
+def to_all(text: str) -> str:
+    return re.sub("“[^”]*”?|你(?!们)", lambda found: "你们" if found[0] == "你" else found[0], text)
 
 
 def together(lines: Sequence[str], who: Iterable[str]) -> list[str]:
@@ -1008,6 +1047,9 @@ def mended(parts: Iterable[str]) -> str:
     return "\n".join(filter(None, (_finished(line.strip()) for line in "".join(parts).split("\n"))))
 
 
+_CONFESSES = re.compile("承认了?(?:这)?一切|(?:全都?|一五一十)[^，。]{0,4}(?:招|承认|交代|说了出来)|我就是(?:真?凶|幕后|那个人)|(?:人)?是我(?:干|杀|做|害)的|(?:摘下|扯下|撕下|卸下)了?[^，。]{0,6}(?:面具|伪装)|(?:我是|也是|就是)[^，。]{1,10}，?(?:也是|就是)[^，。]{2,10}[！!]")
+
+
 def withhold(session: SessionState, audience: Sequence[str], text: str, *, allowed: Iterable[str]) -> str:
     """Drop every sentence that gives away what these players have not earned. Nobody reads this text before they do."""
     known = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in audience)]
@@ -1019,5 +1061,14 @@ def withhold(session: SessionState, audience: Sequence[str], text: str, *, allow
     secret = runs(*(clue.text for clue in hidden), *(note for npc in session.scenario.npcs for note in npc.keeper_notes),
                   *(note for scene in session.scenario.scenes for note in scene.keeper_notes), size=_TELLTALE) - fair
     open_words = plain_text("".join(allowed))
+    confessed = "".join([*allowed, *(clue.text for clue in known)])  # Called a murderer to his face, nobody takes off the mask for one good roll.
     titles = [title for clue in hidden if len(title := plain_text(clue.title)) >= 4 and title not in open_words]
-    return mended([part for part in sentences(without_slips(text)) if not (runs(part, size=_TELLTALE) & secret or any(title in plain_text(part) for title in titles))])
+
+    def tells(part: str) -> bool:
+        return bool(runs(part, size=_TELLTALE) & secret) or bool(_CONFESSES.search(part)) and not _CONFESSES.search(confessed) or any(title in plain_text(part) for title in titles)
+    kept: list[str] = []
+    gone = False
+    for part in sentences(without_slips(text)):
+        gone = tells(part) or gone and bool(re.fullmatch("[^，。“”]{0,8}[说道喊吼][道着]?。", part.strip()))  # What was said has gone, and so does “he says”.
+        kept += [] if gone else [part]
+    return mended(kept)

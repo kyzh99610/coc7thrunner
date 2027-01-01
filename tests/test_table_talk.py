@@ -275,6 +275,60 @@ def test_an_enemy_does_not_come_along_for_the_asking(app) -> None:
     assert words.company(now, [f"我把{name}的手绑上。我把{name}押去警局。"]) == [runtime.npc_id]
 
 
+def test_leaving_somebody_behind_is_no_reason_to_stay() -> None:
+    text = "我让老陈留在饭店盯着博士，我自己去杂货铺"
+    assert words.where_to([words.own_way(text)], ["杂货铺", "后山"]) == "杂货铺" and words.agreed_to_go([words.own_way(text)], "杂货铺")
+    assert not words.split_up(text) and words.split_up("你去外面望风，我去仓库")
+
+
+def test_shopping_is_done_in_the_shop(app) -> None:
+    table = Two(app, module="last_goodnight")
+    scene = table.now.scenario.scenes[0]
+    shop, inn = scene.model_copy(update={"title": "杂货铺", "summary": "货架上有盐、火柴和蜡烛。"}), scene.model_copy(update={"title": "旅馆", "summary": "大厅里点着蜡烛。"})
+    ways = {one.title: one for one in (shop, inn)}
+    for text, way in (("先买盐和蜡烛", "杂货铺"), ("我去买点火柴", "杂货铺"), ("我买一辆车", ""), ("我不买盐了", ""), ("我收买看守", "")):
+        assert words.shop_for(text, ways, here="空荡荡的站台。") == way, text
+    assert not words.shop_for("我买一包盐", ways, here="柜台上摆着盐。")
+
+
+def test_nobody_has_gone_anywhere_until_the_table_goes(app) -> None:
+    table = Two(app, module="last_goodnight")
+    now = table.now
+    way = auto_table.exits(now)[0]
+    assert words.stays_put(now, f"林舟转身去{way.title}，脚步匆匆。风很冷。") == "风很冷。"
+    for fine in (f"林舟想去{way.title}看看。", f"老板说：“他去了{way.title}。”", f"去{way.title}的路上全是雪。"):
+        assert words.stays_put(now, fine) == fine
+
+
+def test_whoever_is_away_lets_nobody_answer_in_his_name(app) -> None:
+    table = Two(app, module="last_goodnight")
+    table.until_it_waits()
+    now = table.now
+    away = next(npc for npc in now.scenario.npcs if npc.npc_id in now.canonical_state.npc_runtime)
+    runtime, way = now.canonical_state.npc_runtime[away.npc_id], auto_table.exits(now)[0]
+    runtime.present_in_scene, runtime.active_scene_id = True, way.scene_id
+    table.auto._save(now, "test")
+    table.model.says = lambda key, context: f"{away.name}摇摇头：“我什么也不知道。”" if key == "林舟" else "窗外很安静。"
+    table.seat(0).press("/action", action_text=f"我问{away.name}昨晚谁来过。")
+    table.seat(1).press("/action", action_text="我看看窗外。")
+    table.until_it_waits()
+    said = "".join(event.text for event in table.now.timeline if event.actor_type == ActorType.KEEPER)
+    assert f"{away.name}不在这里，多半在{way.title}" in said and "我什么也不知道" not in said
+
+
+def test_one_good_roll_is_no_confession(app) -> None:
+    table = Two(app)
+    now, everybody = table.now, table.people
+    for told in ("他猛地扯下面具，露出一张苍老的脸。", "他狂笑着承认了这一切。", "“是我干的。”他说。"):
+        assert words.withhold(now, everybody, f"灯晃了晃。{told}", allowed=[]) == "灯晃了晃。", told
+        assert told in words.withhold(now, everybody, told, allowed=[told])
+
+
+def test_several_people_are_told_by_name_who_sees_what() -> None:
+    assert words.by_name("窗外有人影，你看见他招手：“你来。”", "江宁") == "窗外有人影，江宁看见他招手：“你来。”"
+    assert words.to_all("雨声盖住了你的脚步，你们互相看了看。") == "雨声盖住了你们的脚步，你们互相看了看。"
+
+
 def test_lighting_the_lighthouse_takes_going_there_first() -> None:
     for text, way in (("我把灯塔点着", "灯塔"), ("我搜一下仓库", "仓库"), ("我看看灯塔为什么不亮", ""), ("我把灯点着", ""), ("我说：“把灯塔点着！”", "")):
         assert words.works_on(text, ["灯塔", "仓库"]) == way, text

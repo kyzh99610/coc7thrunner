@@ -27,6 +27,7 @@ from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, Se
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.main import create_app
 from tests.table import Seat
+from tests.test_original_scenario_authoring import create
 
 NAMES = ("林舟", "江宁", "周叙", "沈宜")
 _LINES = ("我凑近看那张票，对着灯照一照背面。", "我问值班的人今晚有谁来过，话说得慢一点。", "我沿着墙根走一圈，听听哪里有回声。",
@@ -67,6 +68,18 @@ class StandIn:
 def app(tmp_path) -> Iterator[TestClient]:
     with TestClient(create_app(Settings(db_url=f"sqlite:///{(tmp_path / 'auto.db').as_posix()}"))) as client:
         yield client
+
+
+def test_what_lies_in_the_warehouse_is_not_found_in_the_waiting_room(app) -> None:
+    session = _saved(app, create(app))
+    first, clue = session.current_scene.scene_id, session.scenario.clues[0]
+    assert [lead.clue for lead in auto_table.unseen(session) if lead.here] == [clue] and not auto_table.within_reach(session)
+    assert not auto_table.within_reach(session, "我看看窗外的雨。")
+    assert [lead.clue for lead in auto_table.within_reach(session, "我向值班员询问那封信。")] == [clue]
+    warehouse = auto_table.best_way_on(session)
+    assert warehouse and warehouse.scene_id != first and warehouse.title == "邮政仓库"
+    session.canonical_state.scene_runtime[warehouse.scene_id].entry_count = 1
+    assert [lead.clue for lead in auto_table.within_reach(session)] == [clue]  # They have been there. Now it may turn up here as well.
 
 
 def _open_table(client: TestClient, template: str, players: int, **answers: Any) -> tuple[Seat, str]:

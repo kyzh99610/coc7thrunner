@@ -77,6 +77,7 @@ def test_nobody_hands_over_a_key_the_story_knows_nothing_of() -> None:
     told = "秦老板手忙脚乱地交出钥匙，眼神却不敢往储物间看。"
     assert without_gifts(told, has="手电筒") == "秦老板眼神却不敢往储物间看。" and without_gifts(told, has="抽屉里的铜钥匙") == told
     assert without_gifts("老板交出了钥匙。", has="") == "" and without_gifts("老板说：“把钥匙给我！”", has="") == "老板说：“把钥匙给我！”"
+    assert without_gifts("保镖转身去图书室取来了玻璃柜钥匙。", has="") == "保镖转身去图书室。" and without_gifts("保镖取来了玻璃柜钥匙。", has="让他去拿玻璃柜的钥匙")
     assert without_gifts("张嫂把热茶递给林舟。", has="") == "张嫂把热茶递给林舟。"
 
 

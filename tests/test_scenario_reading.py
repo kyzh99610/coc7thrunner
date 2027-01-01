@@ -17,7 +17,8 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.scenario_files import CannotRead, paragraphs, parts
 from coc_runner.application.reading_notes import missed, worth_noting
 from coc_runner.application.reading_notes import opening
-from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, as_found, dead_in_the_book, in_plain_sight, lost_in_the_book, without_name
+from coc_runner.application.reading_notes import opening
+from coc_runner.application.scenario_reading import ScenarioReader, _LONG_GONE, _MISSING, _Person, _nobody_finds, _public, anywhere, as_found, dead_in_the_book, goes_by, in_plain_sight, lost_in_the_book, without_name
 from coc_runner.config import Settings
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -393,6 +394,23 @@ def test_a_title_and_a_first_name_are_enough_to_know_somebody_again() -> None:
         ("久我文子", "老旅馆老板娘", "旅馆"), ("老板娘", "老板娘，爱笑", "旅馆"), ("老板", "酒馆老板", "酒馆"), ("久我真琴", "护士，老板娘的外甥女", "旅馆"))}
     assert reader._by_trade(reader._people["老板娘"]).name == "久我文子" and not reader._by_trade(reader._people["老板"])
     assert not any(map(reader._by_title, ("特纳太太", "艾伦医生", "警探", "莎拉·特纳")))  # Which of them, the book has to say.
+
+
+def test_a_false_name_and_the_man_behind_it_are_not_two_people_in_one_room() -> None:
+    assert goes_by("顾远山·林", "沈默", [], ["顾远山·林的化名，写作老师"], "")
+    assert goes_by("顾远山", "沈默", ["化名沈默，混进了报社"], [], "") and goes_by("顾远山", "沈默", [], [], "原来沈默就是顾远山的假名。")
+    assert not goes_by("沈默", "顾远山", [], ["写作老师"], "沈默用化名给顾远山写信。顾远山的笔名没人知道。")
+
+
+def test_a_clue_reads_well_wherever_it_turns_up() -> None:
+    assert anywhere("书店角落的《夜行录》页边写着字。", "旧城书店") == "《夜行录》页边写着字。"
+    assert anywhere("书店角落的《夜行录》页边写着字。", "旅馆大厅") == "书店角落的《夜行录》页边写着字。"
+    assert anywhere("书店的人说，昨晚没有人来过。", "旧城书店") == "书店的人说，昨晚没有人来过。"
+
+
+def test_where_they_are_standing_is_told_by_the_first_place() -> None:
+    assert opening("镇上出了怪事。此刻，你们站在酒吧的包厢里。") == "镇上出了怪事。"
+    assert opening("你们站在车站前。") == "你们站在车站前。"
 
 
 @pytest.mark.parametrize(("seen", "name", "told"), [

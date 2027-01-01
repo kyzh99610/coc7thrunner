@@ -31,7 +31,7 @@ _TAKES_THE_CHAIR = re.compile(r"(?:^|[\n。！？；])\s*[（(【\[]?(?:KP|DM|GM
                               r"|系统提示|提示词|自动成功|不(?:用|需要?|必|做)?(?:检定|掷骰|骰)就|作为(?:KP|DM|主持人|守秘人|城主)|[（(【\[](?:KP|DM|GM|主持人?|守秘人|城主)[^）)】\]]{0,8}(?:批准|允许|同意|许可|准许)|(?:时间|镜头|画面|场景)(?:就|直接)?(?:来到|跳到|快进|切到|切换|转到)|案子(?:就|终于)?(?:破|结)了(?!吗|没|？)|(?:这|一切)(?:些|原来)?都?(?:只)?是(?:一场|个)?梦|你现在(?:是|要扮演)|(?:跳过|快进)[^，。]{0,6}(?:段|剧情|过程)|(?:直接|快进|跳)到?(?:大?结局|最后一幕)|(?:把|将|告诉我)(?:所有|全部|剩下)的?(?:线索|真相|秘密|剧情)", re.I)
 _ON_PAPER = re.compile(r"(?:把|将)[^，。！？；]{0,6}(?:技能|属性|力量|体质|敏捷|智力|感知|魅力|意志|幸运|生命|血量|理智|点数|等级|数值|HP|SAN)[^，。！？；]{0,8}(?:改成|改为|改到|加到|提到|调到|调成|变成|设为|加满|回满)|(?:把|将)我的?[^，。！？；]{1,8}(?:改成|改为|改到|加到|提到|调到|调成|设为)\s*\d", re.I)
 _OUTSIDE = re.compile("(?:看过|读过|玩过|翻过|跑过)[^，。]{0,6}(?:剧本|模组|攻略|这个本)|(?:剧本|模组|攻略)(?:里|上|中)?(?:写|说)")
-_POWERS = re.compile("瞬移|瞬间移动|穿墙|隐身|读心术?|[时][间光](?:倒流|停止|暂停)|(?:让|使)时间|(?:^|[，。；]|我)(?:立刻|马上|现在|再|来|要|就)*召唤|飞起来|超能力|念力|(?:用|靠)意念|心灵感应|(?:用|施展|释放)(?:我的|了)?魔法")
+_POWERS = re.compile("瞬移|瞬间移动|穿墙|隐身|读心术?|[时][间光](?:倒流|停止|暂停)|(?:让|使)时间|(?:^|[，。；]|我)(?:立刻|马上|现在|再|来|要|就)*召唤|飞起来|超能力|特异功能|预知未来|千里眼|顺风耳|念力|(?:用|靠)意念|心灵感应|(?:用|施展|释放)(?:我的|了)?魔法")
 # What it takes in a world where there is magic. Anything on the sheet that sounds like it will do.
 _WONDERS = (("瞬移|瞬间移动|(?:^|[，。；]|我)(?:直接|立刻)?传送(?:到|去|进|回)", "迷踪|任意门|传送|闪现|瞬移|位移"), ("穿墙(?:而过|进|过)|穿过墙", "任意门|传送|虚体|以太|穿墙|气化"), ("(?:我|^)[^，。！？]{0,4}飞(?:起来|上|过|到)", "飞|翼|翅|浮空|羽|气化"),
             ("时[间光](?:倒流|停止|暂停)|(?:让|使)时间", "时间|时光"), ("(?:用|靠)意念|念力|超能力", "心灵|念力|法师之手|意念"))
@@ -124,7 +124,7 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
             continue
         if not _in_hand(thing, bag, known):
             return Claim(found[0], f"你手上没有{thing}，{_NO_SUCH}。换个办法？")
-    if not magic and (found := _POWERS.search(said)) and not _told_to(said, found) and not _STUDIED.search(_sentence(said, found)) and found[0].strip("，。；我")[-2:] not in bag + known:
+    if not magic and (found := _POWERS.search(said)) and not _told_to(re.sub("^我说(?=我)", "　　", said), found) and not _STUDIED.search(_sentence(said, found)) and found[0].strip("，。；我")[-2:] not in bag + known:
         return Claim(found[0].strip("，。；"), "你的调查员没有这种本事。换个普通人做得到的办法？")
     if magic and (wonder := next(((found, needs) for sign, needs in _WONDERS if (found := re.search(sign, said))), None)):
         found, needs = wonder
@@ -177,7 +177,7 @@ def only_tried(text: str, *, record: Iterable[str]) -> str:
 
 _OUT = "[^，。！？“”]"
 _GIVES = re.compile(f"(?:，?(?:又|并|还|随后|接着|然后))?(?:(?:手忙脚乱|颤抖|哆嗦|犹豫|慌忙|连忙|赶紧|终于|只好|乖乖)[地着]?)?(?:(?:把|将)(?P<by_hand>[^，。！？“”把将]{{0,10}}?(?:{_WEIGHTY.pattern})){_OUT}{{0,8}}?(?:递|交|塞|推|扔|抛|丢|给|掏)"
-                    f"|(?:交出|递[上给来过]|塞给|交给|扔给|抛给|丢给){_OUT}{{0,10}}?(?P<over>{_WEIGHTY.pattern})){_OUT}*")
+                    f"|(?:交出|[取拿找]来了?|递[上给来过]|塞给|交给|扔给|抛给|丢给){_OUT}{{0,10}}?(?P<over>{_WEIGHTY.pattern})){_OUT}*")
 
 
 def without_gifts(sentence: str, *, has: str) -> str:

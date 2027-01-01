@@ -93,9 +93,15 @@ def first_look(seen: Sequence[str]) -> str:
 _LATER_ON = re.compile("并非|核心任务|真相|[你]们可(?!以)|调查员可(?!以)|\\d+ ?月 ?\\d+ ?日[^，。]{0,4}\\d+[:：]\\d+|如果|若(?!干)|否则|最终|随后[会将]|[会将]在?随后|密室|隐[蔽藏]|[暗密]门|暗道|暗格|解密|破译|阅读[^，。]{0,20}后")
 
 
+_ALREADY_THERE = re.compile("^(?:此刻|现在|眼下|这时)?[，,]?你们(?:此刻|现在|正|已经?)*(?:站在|坐在|身处|来到了?|走进|抵达)")
+
+
 def opening(text: str) -> str:
-    """What is read out at the start, without what happens if they say no, and without the cellar they have yet to find."""
-    return "".join(part for part in re.findall("[^。！？]+[。！？”」]*", text) if not _LATER_ON.search(part)).strip()
+    """What is read out at the start, without what happens if they say no, and without the cellar they have yet to find.
+
+    Where they are standing is told by the first place, and the two do not always agree."""
+    parts = [part for part in re.findall("[^。！？]+[。！？”」]*", text) if not _LATER_ON.search(part)]
+    return "".join([part for part in parts if not _ALREADY_THERE.search(part.strip())] or parts).strip()
 
 
 def worth_noting(text: str) -> list[str]:

@@ -30,14 +30,45 @@ def unseen(session: SessionState) -> list[Lead]:
     return [lead for lead in leads(session) if lead.clue.status in _UNSEEN]
 
 
+_STUCK = 3  # rounds without a find
+
+
+def _still_to_see(session: SessionState) -> dict[str, str]:
+    """Core clues can turn up in a second place, so that nobody misses them for good. But “the note in the bookshop” is not in the villa
+    while nobody has been to the bookshop: every such clue, and the place where it really is."""
+    source = session.scenario.authoring_source
+    if source is None:
+        return {}
+    places = {scene.scene_id.rpartition(".")[2]: scene for scene in session.scenario.scenes}
+    clues = {clue.clue_id.rpartition(".")[2]: clue.clue_id for clue in session.scenario.clues}
+    return {clues[str(one.key)]: first.scene_id for one in source.clues
+            if len(one.source_scene_keys) > 1 and str(one.key) in clues and (first := places.get(str(one.primary_scene))) is not None
+            and not been_in(session, first) and (_open(session, first) or first.entry_policy == "keeper") and first.visibility_scope == VisibilityScope.PUBLIC}
+
+
+def _pairs(text: str) -> set[str]:
+    return {run[at:at + 2] for run in re.findall("[一-龥]+", text) for at in range(len(run) - 1)}
+
+
+def within_reach(session: SessionState, said: str = "") -> list[Lead]:
+    """What can be found where somebody is standing now. ``said``: what they do. Whoever hits on the second way takes it."""
+    here, elsewhere = session.current_scene.scene_id, _still_to_see(session) if rounds_without_a_find(session) < _STUCK else {}
+    ways = {one.key: " ".join(method for scene, method in one.source_pairs if here.endswith(f".scene.{scene}"))
+            for one in (session.scenario.authoring_source.clues if elsewhere and session.scenario.authoring_source else ())}
+
+    def offered(clue: str) -> bool:
+        return elsewhere.get(clue, here) == here or len(_pairs(ways.get(int(clue.rpartition(".")[2]), "")) & _pairs(said)) >= 2
+    return [lead for lead in unseen(session) if lead.here and offered(lead.clue.clue_id)]
+
+
 def _open(session: SessionState, scene: ScenarioScene) -> bool:
     gate = session.canonical_state.scene_gate_runtime.get(scene.scene_id) if session.canonical_state else None
     return gate.status != CanonicalSceneGateStatus.LOCKED if gate else scene.revealed
 
 
 def _hides_something(session: SessionState, scene: ScenarioScene) -> bool:
-    wanted = {lead.clue.clue_id for lead in unseen(session)}
-    return any(clue in wanted for clue in scene.linked_clue_ids)
+    wanted, elsewhere = {lead.clue.clue_id for lead in unseen(session)}, _still_to_see(session)
+    return any(clue in wanted and elsewhere.get(clue, scene.scene_id) == scene.scene_id for clue in scene.linked_clue_ids)
 
 
 def _awaits_a_decision(session: SessionState, scene: ScenarioScene) -> bool:

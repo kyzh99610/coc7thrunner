@@ -6,7 +6,7 @@ draft has to have and how long it may be is decided here. Nothing is played from
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import re
 from typing import Any
 
@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError
 
 from coc_runner.application.auto_table_words import sentences, tidy
 from coc_runner.application.local_llm_service import LocalTurnDraftUnavailable
+from coc_runner.application.npc_voice import runs
 from coc_runner.application.reading_notes import (
     NotedPlace, Notes, Reader, Views, alike, bare, cut_to, find_name, first_look, form, joined, list_of, made_up, missed, opening, pick, same_name, words, worth_noting,
 )
@@ -405,7 +406,7 @@ class ScenarioReader(Reader):
             way = cut_to(one.other_way, 200)
             core = one.important and bool(other and other != scene and way and way != how and one.if_failed.strip())
             helped += core
-            rows.append({"key": key, "title": cut_to(clue.title, 60), "text": cut_to(clue.text, 600), "core_clue_flag": core, "primary_scene": scene, "primary_method": how,
+            rows.append({"key": key, "title": cut_to(clue.title, 60), "text": cut_to(anywhere(clue.text, one.place) if core else clue.text, 600), "core_clue_flag": core, "primary_scene": scene, "primary_method": how,
                          **({"alternate_scene": other, "alternate_method": way, "fail_forward": cut_to(missed(one.if_failed.strip()), 300) or "这里没看出更多，得换个地方打听。"} if core else {})})
         if not rows:
             rows = [{"key": 1, "title": "第一条线索", "text": "（没读出线索，自己写一条。）", "core_clue_flag": False, "primary_scene": 1, "primary_method": "在这里找一找"}]
@@ -431,6 +432,10 @@ class ScenarioReader(Reader):
             seen, hidden = _public(person.looks or person.role)
             seen = without_name(seen, person.name)
             hidden = person.role if person.looks else hidden
+            if mask := next((other.name for other in self._people.values() if other is not person and goes_by(
+                    person.name, other.name, [person.role, *person.wants, *person.wont], [other.role, *other.wants, *other.wont], self._book)), ""):
+                person = replace(person, place="")
+                hidden = joined([f"和{mask}是同一个人，眼下用{mask}这个名字。身份揭开以前，别让他以{person.name}的名字出场。", hidden], 300)
             about = {_DEAD: "故事开始前就死了。", _THING: "不是人。"}.get(person.what, "") or ("一开始不在场，要等他自己出现或者被找到。" if _MISSING.search(f"{person.role}，{person.looks}") or lost_in_the_book(person.name, self._book) else "")
             people.append({"key": len(people) + 1, "name": cut_to(person.name, 40), "role": cut_to(seen, 120) or "剧本里的人", "motive": joined([about, *person.wants[:2], hidden], 300) or "没读出来，自己补一句。",
                            "boundary": joined(person.wont[:2], 300) or "没有特别要瞒的。", # Whatever is no living person does not stand in the door to be introduced. It comes when the Keeper lets it.
@@ -508,6 +513,15 @@ def lost_in_the_book(name: str, book: str) -> bool:
         f"{called}(?:[·•・][^，。；\n]{{1,8}}?)?(?:已经?|突然|神秘|离奇|为什么|怎么|也|就|是[^，。]{{0,6}})*失踪|失踪(?!案|后|前|当|那|了|时)[^，。；！？\n]{{0,8}}{called}", book)) >= 3
 
 
+def goes_by(name: str, other: str, about: Iterable[str], about_other: Iterable[str], book: str) -> bool:
+    """Whether ``other`` is only the name ``name`` goes by. The two of them do not stand in one room."""
+    real, mask = (f"(?:{re.escape(one)}|{re.escape(re.split('[·•・]', one)[0])})" for one in (name, other))
+    false = "(?:化名|假名|假身份|伪装身份|笔名|艺名)"
+    called = f"{false}[为是叫“‘\"：: ]*{mask}"
+    return any(re.search(f"{real}的{false}", note) for note in about_other) or any(re.search(called, note) for note in about) or bool(
+        re.search(f"{mask}[^。；\\n]{{0,8}}是{real}的{false}|{real}[^。；\\n]{{0,8}}{called}", book))
+
+
 _BY_DICE = re.compile(r"(?:如果|若|假如)?(?:调查员们?)?(?:可以?|能够?)?(?:通过|进行|成功)?(?:一次|一个)?(?:成功的)?[\u4e00-\u9fff/／或、]{0,14}?检定(?:成功)?(?:后|的话|时)?[，,]?(?:则|就)?(?:可以?|能够?|会)?(?:得知|发现|听出|看出|知道|注意到|意识到)?[：:，,]?")
 _THEY_SEE = re.compile(r"(?:^|(?<=[，。；]))调查员们?(?:可以?|能够?|会|将)?(?:得知|发现|看到|看见|听到|听见|注意到|了解到|知道|意识到)?(?:了(?=[一几个些两三本张封把件]))?[：:，]?")
 
@@ -548,6 +562,13 @@ def _public(role: str) -> tuple[str, str]:
         seen = [rest for piece in secret if len(rest := piece.rpartition("的")[2]) >= 2 and rest != piece and not _SECRET.search(rest)]
     kept = [piece for number, piece in enumerate(seen) if not number or len("，".join(seen[:number + 1])) <= 40]
     return "，".join(kept), "，".join([*secret, *seen[len(kept):]])
+
+
+def anywhere(text: str, place: str) -> str:
+    """“书店角落的《无名书》页边有笔记” has to read well in the second place it can turn up in, too."""
+    if (found := re.match("(?:在)?([^，。：；《》“”]{2,12}?)的(?=[^，。]{4})", text)) and runs(found[1], size=2) & runs(place, size=2):
+        return text[found.end():]
+    return text
 
 
 def without_name(seen: str, name: str) -> str:
