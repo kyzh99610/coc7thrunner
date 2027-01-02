@@ -20,7 +20,7 @@ from coc_runner.application.check_call import answer_check_call, check_call_bloc
 from coc_runner.application.check_prompt_workflow import pending_check_prompts
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.application.combined_skill_check_workflow import pending_combined_skill_check_prompts
-from coc_runner.application.straight_answers import AMBIENCE, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
+from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, beside_the_point, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer,
 )
@@ -35,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, told_this_round, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -711,9 +711,12 @@ class AutoTableService:
 
         def evasive(texts: Mapping[str, str]) -> list[str]:
             return [name for name, lines in says.items() if texts.get(name) and dodges(texts[name], [*lines, *words.mentioned(session, asked_for[name])])]
+
+        def beside(texts: Mapping[str, str]) -> list[str]:
+            return [one.name for one in told if meant[one.name] and not one.learns and not one.missed and beside_the_point(one.action.text, texts.get(one.name, ""))]
         texts, after, tries = news(ruling), ruling.after, [ruling]
         context, schema = words.telling_context(session, told, then=then) if told else ({}, {})
-        if "along" in then or not all(texts.get(one.name) for one in told) or silent(texts, after) or evasive(texts):
+        if "along" in then or not all(texts.get(one.name) for one in told) or silent(texts, after) or evasive(texts) or beside(texts):
             telling = self._ask(llm, "auto_telling", "讲出这一轮的结果", context, schema, Telling, _LIVELY)
             texts, after = news(telling), telling.after if telling else ""
             tries.append(telling)
@@ -722,13 +725,14 @@ class AutoTableService:
             wrong = [one.name for one in told if words.takes_it_back(one, texts.get(one.name, ""))]
             mute = silent(texts, after)
             vague = [name for name in evasive(texts) if name not in mute]
-            if (stale or wrong or mute or vague or jumped) and still_on():
+            missed = [name for name in beside(texts) if name not in {*mute, *vague}]
+            if (stale or wrong or mute or vague or missed or jumped) and still_on():
                 # Nothing but what was said a round ago, or a good roll told as a failure: once more, and told so.
-                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (NOT_ANSWERED, mute), (SAID_NOTHING, vague)) if names]
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (NOT_ANSWERED, mute), (SAID_NOTHING, vague), (BESIDE_THE_POINT, missed)) if names]
                 reminders += [OUT_OF_TURN.format(name, who) for name, who in jumped.items()]
                 tries.append(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, Telling, _LIVELY))
                 again = news(tries[-1])
-                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute, *vague, *jumped}}
+                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *mute, *vague, *missed, *jumped}}
                 texts |= {one.name: "" for one in told if one.name in wrong and words.takes_it_back(one, texts[one.name])}
             texts |= dict.fromkeys(evasive(texts), "")  # Twice nothing: then the module speaks for them.
         insisted = {name: text for one in tries for name, text in news(one, again=True).items() if asked[name] and says_again(asked_for[name], text, asked[name])}
@@ -736,7 +740,7 @@ class AutoTableService:
         def unsteady(texts: Mapping[str, str]) -> dict[str, str]:
             """By player: the line of the record that this cannot be true along with. Whoever has been talked round may change his story."""
             return {one.name: line for one in told if texts.get(one.name) and not one.learns and not (one.roll and not one.missed and words.talks_round(one.action.text))
-                    and (line := self._clashes(llm, session, sources, texts[one.name], one.action.text, asked[one.name]))}
+                    and (line := self._clashes(llm, session, sources, texts[one.name], one.action.text, asked[one.name], so_far=told_this_round(list(texts.items()), one.name, people, players, texts[one.name])))}
         if still_on() and (odd := unsteady(texts)):
             again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, Telling, _LIVELY))
             better = {name: again.get(name, "") for name in odd}
@@ -789,11 +793,11 @@ class AutoTableService:
         self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
         self._rulings.pop(session_id, None)
 
-    def _clashes(self, llm: LocalLLMService, session: SessionState, sources: Sequence[AuthoritativeAction], text: str, does: str, who: str = "") -> str:
+    def _clashes(self, llm: LocalLLMService, session: SessionState, sources: Sequence[AuthoritativeAction], text: str, does: str, who: str = "", so_far: Sequence[str] = ()) -> str:
         """What the players have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
         here = [npc.name for npc in words.voices_here(session, sources[0].actor_id) if npc.name not in words.lost(session)]
         return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
-                     text, does, [*words.own_lines(session, text, who), *words.stands(session, sources, f"{does}{text}", who)], here)
+                     text, does, [*so_far, *words.own_lines(session, text, who), *words.stands(session, sources, f"{does}{text}", who)], here)
 
     def _publish(
         self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,

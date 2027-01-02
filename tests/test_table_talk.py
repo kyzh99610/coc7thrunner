@@ -189,8 +189,9 @@ def test_who_says_you_take_the_hospital_goes_the_other_way() -> None:
     ways = ["东街书店", "旅馆房间"]
     for text in ("我们分头行动吧，我去书店，你去医院。", "你去医院，我去书店看看。", "兵分两路，你们去旅馆，我去书店。"):
         assert words.split_up(text) and words.where_to([words.own_way(text)], ways) == "东街书店" and not words.off_the_map(words.own_way(text), ways), text
-    for text in ("我去书店。", "你去过医院吗？", "我问老板：你去哪儿了？"):
+    for text in ("我去书店。", "你去过医院吗？"):
         assert words.own_way(text) == text and not words.split_up(text), text
+    assert words.own_way("我问老板：你去哪儿了？") == "我问老板：" and not words.split_up("我问老板：你去哪儿了？"), "nothing in it says where anybody goes"
 
 
 @pytest.mark.parametrize(("text", "place", "astray"), [

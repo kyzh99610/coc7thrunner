@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
-from coc_runner.application.straight_answers import answers_to, not_twice, offers_to_all, says_again
+from coc_runner.application.straight_answers import answers_to, beside_the_point, not_twice, offers_to_all, same_matter, says_again
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, told_this_round, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
@@ -44,7 +44,7 @@ def test_the_one_who_is_asked_answers_and_nobody_is_quicker() -> None:
 
 
 @pytest.mark.parametrize(("text", "who"), [
-    ("我问看门的老葛：张嫂是哪天来的？", "看门的老葛"), ("我问她：你是谁？", ""), ("我悄悄问张嫂，老板去哪儿了？", "张嫂"), ("我跟秦老板说：“别怕。”", "秦老板"), ("我再问一下值班医生：几点交班？", "值班医生"), ("我看看墙上的钟。", "")])
+    ("我问看门的老葛：张嫂是哪天来的？", "看门的老葛"), ("我问她：你是谁？", ""), ("我悄悄问张嫂，老板去哪儿了？", "张嫂"), ("我跟秦老板说：“别怕。”", "秦老板"), ("我再问一下值班医生：几点交班？", "值班医生"), ("我看看墙上的钟。", ""), ("我翻出账本给秦老板看：“这是谁的字？”", "秦老板")])
 def test_it_is_clear_who_is_asked(text: str, who: str) -> None:
     assert addressed(text) == who
 
@@ -210,6 +210,39 @@ def test_nobody_rides_off_because_of_a_question(tables) -> None:  # noqa: F811
     model = StandIn(2, says=lambda key, context: "" if key == "after" else "伊芙琳说：“那边冷得很，没人去。”", picks=lambda key, choices: chosen.get(key))
     _asks(tables, auto, table_id, hero, f"我问伊芙琳：你去{way.title}做什么？", model)
     assert tables.table(table_id).scene.scene_id == here.scene_id
+
+
+@pytest.mark.parametrize(("asked", "told", "beside"), [
+    ("马洛伊跟了您几年了？", "他是我的保镖，办事很靠得住。", True), ("煤几点送到的？", "夜里，走后院。", False), ("一共几个人？", "我可没数过。", False), ("钥匙在哪儿？", "在我这儿。", False),
+    ("你开店几年了？", "打小就在这儿。", False), ("你今年多大？", "四十二，手还稳着呢。", False), ("他是什么时候走的？", "他这人向来话少。", True)])
+def test_who_asks_for_a_number_wants_a_number(asked: str, told: str, beside: bool) -> None:
+    assert beside_the_point(f"我问秦老板：{asked}", f"秦老板说：“{told}”") is beside
+
+
+def test_an_answer_beside_the_point_is_asked_for_again(app) -> None:  # noqa: F811
+    say, model, _, _ = _keeper(app, ["秦老板说：“他是个老实人，手脚勤快，从来不偷懒。”", "秦老板说：“他是个老实人，手脚勤快，从来不偷懒。”", "秦老板说：“跟了我六年了。”"])
+    assert say("我问秦老板：你那伙计跟了你几年了？").timeline[-1].text == "秦老板说：“跟了我六年了。”"
+    assert "问的是数目或者时间" in _reminders(model)
+
+
+def test_the_same_goes_for_the_inn(tables) -> None:  # noqa: F811
+    auto, table_id, hero = _inn(tables)
+    lines = iter(["贝尔纳说：“霍克是我的护卫，力气大，不多话。”"] * 2)
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else _SIDES.get(key) or next(lines, "贝尔纳说：“跟了我四年了，从南边一路走过来的。”"), picks=lambda key, choices: {"finds": "", "roll": "不用掷", "goes_to": "", "fight": "否", "clash": NOTHING}.get(key))
+    assert "四年" in _asks(tables, auto, table_id, hero, "我问贝尔纳：霍克跟了你几年了？", model).log[-1].text
+    assert "问的是数目或者时间" in _reminders(model)
+
+
+def test_another_man_is_asked_about_himself() -> None:
+    names = ["杰克·马洛伊", "一之濑透", "秦老板"]
+    assert not same_matter("我问一之濑透：你来这儿多久了？", "我问保镖马洛伊：你来这儿多久了？", names)
+    assert same_matter("我再问保镖马洛伊：你来这儿多久了？", "我问马洛伊：你来这儿多久了？", names) and same_matter("我问秦老板：戏服一共有几件？", "我问一之濑透：戏服一共有几件？", names)
+
+
+def test_two_people_in_one_round_do_not_say_the_opposite() -> None:
+    told = [("林舟", "秦老板说：“邮差是秋天来的，具体哪天我记不清。”"), ("江宁", "张嫂说：“邮差上周三才来，借了本旧书。”")]
+    assert told_this_round(told, "江宁", _PEOPLE, ["林舟", "江宁"], told[1][1]) == ["秦老板说：「邮差是秋天来的，具体哪天我记不清。」"]
+    assert told_this_round(told, "林舟", _PEOPLE, ["林舟", "江宁"], told[0][1]) == []
 
 
 def test_half_a_speech_is_closed_before_the_other_half() -> None:

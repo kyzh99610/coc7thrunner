@@ -18,8 +18,8 @@ from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGET
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
-from coc_runner.application.straight_answers import AMBIENCE, answers_to, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, without_bystanders
+from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, answers_to, beside_the_point, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, told_this_round, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -358,9 +358,12 @@ class DndAutoService:
 
         def evasive(texts: Mapping[str, str]) -> list[str]:
             return [name for name, lines in says.items() if texts.get(name) and dodges(texts[name], [*lines, *words.mentioned(table, asked_for[name])])]
+
+        def beside(texts: Mapping[str, str]) -> list[str]:
+            return [one.name for one in told if words.talks_to(table, one.does) and not one.learns and not one.failed and beside_the_point(one.does, texts.get(one.name, ""))]
         texts, tries = news(answer), [answer]
         context, schema = words.telling_context(table, told, then=then)
-        if {"stirs", "along"} & set(then) or any(one.roll for one in told) or not all(texts.values()) or mute(texts) or evasive(texts):
+        if {"stirs", "along"} & set(then) or any(one.roll for one in told) or not all(texts.values()) or mute(texts) or evasive(texts) or beside(texts):
             answer = self._ask(llm, "dnd_telling", "把结果讲给玩家听", context, schema, DndTelling, _LIVELY)
             texts = news(answer)
             tries.append(answer)
@@ -368,12 +371,13 @@ class DndAutoService:
             stale = [one.name for one in told if answer and answer.results.get(one.name) and not texts[one.name] and one.name not in jumped]
             silent = mute(texts)
             vague = [name for name in evasive(texts) if name not in silent]
-            if (stale or silent or vague or jumped) and still_on():
-                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (NOT_ANSWERED, silent), (SAID_NOTHING, vague)) if names]
+            missed = [name for name in beside(texts) if name not in {*silent, *vague}]
+            if (stale or silent or vague or missed or jumped) and still_on():
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (NOT_ANSWERED, silent), (SAID_NOTHING, vague), (BESIDE_THE_POINT, missed)) if names]
                 reminders += [OUT_OF_TURN.format(name, who) for name, who in jumped.items()]
                 again = self._ask(llm, "dnd_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, DndTelling, _LIVELY)
                 tries.append(again)
-                better = {name: again.results[name] for name, text in news(again).items() if again and text and name in {*stale, *silent, *vague, *jumped}}
+                better = {name: again.results[name] for name, text in news(again).items() if again and text and name in {*stale, *silent, *vague, *missed, *jumped}}
                 answer = DndTelling(results={**(answer.results if answer else {}), **better}, after=answer.after if answer else again.after if again else "")
             if answer and (nothing := evasive(news(answer))):  # Twice nothing: then the adventure speaks for them.
                 answer = DndTelling(results={name: text for name, text in answer.results.items() if name not in nothing}, after=answer.after)
@@ -381,7 +385,7 @@ class DndAutoService:
         def unsteady(texts: Mapping[str, str]) -> dict[str, str]:
             """By hero: the line of the record that this cannot be true along with. Whoever has been talked round may change his story."""
             return {one.name: line for one in told if texts.get(one.name) and not one.learns and not (one.roll and not one.failed and talks_round(one.does))
-                    and (line := self._clashes(llm, table, batch, texts[one.name], one.does, asked[one.name]))}
+                    and (line := self._clashes(llm, table, batch, texts[one.name], one.does, asked[one.name], so_far=told_this_round(list(texts.items()), one.name, words.cast(table), players, texts[one.name])))}
         insisted = {one.name: text for each in tries if each for one in told if (who := asked[one.name]) and says_again(one.does, text := _news(table, one, each.results, again=True), who)}
         if answer and still_on() and (odd := unsteady(news(answer))):
             again = self._ask(llm, "dnd_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, DndTelling, _LIVELY)
@@ -426,10 +430,10 @@ class DndAutoService:
         self.tables.change(table.table_id, act, label="AI 主持人讲述")
         self._rulings.pop(table.table_id, None)
 
-    def _clashes(self, llm: LocalLLMService, table: Table, batch: Sequence[Deed], text: str, does: str, who: str = "") -> str:
+    def _clashes(self, llm: LocalLLMService, table: Table, batch: Sequence[Deed], text: str, does: str, who: str = "", so_far: Sequence[str] = ()) -> str:
         """What the heroes have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
         return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
-                     text, does, [*words.own_lines(table, text, who), *words.stands(table, [deed.hero_id for deed in batch], f"{does}{text}", who)], words.here(table))
+                     text, does, [*so_far, *words.own_lines(table, text, who), *words.stands(table, [deed.hero_id for deed in batch], f"{does}{text}", who)], words.here(table))
 
     def _tell_round(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
         context, schema = words.round_context(table, _untold(table))
