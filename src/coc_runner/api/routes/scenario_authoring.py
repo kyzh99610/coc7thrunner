@@ -32,7 +32,7 @@ from coc_runner.domain.scenario_workcopy import MAX_WORKCOPY_BYTES, SavedScenari
 
 
 router = APIRouter()
-EXAMPLES = {key: f"{key}.json" for key in ("last-empty-car", "missing-rainfall", "three-minute-tide", "last-goodnight")}
+EXAMPLES = {key: f"{key}.json" for key in ("last-empty-car", "missing-rainfall", "three-minute-tide", "last-goodnight", "sixty-second-slippers")}
 CANNOT_READ = (ValidationError, ValueError, LookupError, PermissionError, ConflictError)
 
 

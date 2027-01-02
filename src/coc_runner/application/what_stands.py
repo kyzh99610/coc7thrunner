@@ -17,8 +17,8 @@ from pydantic import BaseModel
 from coc_runner.application.npc_voice import runs, sentences
 from coc_runner.application.straight_answers import _about, dodges, has_to_do, plain_facts
 
-_TRADE = re.compile("[院校馆社所局镇村族船队警店会]长|警[察官探员]|巡[查警]|老板娘?|店主|店员|掌柜|伙计|医生|大夫|护士|神父|牧师|修女|管家|司机|保镖|护卫|侦探|记者|秘书|助手|经理|园丁|厨[师子]|护工|保安|灵媒|房东|服务员|侍者|酒保|教授|老师|守卫|门卫|商人|铁匠|渔夫|猎人|向导")
-_STRANGER = re.compile(f"(?:一[个位名]|那[个位名]?|这[个位名]?|旁边的?|另一[个位名])*[^，。“”]{{0,8}}?(?:{_TRADE.pattern}|[客工村]人|[房旅酒乘]客|男人|女人|老人|孩子|小伙子?|姑娘|邻居|街坊|学生|水手)")
+TRADE = re.compile("[院校馆社所局镇村族船队警店会]长|警[察官探员]|巡[查警]|老板娘?|店主|店员|掌柜|伙计|医生|大夫|护士|神父|牧师|修女|管家|司机|保镖|护卫|侦探|记者|秘书|助手|经理|园丁|厨[师子]|护工|保安|灵媒|房东|服务员|侍者|酒保|教授|老师|守卫|门卫|商人|铁匠|渔夫|猎人|向导")
+_STRANGER = re.compile(f"(?:一[个位名]|那[个位名]?|这[个位名]?|旁边的?|另一[个位名])*[^，。“”]{{0,8}}?(?:{TRADE.pattern}|[客工村]人|[房旅酒乘]客|男人|女人|老人|孩子|小伙子?|姑娘|邻居|街坊|学生|水手)")
 _ONTO = re.compile("[对向朝跟问看望盯给把替拦劝和与叫](?:着|了|住|向)?(?:一旁的?|旁边的?)?$|指(?:着|了指|向)(?:一旁的?|旁边的?)?$|(?:听见|看见|想起|提到|提起|说起|关于|告诉|打断)(?:了)?$")
 _SAYS_SO = re.compile("[说答道问喊叫嚷嘟囔咕哝笑骂吼念]")
 _PRONOUN = re.compile("^(?:随后|接着|然后|这时|但|可|不过)?(?:他|她|对方)(?!们)")
@@ -36,7 +36,7 @@ class Somebody:
 
 def somebody(name: str, about: str, *also: str) -> Somebody:
     first = re.split("[。\n]", about)[0]
-    trades = [found[0] for part in re.split("[，、]", first)[:2] if (found := _TRADE.search(part)) and "的" not in part]
+    trades = [found[0] for part in re.split("[，、]", first)[:2] if (found := TRADE.search(part)) and "的" not in part]
     return Somebody(name, tuple(dict.fromkeys(word for word in (name, name.split("·")[0], *also, *trades) if len(word) > 1)) or (name,), first[:40])
 
 
@@ -89,7 +89,12 @@ def speeches(text: str, cast: Sequence[Somebody], players: Sequence[str] = ()) -
 
 def _takes_himself_for_another(words: str, who: str, called: Iterable[str]) -> bool:
     """“I have been with Mr Crane for three years”, says Mr Crane: the model has put his servant's words in his mouth."""
-    return any(len(name) > 1 and re.search(f"我[^，。！？]{{0,4}}(?:跟|陪|替|给|帮|问|找|伺候|服侍|保护|认识)[^，。！？]{{0,3}}{re.escape(name)}", words) for name in {who, *who.split("·"), *(name for name in called if who.endswith(name))})
+    return any(len(name) > 1 and re.search(f"我[^，。！？]{{0,4}}(?:跟|陪|替|给|帮|问|找|伺候|服侍|保护|认识)[^，。！？]{{0,3}}{re.escape(name)}", words) for name in {who, *who.split("·"), *(name for name in called if who.endswith(name))}) or _sent_to_himself(words, who)
+
+
+def _sent_to_himself(words: str, who: str) -> bool:
+    """“If you want to know, go and ask Zhou”, says Zhou."""
+    return any(len(name) > 1 and re.search(f"(?:去|得|该|要|找|直接|自己)问(?:问)?{re.escape(name)}(?!的|家|们)|(?:去|得|该|要)找{re.escape(name)}(?!的|家|们)", words) for name in {who, who.split("·")[0]})
 
 
 def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Sequence[str] = (), *, keep: str = "") -> str:

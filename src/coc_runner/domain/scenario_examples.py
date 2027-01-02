@@ -395,7 +395,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.archive_reading_room",
                 title="阅览室",
-                summary="昏黄的台灯下摆着没归档的借阅目录，雨声盖住了街上的动静。",
+                summary="昏黄的台灯下摆着没归档的借阅目录，守夜人陆先生提着手电站在桌边。雨声盖住了街上的动静。",
                 phase="investigation",
                 revealed=True,
                 linked_clue_ids=["clue.burned_memo"],
@@ -450,7 +450,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.archive_repair_shed",
                 title="后院检修棚",
-                summary="棚下晾着被雨打湿的工具袋，一位修复师正在找一支登记过的铜筒。",
+                summary="棚下晾着被雨打湿的工具袋，修复师陶简正在找一支登记过的铜筒。",
                 linked_clue_ids=["clue.burn_mark", "clue.archive_repair_tag", "clue.archive_duplicate_register"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.archive.trace_equipment",
@@ -659,7 +659,7 @@ def build_midnight_archive_scenario() -> ScenarioScaffold:
                 npc_id="npc.archive_restorer", name="陶简", role="临时文书修复师",
                 initial_attitude="提防",
                 tells=[
-                    "他们请我来是烘纸的，受潮的卷宗一张张烘平。",
+                    "请我来的人姓佟，说是替人代借卷宗的，工钱先付了一半。叫我烘纸，受潮的一张张烘平。",
                     "那支铜筒登记过，用完得还，我正找它。",
                     "纸受了潮不能急，火大一点字就花了。",
                 ],
@@ -717,7 +717,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ScenarioScene(
                 scene_id="scene.clinic_reception",
                 title="诊所前台",
-                summary="前台的台灯靠备用电池勉强亮着，潮湿的空气里混着消毒水和焦味。",
+                summary="前台的台灯靠备用电池勉强亮着，许护士守着登记台。潮湿的空气里混着消毒水和焦味。",
                 phase="investigation",
                 revealed=True,
                 linked_clue_ids=["clue.intake_log"],
@@ -758,7 +758,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ),
             ScenarioScene(
                 scene_id="scene.clinic_service_yard", title="机房外侧",
-                summary="应急灯把墙上的旧线路图照得发白。电工正把一台没插电的充电器从雨水里挪出来。",
+                summary="应急灯把墙上的旧线路图照得发白。电工唐芸正把一台没插电的充电器从雨水里挪出来。",
                 linked_clue_ids=["clue.clinic_power_work_order", "clue.clinic_transfer_ledger"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.clinic.trace_power",
@@ -772,7 +772,7 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
             ),
             ScenarioScene(
                 scene_id="scene.clinic_observation", title="观察室外廊",
-                summary="外廊的长椅旁停着一辆装着封箱的推车，临时护工在等护士来交接。",
+                summary="外廊的长椅旁停着一辆装着封箱的推车，临时护工老余在等护士来交接。",
                 linked_clue_ids=["clue.clinic_handover_receipt", "clue.clinic_transfer_ledger"],
                 scene_objectives=[SceneObjective(
                     objective_id="objective.clinic.crosscheck_custody",

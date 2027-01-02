@@ -551,7 +551,7 @@ def render_library(items: list[SavedScenarioWorkCopy], *, source: SessionState |
         '<section class="surface"><h2>从现成的剧本改起</h2><p class="helper">打开后是你自己的一份，怎么改都不影响原来的。</p><div class="toolbar">'
         + "".join(f'<a class="button-link secondary" href="/app/scenarios/examples/{key}">{name}</a>' for key, name in (
             ("last-empty-car", "最后一班空车"), ("missing-rainfall", "缺席的雨量"),
-            ("three-minute-tide", "逆流三分钟"), ("last-goodnight", "同一声晚安"))) + "</div></section>")
+            ("three-minute-tide", "逆流三分钟"), ("last-goodnight", "同一声晚安"), ("sixty-second-slippers", "第六十二双拖鞋"))) + "</div></section>")
     context = f'<p>给《{escape(source.scenario.title)}》写下一场。</p>' if source else "<p>自己写剧本，或拿现成的改。写好就能开团。</p>"
     body = (
         f'<header class="page-head"><h1>我的剧本</h1>{context}'

@@ -12,6 +12,7 @@ from coc_runner.api.web_clue_handouts import render_clue_handout, render_insert_
 from coc_runner.api.web_companion_care import REST_LABELS
 from coc_runner.api.web_scenario_npc_profile import render_npc_profile_summary
 from coc_runner.api.web_timed_plot import render_timed_plot_run_sheet
+from coc_runner.application.scenario_playability import playability
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS
 from coc_runner.domain.models import ScenarioClue, ScenarioConclusion, ScenarioNPC, ScenarioScaffold, ScenarioScene
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, authored_inserts
@@ -159,6 +160,9 @@ def render_run_sheet(scenario: ScenarioScaffold, *, session_id: str | None = Non
         + (f"<h3>建议的设置</h3>{suggested}" if suggested else ""))
     if draft and draft.case_ties:
         add("ties", "每个人的来历", '<p class="helper">开始前让玩家各挑一份，只有本人看得到。</p>' + render_case_tie_options(draft))
+    if draft and not session_id and (advice := playability(draft)):
+        add("advice", f"开团前看一眼（{len(advice)} 处）", '<p class="helper">不改也能玩。改了，玩家少卡壳，AI 主持也少现编。</p><ul>'
+            + "".join(f"<li><strong>{escape(one.where)}</strong>：{escape(one.what)}</li>" for one in advice) + "</ul>")
     for index, scene in enumerate(scenario.scenes, 1):
         residents = "、".join(npc.name for npc in scenario.npcs if npc.initial_scene_id == scene.scene_id)
         cards = "".join(

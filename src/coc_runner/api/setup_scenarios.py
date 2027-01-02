@@ -67,6 +67,12 @@ SETUP_SCENARIOS: tuple[SetupScenario, ...] = (
         CampaignEra.NINETEEN_EIGHTIES, _payload(blackout_clinic_payload),
     ),
     SetupScenario(
+        "sixty_second_slippers", "第六十二双拖鞋",
+        "县工人浴室今晚卖了六十一张票，收回来的湿拖鞋却是六十二双。从上星期六起，天天多一双。",
+        "5 个场景 · 一晚能打完", "1984 年",
+        CampaignEra.NINETEEN_EIGHTIES, _bundled("sixty-second-slippers.json"),
+    ),
+    SetupScenario(
         "three_minute_tide", "逆流三分钟",
         "最后一班渡轮靠了岸，广播里却倒着念出你们刚才说过的话，刚下船的乘客开始倒退。",
         "3 个场景 · 一晚能打完", "1987 年",
