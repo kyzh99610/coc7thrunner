@@ -22,6 +22,7 @@ from coc_runner.domain.going_by import with_names
 from coc_runner.domain.marks import not_on_him
 from coc_runner.domain.models import ActorType, SessionState, SessionStatus, ViewerRole
 from coc_runner.domain.own_aims import stands_against
+from coc_runner.domain.what_it_takes import brings_about
 from tests.test_auto_table import StandIn, _open_table, _own_module, _play, _saved, _seat, app  # noqa: F401
 
 MATES = ("林舟", "江宁", "周叙")
@@ -529,3 +530,44 @@ def test_one_look_for_the_mole_is_enough(app, monkeypatch) -> None:  # noqa: F81
     now.timeline[-1].actor_type, now.timeline[-1].text = ActorType.KEEPER, "江宁，崔账房身上没有这样的痣。"
     assert words.looked_for_it(now, "我看顾三左肩那颗痣。") == "痣" and not words.looked_for_it(now, "我看顾三的手。")
     assert "痣" in why_not("我看顾三左肩那颗痣。", me="江宁", taken=[], players=MATES, mark="痣")
+
+
+def test_nobody_has_been_cut_loose_while_no_blade_has_moved() -> None:
+    for deed, done in (("我按住他的胸口，往十七号钩方向拖。", False), ("我抄起剔骨刀，从他肋骨底下下手。", True), ("我照着他的脑袋砸下去。", False)):
+        assert brings_about(deed, "把人割下来") is done, deed
+    assert brings_about("我抓起扳手，对着水箱检修口砸去。", "割开老水箱接他出来") and brings_about("我在警长面前坐下。", "把真相告诉警长")
+    assert not brings_about("我翻开那本名册。", "把乘客名册烧掉或撕碎") and brings_about("我把名册塞进炉子。", "把乘客名册烧掉或撕碎")
+
+
+CUT_LOOSE = {"key": 1, "scene": 1, "title": "把顾三割下来", "keeper_note": "有人用刀把他和磨盘割开。\n做成以后：刀切进去，流出来两种血，一种红，一种发白。"}
+
+
+def _stuck_man(app, deeds: dict[str, str], decision: str) -> str:  # noqa: F811
+    _, session_id = _open_table(app, _own_module(app, keeper_outcomes=[CUT_LOOSE], endings=[
+        {"key": 1, "title": "出来了", "outcome": "resolved", "epilogue": "人出来了。", "required_outcomes": [1], "required_clues": []}]), 3)
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else decision if key == "decision" and decision in choices else ""), enabled=True)
+    now = _round(_seat(app, session_id, names=MATES), app, session_id, llm, deeds)
+    return "\n".join(event.text for event in now.timeline)
+
+
+def test_to_cut_him_loose_is_no_fight_with_him(app) -> None:  # noqa: F811
+    told = _stuck_man(app, {"江宁": "我抄起剔骨刀，朝顾三的肋骨底下割下去，把他割下来。"}, "把顾三割下来")
+    assert "就这样定了" in told and "两种血" in told and "动了手" not in told and "没有再等" not in told
+    assert "两种血" not in _stuck_man(app, {"江宁": "我按住顾三的胸口，往门口拖。"}, "把顾三割下来")
+
+
+def test_whoever_is_beaten_for_an_answer_gives_one(app) -> None:  # noqa: F811
+    now = _saved(app, _open_table(app, _own_module(app, npcs=[
+        {"key": 1, "name": "顾三", "role": "磨坊主", "motive": "想瞒住。", "boundary": "没有。", "initial_scene": 1, "tells": "假账是老板娘写的，我只管盖章。"}]), 2)[1])
+    source = now.participants[0]
+    one = words.Told(type("Deed", (), {"text": "我抡起铁棍砸顾三，逼他说出假账是谁写的。", "actor_id": source.actor_id})(), source.display_name, None, "",
+                     blow=Blow(by=source.display_name, on="顾三", weapon=Weapon("铁棍", "1d6"), lands=True, marks=True))
+    assert words.beaten_out_of_him(now, one, "顾三的脸上皮开肉绽。").startswith("顾三的脸上皮开肉绽。\n顾三疼得直抽气")
+    assert words.beaten_out_of_him(now, one, "顾三喊：“别打了，账是老板写的！”") == "顾三喊：“别打了，账是老板写的！”"
+
+
+def test_nobody_is_sent_out_of_the_room_by_the_one_who_tells_it() -> None:
+    out = lambda text, does="我翻出库单。": words.stays_in_the_room(text, does, "林舟", ["罗世安"])  # noqa: E731
+    assert out("林舟把单子往地上一摔，转身跑出去。") == "林舟把单子往地上一摔。"
+    assert out("罗世安转身走了，林舟没拦。") == "罗世安转身走了，林舟没拦。" and out("林舟转身跑出去。", "我拔腿就跑。") == "林舟转身跑出去。"
+    assert "没有打中" in Blow(by="林舟", on="顾三", weapon=Weapon("铁棍", "1d6"), lands=False, marks=True).told()

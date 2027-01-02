@@ -142,7 +142,8 @@ class Blow:
             return f"{self.by}冲{self.on}动了手，反倒先挨了{self.on}一下。{self.by}{self.how_bad}。"
         if self.lands:
             return f"{self.by}{'这一下' if self.weapon.label == '拳脚' else f'用{self.weapon.label}'}{'打中' if self.marks else '伤到'}了{self.on}。{self.on}{self.how_bad}。"
-        return f"{self.by}冲{self.on}动了手，{self.on}{'没被打中' if self.weapon.gun else '躲开了'}。"
+        # Somebody of the story may be tied up, or have grown into the wall: that he was missed is all there is to say.
+        return f"{self.by}冲{self.on}动了手，{'没有打中' if self.marks else f'{self.on}没被打中' if self.weapon.gun else f'{self.on}躲开了'}。"
 
 
 _MARKS = re.compile("血|伤口|口子|窟窿|骨|断|裂|肿|淤|青紫|豁|翻开|皮开|牙|晕|昏|倒(?:在|下|地)")

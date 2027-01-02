@@ -1,0 +1,24 @@
+"""What somebody has to lay his hands on before a big thing has happened. Nobody has been cut loose while not one blade has moved."""
+from __future__ import annotations
+
+import re
+
+# Only deeds of the hand. For talking somebody round, handing over or bringing home there are too many words.
+_BY_HAND = tuple(map(re.compile, (
+    "[割切锯剪撬劈砍]开|砸|撞",
+    "割(?!开)|切(?!开)|砍|剜|锯|剪|劈|剖|削|剁|剔|撬开?|扯断|砸断|[刀斧]",
+    "[拉扳拔扯推按][下掉断开起]|电?闸|开关|断电|停电|关掉|切断|剪断|砸",
+    "烧|毁|撕|砸|炸|点火|点着|点燃|[扔丢投塞][进到]|碎|熔|劈|砍|踩|浇",
+    "锁|闩|封|堵|钉",
+    "装|扛|搬|抬|运|开走|放行|上车|发动",
+    "埋|葬|挖|填|土",
+)))
+
+
+def brings_about(text: str, title: str) -> bool:
+    """Whether this deed could be how it came to the thing in the ``title``. Where that is not a thing done by hand, anything could."""
+    kinds = [kind for kind in _BY_HAND if kind.search(title)]
+    return not kinds or any(kind.search(text) for kind in kinds)
+
+
+__all__ = ["brings_about"]

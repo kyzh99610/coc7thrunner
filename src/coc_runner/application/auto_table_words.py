@@ -405,6 +405,29 @@ def goes_for(session: SessionState, source: AuthoritativeAction) -> SessionParti
     return mate if mate and _within_reach(session, source, mate) else None
 
 
+def beaten_out_of_him(session: SessionState, one: Told, text: str) -> str:
+    """“Talk!”, and the iron bar comes down on him. If that gets nothing out of him, they can only hit him again."""
+    who = one.blow.on if one.blow else ""
+    if not who or len("".join(re.findall("“([^”]*)", text))) > 5 or not re.search("逼|交代|说|讲|问|招|吐|[？?]", one.action.text):
+        return text
+    lines = [line for line in can_say(session, one.action.text, who) if not line.startswith(LEAD[:5])]
+    return "\n".join(filter(None, [text, f"{who}疼得直抽气，再也扛不住了：“{lines[0]}”"])) if lines else text
+
+
+def stays_in_the_room(text: str, does: str, name: str, cast: Iterable[str]) -> str:
+    """“林舟 throws the papers down, turns and runs out.” Nobody has said that he does."""
+    if re.search("[走跑逃退撤溜冲追]|离开|出去|回去", _unquoted(does)) or name not in text:
+        return text
+    cast, runs_out = list(cast), re.compile("，?(?:然后|接着|随后|随即)?转身(?:就|便|拔腿)?(?:[往向朝][^，。]{0,6})?(?:跑|冲|走|逃|离开)(?:了|出|去|开|掉|向|门|外)*(?=[，。！？\n]|$)")
+    return "".join(runs_out.sub("", part) if name in _unquoted(part) and not any(who in _unquoted(part) for who in cast) else part for part in sentences(text))
+
+
+def does_it_at_last(session: SessionState, decision: str, sources: Sequence[AuthoritativeAction]) -> str:
+    """Who it is: nobody who has come to prevent it."""
+    who = next((source for source in sources if not stands_against(aim_of(session, str(source.actor_id)), decision)), None)
+    return f"{names(session)[str(who.actor_id)]}没有再等，动手{decision}。" if who else ""
+
+
 def strikes(session: SessionState, source: AuthoritativeAction) -> str:
     """Whom of the people in the story this deed hits. He does not stand there and wait for it, so it is rolled."""
     here = [npc.name for npc in voices_here(session, str(source.actor_id)) if npc.name not in lost(session)]
