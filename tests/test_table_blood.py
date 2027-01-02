@@ -20,7 +20,7 @@ from coc_runner.domain.case_ties import CaseTieBrief
 from coc_runner.domain.dice import D100Roll, OpposedCheckResolution, RollOutcome, evaluate_d100_roll, evaluate_opposed_rolls, roll_d100
 from coc_runner.domain.going_by import with_names
 from coc_runner.domain.marks import not_on_him
-from coc_runner.domain.models import ActorType, SessionState, SessionStatus, ViewerRole
+from coc_runner.domain.models import ActorType, ClueProgressState, SessionState, SessionStatus, ViewerRole, VisibilityScope
 from coc_runner.domain.own_aims import stands_against
 from coc_runner.domain.what_it_takes import brings_about
 from tests.test_auto_table import StandIn, _open_table, _own_module, _play, _saved, _seat, app  # noqa: F401
@@ -571,3 +571,37 @@ def test_nobody_is_sent_out_of_the_room_by_the_one_who_tells_it() -> None:
     assert out("林舟把单子往地上一摔，转身跑出去。") == "林舟把单子往地上一摔。"
     assert out("罗世安转身走了，林舟没拦。") == "罗世安转身走了，林舟没拦。" and out("林舟转身跑出去。", "我拔腿就跑。") == "林舟转身跑出去。"
     assert "没有打中" in Blow(by="林舟", on="顾三", weapon=Weapon("铁棍", "1d6"), lands=False, marks=True).told()
+
+
+@pytest.mark.parametrize("text, on", [
+    ("我掀开十七号钩上的肉，把周叙撕下来的左肩肉割下来。", ""), ("我把周叙给的绳子砍断。", ""), ("我把周叙的头按进水里砸。", "周叙"), ("我朝周叙受伤的腿踢过去。", "周叙"), ("我把周叙的左肩一刀砍开。", "周叙")])
+def test_what_he_has_torn_off_is_not_he(text: str, on: str) -> None:
+    assert struck(text, "林舟", ["周叙", "江宁"]) == on
+
+
+def test_nobody_carries_off_a_shoulder() -> None:
+    assert taken("我拽过顾三左肩，撕掉那层皮。", ["顾三"]) is None and taken("我割下一块肉揣进怀里。").thing == "肉"
+
+
+def test_whoever_snatches_and_asks_does_more_than_ask(app) -> None:  # noqa: F811
+    now = _saved(app, _open_table(app, _own_module(app), 2)[1])
+    assert words.only_asks(now, "我问顾三：“这账谁签的？”") and not words.only_asks(now, "我伸手去抢顾三兜里的条子：“这账谁签的？”")
+
+
+def test_what_one_of_them_has_found_on_the_sly_is_still_there_for_the_others(app) -> None:  # noqa: F811
+    """A mate had looked behind the curtain and kept it to himself. From then on nobody else could find out what was behind it."""
+    _, session_id = _open_table(app, _own_module(app), 2)
+    _seat(app, session_id, names=MATES[:2])
+    now = _saved(app, session_id)
+    first, second = (person.actor_id for person in now.participants)
+    clue = auto_table.within_reach(now)[0].clue
+    saved = next(one for one in now.scenario.clues if one.clue_id == clue.clue_id)
+    saved.status, saved.visible_to, saved.visibility_scope = ClueProgressState.PRIVATE_TO_ACTOR, [first], VisibilityScope.INVESTIGATOR_PRIVATE
+    titles = lambda *by: [lead.clue.title for lead in auto_table.within_reach(now, by=by)]  # noqa: E731
+    assert clue.title not in titles(first) and clue.title in titles(second) and clue.title in titles(first, second)
+
+
+def test_nobody_hears_through_the_door_what_the_ledger_says() -> None:
+    clue = type("Clue", (), {"title": "出得比进得多", "text": "一斤没进，出了九千四百斤。", "alternate_paths": ["翻桌上的进出台账。"]})()
+    assert not words.could_turn_up("我退到门边，听冷库里的动静。", clue) and not words.could_turn_up("我掀开锅盖。", clue)
+    assert words.could_turn_up("我翻那本台账。", clue) and words.could_turn_up("我把这里从头到尾仔细看一遍。", clue)

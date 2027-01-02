@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 import re
@@ -72,8 +73,11 @@ def _speaker_away(session: SessionState, clue: ScenarioClue) -> bool:
     return bool(speakers) and not any((one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.active_scene_id == session.current_scene.scene_id for npc in speakers)
 
 
-def within_reach(session: SessionState, said: str = "") -> list[Lead]:
-    """What can be found where somebody is standing now. ``said``: what they do. Whoever hits on the second way takes it."""
+def within_reach(session: SessionState, said: str = "", by: Iterable[str] = ()) -> list[Lead]:
+    """What can be found where somebody is standing now. ``said``: what they do. Whoever hits on the second way takes it.
+
+    ``by``: who is looking. What one of them has found behind the others' backs is still there for the others to find."""
+    looking = set(by)
     here, elsewhere, stuck = session.current_scene.scene_id, _still_to_see(session), rounds_without_a_find(session) >= _STUCK
     ways = {one.key: " ".join(method for scene, method in one.source_pairs if here.endswith(f".scene.{scene}"))
             for one in (session.scenario.authoring_source.clues if elsewhere and session.scenario.authoring_source else ())}
@@ -86,7 +90,8 @@ def within_reach(session: SessionState, said: str = "") -> list[Lead]:
             return False  # “He turns the gong over and says”, and he is down at the shore.
         way = ways.get(int(clue.clue_id.rpartition(".")[2]), "")
         return stuck or len((_pairs(way) & _pairs(said)) - people) >= (3 if len(way) > 80 else 2)
-    return [lead for lead in unseen(session) if lead.here and offered(lead.clue)]
+    still = [lead for lead in leads(session) if lead.clue.status in _UNSEEN or looking & set(lead.here) - set(lead.known_to)]
+    return [lead for lead in still if lead.here and offered(lead.clue)]
 
 
 def _open(session: SessionState, scene: ScenarioScene) -> bool:

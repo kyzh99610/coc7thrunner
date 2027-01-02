@@ -18,7 +18,7 @@ from coc_runner.application.straight_answers import LEAD, answers_to, everyday, 
 from coc_runner.application.who_has_it import beaten, kept, spelt_out, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
-from coc_runner.domain.belongings import only_grabs, out_of_reach_now, undoes, wrests
+from coc_runner.domain.belongings import only_grabs, out_of_reach_now, taken, undoes, wrests
 from coc_runner.domain.blows import Blow, in_hand, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
@@ -789,7 +789,7 @@ def only_asks(session: SessionState, text: str) -> bool:
     """A civil question to somebody who bears them no grudge. Nobody rolls dice to be told the time."""
     name = asks_somebody(session, text)
     runtime = next((session.canonical_state.npc_runtime.get(npc.npc_id) for npc in session.scenario.npcs if npc.name == name), None) if name and session.canonical_state else None
-    return bool(name) and not talks_round(text) and not (runtime and _WONT_COME.search(runtime.stance))
+    return bool(name) and not talks_round(text) and not taken(text) and not (runtime and _WONT_COME.search(runtime.stance))
 
 
 def _person(session: SessionState, npc: ScenarioNPC, says: Mapping[str, Any] = MappingProxyType({})) -> dict[str, Any]:
@@ -888,7 +888,7 @@ def offers(
 ) -> Offers:
     called, done = names(session), set(rolled)
     actors = {source.actor_id for source in sources}
-    clues = {lead.clue.title: lead.clue for lead in auto_table.within_reach(session, "".join(source.text for source in sources)) if actors & set(lead.here)}
+    clues = {lead.clue.title: lead.clue for lead in auto_table.within_reach(session, "".join(source.text for source in sources), by=actors) if actors & set(lead.here)}
     claims = empty_claims(session, sources)
     honest, spoken = "".join(source.text for source in sources if called[source.actor_id] not in claims), [source.text for source in sources]
     return Offers(
@@ -1463,6 +1463,17 @@ def talks_into_it(session: SessionState, text: str, decisions: Mapping[str, str]
         if to and re.match("劝|说服|[请求让叫]", title) and re.search("|".join(map(re.escape, (first_name(to), *other_names(to)))), by_their_names(session, title)) and len(said & runs(note, title, size=2)) >= 6:
             return title
     return ""
+
+
+_LOOKS_ABOUT = re.compile("从头到尾|四处|到处|四周|周围|里里外外|上上下下|不对劲|搜|翻找|有没有|留意|环顾|打量|角落|东西|每一|整个|屋里|房间|检查|找找|看看|看一遍|找线索")
+
+
+def could_turn_up(text: str, clue: ScenarioClue) -> bool:
+    """A good roll turns up something. But nobody hears through a door what the ledger says, or sees in a pile of receipts what hangs on the hook."""
+    told, ways = _unquoted(text), "，".join(clue.alternate_paths)
+    if re.search("听", told) and not re.search("[看翻查搜找照摸]", told):
+        return bool(re.search("听|声|说|喊|响|叫|问", ways + clue.text))
+    return bool(_LOOKS_ABOUT.search(told) or any(not set(pair) & set("的了着是在有我你他她它这那一不里上下") for pair in runs(told, size=2) & runs(clue.title, ways, clue.text, size=2)))
 
 
 def nearest(offered: Offers, titles: Iterable[str], said: str) -> str:

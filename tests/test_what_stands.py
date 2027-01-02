@@ -29,6 +29,8 @@ def test_it_is_clear_who_speaks(text: str, who: str) -> None:
 
 
 def test_he_goes_on_speaking() -> None:
+    stranger = "张嫂三天没有出门。给你们开大门的是焦顺，他压低了嗓子说：“里头有人咳嗽。”"
+    assert [one.who for one in speeches(stranger, _PEOPLE) if one.words] == ["焦顺"], "he is in nobody's list of people, and it is he all the same"
     assert [one.who for one in speeches("张嫂叹了口气：“汤凉了。”“再热一热也行。”", _PEOPLE) if one.words] == ["张嫂", "张嫂"]
 
 

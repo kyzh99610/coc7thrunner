@@ -64,6 +64,8 @@ def _whose(lead: str, before: str, last: str, cast: Sequence[Somebody], players:
         if who := _named(clause, cast, begins=True):
             return who
         if _PRONOUN.match(clause):
+            if (newcomer := re.search("(?:是|叫)([一-鿿]{2,4})$", clauses[index - 1].strip())) and index and not any(newcomer[1] in one.called for one in cast):
+                return newcomer[1]  # “The one who opens the gate is 焦顺, he says”: not in the list of people, and it is he who says it.
             return _named(before + "，".join(clauses[:index]), story, begins=False) or last
         if (found := _STRANGER.match(clause)):
             return next((one.name for one in story if len(runs(found[0], size=2) & runs(one.looks, one.name, size=2)) >= 2), found[0].split("的")[-1])

@@ -24,6 +24,7 @@ _WHERE = re.compile("喉咙|脖子|咽喉|脑袋|头|脸|鼻子|眼睛|胸口|�
 
 
 def _blow_on(called: str) -> re.Pattern[str]:
+    called = f"(?:{called})(?![^，。；的]{{0,5}}(?:下来|出来|下|走|掉|过|给)的|[^，。；的]{{1,6}}的(?![左右]?(?:{_WHERE.pattern})))"  # “I cut up the meat that 周叙 has torn off”: nobody cuts 周叙.
     return re.compile(
         f"(?:{_HITS}){_ON}(?:{called})(?!{_HIS_THINGS})"
         f"|(?:朝|向|对|冲|往|照|对准|瞄准)(?:着|准)?(?:{called})(?!{_HIS_THINGS})[^，。；]{{0,8}}?(?:{_HITS}|挥|抡)"

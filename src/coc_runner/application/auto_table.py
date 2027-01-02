@@ -63,6 +63,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.player_declaration import PlayerDeclarationWithdrawalRequest
 from coc_runner.domain.table_talk import TableTalkRequest, talk, unanswered
+from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.turn_evidence import KEEPER_NARRATION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE
 
 PLAYED_BY = "played_by"
@@ -640,7 +641,7 @@ class AutoTableService:
         for source in honest:
             name = called[source.actor_id]
             one = ruling.rulings.get(name) or ActionRuling()
-            finds = one.finds if one.finds in offered.clues and one.finds not in taken and not decision else ""
+            finds = one.finds if one.finds in offered.clues and one.finds not in taken and not decision and not is_clue_known_to_investigator(offered.clues[one.finds], actor_id=source.actor_id) else ""
             roll = one.roll if one.roll in offered.rolls[name] else words.NO_ROLL
             if ruling.goes_to and words.just_walks(session, source, offered, name, roll):
                 roll = words.NO_ROLL
@@ -671,15 +672,18 @@ class AutoTableService:
         if spare and not taken and not decision:
             # Somebody searches the right place with nothing in particular in mind: a good roll has to be worth something.
             searching = next((source for source in honest if words.is_search(offered, called[source.actor_id], rulings[called[source.actor_id]].roll)), None)
-            if searching:
-                finds, its = words.nearest(offered, spare, searching.text), rulings[called[searching.actor_id]]
+            new = [title for title in spare if searching and not is_clue_known_to_investigator(offered.clues[title], actor_id=searching.actor_id) and words.could_turn_up(searching.text, offered.clues[title])]
+            if searching and new:
+                finds, its = words.nearest(offered, new, searching.text), rulings[called[searching.actor_id]]
                 its.finds = finds
                 its.roll = words.NO_ROLL if _tried_before(session, offered.clues[finds]) else its.roll
                 taken.add(finds)
         # Somebody who is asking a question wants it answered. What lies about here can wait until he looks up.
         looking = [source for source in honest if words.all_ai(session) or not words.only_asks(session, source.text)]
-        if lost and not taken and spare and not decision and looking:
-            rulings[called[looking[0].actor_id]] = ActionRuling(finds=words.nearest(offered, spare, "".join(source.text for source in sources)))
+        for source in looking if lost and not taken and spare and not decision else ():
+            if new := [title for title in spare if not is_clue_known_to_investigator(offered.clues[title], actor_id=source.actor_id)]:
+                rulings[called[source.actor_id]] = ActionRuling(finds=words.nearest(offered, new, "".join(each.text for each in sources)))
+                break
         goes_to, stays = ruling.goes_to if ruling.goes_to in offered.ways else "", ""
         table = session.auto_table
         people = [source for source in sources if table is not None and source.actor_id not in table.seats]
@@ -1015,7 +1019,7 @@ class AutoTableService:
         texts, after, whole = words.with_all_of_it("" if later else words.seen_when_done(session, decision), [text for _, text in mine], after)
         settled = "" if named and not whole else words.SO_IT_IS.format(decision)
         # They all know what has to be done, and talk of other things: then somebody gets up and does it, and that is told as well.
-        at_last = "" if later or any(brings_about(source.text, decision) for source, _ in left) else words.does_it_at_last(session, decision, [source for source, _ in left])
+        at_last = "" if later or any(brings_about(text, decision) for source, told in left for text in (source.text, told)) else words.does_it_at_last(session, decision, [source for source, _ in left])
         body = "\n".join([*words.together(texts, words.names(session).values()), *filter(None, [at_last, after])])
         ids = [source.action_id for source, _ in mine]
         if later:
