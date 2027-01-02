@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
-from coc_runner.application.straight_answers import answers_to, not_twice, offers_to_all
+from coc_runner.application.straight_answers import answers_to, not_twice, offers_to_all, says_again
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
@@ -176,6 +176,40 @@ def test_two_landlords_and_the_one_who_is_here_is_meant(app) -> None:  # noqa: F
     elsewhere = here.model_copy(update={"npc_id": "npc.other", "name": "贺掌柜", "role": f"隔壁客栈的老板，{here.role}"})
     session.scenario.npcs.append(elsewhere)
     assert words.not_here(session, "我问旅店老板秦老板：账房在哪儿？") is None and words.not_here(session, "我问贺掌柜：账房在哪儿？") is not None
+
+
+def test_asked_in_other_words_he_says_it_once_more(app) -> None:  # noqa: F811
+    """He has told them already, and it is the answer to this question as well. “I cannot tell” would be a lie."""
+    line = "秦老板说：“伙计是前天傍晚到的，在柜台后头睡了两夜。”"
+    say, _, _, _ = _keeper(app, [line])
+    say("我问秦老板：你店里的伙计睡在哪儿？")
+    assert say("我问秦老板：新来的那个人，什么时候进的门？").timeline[-1].text == line
+    assert says_again("我问老秦：你几点关门？", "老秦说：“十点。”", "老秦") and not says_again("我问老秦：你几点关门？", "老秦说：“风大，你们早点回去吧。”", "老秦")
+    assert not says_again("我问老秦：你几点关门？", "老秦望着窗外，没有说话。", "老秦")
+
+
+def test_what_somebody_else_would_say_counts_before_he_has_said_it() -> None:
+    tells = [("秦老板", ["煤是夜里送的，走后院。"]), ("张嫂", ["送煤的单子我留着副联。", "散场快十一点了。"])]
+    assert as_the_story_goes("我问秦老板：戏几点散场的？秦老板说：“散场是两点。”", "秦老板", tells, _PEOPLE) == ["张嫂说：「散场快十一点了。」"]
+    assert as_the_story_goes("煤是什么时候送的？", "秦老板", tells, _PEOPLE)[0].startswith("秦老板说") and as_the_story_goes("煤是什么时候送的？", "", tells, _PEOPLE) == []
+
+
+@pytest.mark.parametrize(("text", "stays"), [
+    ("我问哈夫丹：你去对岸做什么？", True), ("我问莫琳：去对岸要多少钱？", True), ("我问大家：我们去对岸吗？", True), ("我问莫琳：去对岸要多少钱？然后我们去对岸。", False), ("我去对岸看看。", False)])
+def test_a_question_about_a_place_is_no_departure(text: str, stays: bool) -> None:
+    assert words.only_a_question(text) is stays
+    assert words.where_to([words.own_way(text)], ["对岸的芦苇滩"]) == ("" if stays else "对岸的芦苇滩")
+    assert not words.split_up(text)
+
+
+def test_nobody_rides_off_because_of_a_question(tables) -> None:  # noqa: F811
+    auto, table_id, hero = _inn(tables)
+    here = tables.table(table_id).scene
+    way = next(one for one in tables.table(table_id).adventure.scenes if any(each.to == one.scene_id for each in here.exits))
+    chosen = {"finds": "", "roll": "不用掷", "goes_to": way.title, "fight": "否", "gives": "", "rest": "不休息", "ending": "", "clash": NOTHING}
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else "伊芙琳说：“那边冷得很，没人去。”", picks=lambda key, choices: chosen.get(key))
+    _asks(tables, auto, table_id, hero, f"我问伊芙琳：你去{way.title}做什么？", model)
+    assert tables.table(table_id).scene.scene_id == here.scene_id
 
 
 def test_half_a_speech_is_closed_before_the_other_half() -> None:

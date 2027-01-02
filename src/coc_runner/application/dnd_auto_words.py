@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, offer, offers_to_all, plain_facts, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -354,9 +354,8 @@ def stands(table: Table, heard_by: Sequence[str], text: str, who: str = "") -> l
 
 
 def own_lines(table: Table, text: str, who: str) -> list[str]:
-    """What the adventure lets this person say about it: that is true before anybody has heard it."""
-    lines = next((one.tells for one in table.adventure.people if one.name == who), [])
-    return bearing_on(text, [(who, f"{who}说：「{line}」") for line in lines], cast=cast(table), most=2)
+    """What the adventure lets this person say about it, and then everybody else: that is true before anybody has heard it."""
+    return as_the_story_goes(text, who, [(one.name, one.tells) for one in table.adventure.people], cast(table))
 
 
 def _on_record(table: Table, heard_by: Sequence[str], asked: Iterable[str]) -> dict[str, list[str]]:

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, bearing_on, somebody, statements
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
@@ -534,9 +534,8 @@ def stands(session: SessionState, sources: Sequence[AuthoritativeAction], text: 
 
 
 def own_lines(session: SessionState, text: str, who: str) -> list[str]:
-    """What the module lets this person say about it: that is true before anybody has heard it."""
-    lines = next((one.tells for one in session.scenario.npcs if one.name == who), [])
-    return bearing_on(text, [(who, f"{who}说：「{line}」") for line in lines], cast=cast(session), most=2)
+    """What the module lets this person say about it, and then everybody else: that is true before anybody has heard it."""
+    return as_the_story_goes(text, who, [(one.name, one.tells) for one in session.scenario.npcs], cast(session))
 
 
 def _on_record(session: SessionState, sources: Sequence[AuthoritativeAction]) -> dict[str, list[str]]:
@@ -718,13 +717,23 @@ _YOU_GO = re.compile("(?:让|要不)?[你您](?:们)?(?:俩|几个)?(?:就|先|�
 _THEY_STAY = re.compile("(?:让|叫|请|留)(?!我)[^，。！？；“”]{1,10}?(?:留在?|待在|等在|等着|守[着在]|盯[着住]|看[着住])[^，。！？；“”]{0,12}[，。；]?")
 
 
+_A_QUESTION = re.compile("(问[^，。：:“”？?！!]{0,14}[：:，])[^。！“”]*[？?]")
+
+
+def only_a_question(text: str) -> bool:
+    """“I ask the mason: what are you going over there for?” Nobody has set out because of that."""
+    return bool(_A_QUESTION.search(text)) and len(_A_QUESTION.sub("", text).strip("。 ")) < 6
+
+
 def own_way(text: str) -> str:
-    """“You take the hospital, I'll take the bookshop”: where the one who speaks is going."""
+    """“You take the hospital, I'll take the bookshop”: where the one who speaks is going. What he asks somebody is no plan."""
+    text = _A_QUESTION.sub(r"\1", text)
     rest = _THEY_STAY.sub("", _YOU_GO.sub("", text))
     return rest if rest != text and re.search("我(?:们)?(?:自己|一个人|则|就|先)*(?:去|到|上|回)", rest) else text
 
 
 def split_up(text: str) -> bool:
+    text = _A_QUESTION.sub(r"\1", text)
     return bool(_SPLITS.search(text)) or bool(_YOU_GO.search(text)) and own_way(text) != text
 
 

@@ -165,6 +165,12 @@ def bearing_on(text: str, said: Sequence[tuple[str, str]], *, who: str = "", cas
     return [said[at][1] for at in sorted({*near[:most - len(own)], *own})]
 
 
+def as_the_story_goes(text: str, who: str, tells: Sequence[tuple[str, Sequence[str]]], cast: Sequence[Somebody] = ()) -> list[str]:
+    """What the module has people say about this, whether or not anybody has asked them yet. His own lines first."""
+    lines = [(name, f"{name}说：「{line}」") for name, each in tells for line in each]
+    return [line for mine in (True, False) for line in bearing_on(text, [one for one in lines if (one[0] == who) is mine], cast=cast, most=2)] if who else []
+
+
 # --- holding it against the record -----------------------------------------------------------------------------------
 
 NOTHING = "没有"

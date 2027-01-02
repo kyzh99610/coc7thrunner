@@ -114,6 +114,17 @@ def straight(who: str, lines: Sequence[str], turn: int, *, asked: str = "", refu
     return f"{who}{'的口气松动了' if warmer else '想了想'}：“{'' if answers else '这个我答不上来。要说别的，'}{lines[0]}”"
 
 
+_WANTS_A_FIGURE = re.compile("几|多少|多久|多大|多长|什么时候|何时|哪[一]?[天年]")
+_A_TIME = re.compile("今[早天晚]|昨[天晚夜]|前[天晚]|早上|上午|中午|下午|傍晚|晚上|夜里|半夜|天[亮黑]")
+
+
+def says_again(asked: str, text: str, who: str) -> bool:
+    """He has said it before, and it answers this question too. That beats “I cannot tell”."""
+    words = "".join(re.findall("[“「]([^“”「」]*)[”」]?", text))
+    return bool(words) and not dodges(text) and bool(
+        has_to_do(asked, words, but=(who, who.split("·")[0])) or _WANTS_A_FIGURE.search(asked) and (_A_FIGURE.search(words) or _A_TIME.search(words)))
+
+
 _A_FIGURE = re.compile("[零一两二三四五六七八九十百千半\\d]+(?:个|年|天|点|次|岁|位|人|枚|块|里|条|只|间|层|号|月|日)")
 _LETS_OUT = re.compile("说(?!服)|[答讲]|提[到起醒]|补充|告诉|点[点了]?[点头]|摇[摇了]?头|承认|报出|表示|抱怨|嘟囔|嘀咕|念叨|[指递推拿掏翻让松放开给带领写画交]|[叫称]")
 
