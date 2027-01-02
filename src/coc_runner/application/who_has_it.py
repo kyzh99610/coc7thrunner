@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from coc_runner.domain.belongings import Kept, ledger
+from coc_runner.domain.blows import struck
 from coc_runner.domain.companion_check import task_resolution_payload
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.player_declaration import withdrawn_player_action_ids
@@ -16,6 +17,15 @@ def rolled(session: SessionState, action_id: str) -> bool | None:
     first = next((action for action in session.authoritative_actions
                   if action.structured_action.get("source_player_action_id") == action_id and "success" in action.structured_action), None)
     return bool(task_resolution_payload(effective_rule_check_receipt(session.authoritative_actions, first)).get("success")) if first else None
+
+
+def beaten(session: SessionState) -> dict[str, tuple[str, str]]:
+    """Who of the people in the story has been struck by a player and is not likely to forget it: name -> (by whom, how)."""
+    called = {person.actor_id: person.display_name for person in session.participants}
+    people, withdrawn = [npc.name for npc in session.scenario.npcs], withdrawn_player_action_ids(session)
+    return {whom: (called[action.actor_id], action.text) for action in session.authoritative_actions
+            if action.actor_id in called and action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE and action.action_id not in withdrawn
+            and action.invalidated_by_rollback_version is None and (whom := struck(action.text, called[action.actor_id], people)) and rolled(session, action.action_id)}
 
 
 def kept(session: SessionState) -> list[Kept]:

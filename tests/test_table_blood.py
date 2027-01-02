@@ -11,7 +11,7 @@ from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import ONLY_GRABS, looks_for, why_not, will_do, without_staring
 from coc_runner.application.what_stands import mate_asked
-from coc_runner.application.who_has_it import kept
+from coc_runner.application.who_has_it import beaten, kept
 from coc_runner.domain.belongings import ledger, only_grabs, out_of_reach_now, taken, wrests
 from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
@@ -383,3 +383,17 @@ def test_who_has_not_been_hurt_has_no_wound(app) -> None:  # noqa: F811
     assert words.without_old_wounds(now, "死者腰上的伤口有两指宽，翻着白边。周叙凑近看那道伤口。") == "死者腰上的伤口有两指宽，翻着白边。周叙凑近看那道伤口。"
     now.character_states[_who(now, "周叙").actor_id].current_hit_points -= 2
     assert words.without_old_wounds(now, "周叙肩膀上的伤口在雨里渗血。") == "周叙肩膀上的伤口在雨里渗血。"
+
+
+def test_whoever_has_been_struck_remembers_by_whom(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, _own_module(app), 3)
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    table = _seat(app, session_id, names=MATES)
+    for total, hit in ((99, {}), (2, {"顾三": ("江宁", "我抄起扳手，对着顾三的腿敲。")})):
+        _dice(app, total)
+        now = _round(table, app, session_id, llm, {"江宁": "我抄起扳手，对着顾三的腿敲。"})
+        rolls = [action.structured_action for action in now.authoritative_actions if "success" in action.structured_action]
+        assert rolls and "斗殴" in str(rolls[-1]), "nobody rolls first aid for a blow, and nobody stands there and waits for it"
+        assert beaten(now) == hit
+    gu = next(npc for npc in now.scenario.npcs if npc.name == "顾三")
+    assert words._person(now, gu)["hurt_by"] == "江宁冲他动过手：我抄起扳手，对着顾三的腿敲。"

@@ -15,11 +15,11 @@ from pydantic import BaseModel, Field, RootModel
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.own_ideas import ONLY_GRABS, far_away, things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
-from coc_runner.application.who_has_it import kept, spoken_of as where_they_are
+from coc_runner.application.who_has_it import beaten, kept, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
 from coc_runner.domain.belongings import only_grabs, out_of_reach_now, undoes, wrests
-from coc_runner.domain.blows import Blow, nurses, struck
+from coc_runner.domain.blows import Blow, in_hand, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
 from coc_runner.domain.company import asked_along, sent_away
@@ -263,6 +263,10 @@ def roll_choices(session: SessionState, source: AuthoritativeAction, *, searchin
 
     Nobody rolls for an empty drawer, except where people play: to them, being asked for a roll would say “there is something here”."""
     own = scores(session, source.actor_id)
+    if strikes(session, source):
+        sheet = next(person.character for person in session.participants if person.actor_id == source.actor_id)
+        return {key[6:]: key for skill in dict.fromkeys((in_hand(source.text, sheet).skill, "斗殴")) for key in own
+                if key.startswith("skill:") and effective_skill_key(key[6:]) == effective_skill_key(skill)}
     fitting = suggested_checks(source.text, own)
     keys = [key for key in dict.fromkeys([*fitting, *(key for key in _USUAL if key in own)])
             if (key not in TALK or own[key] >= _PRESENTABLE) and (searching or key not in _SEARCHING or key in fitting and not all_ai(session))]
@@ -384,6 +388,12 @@ def goes_for(session: SessionState, source: AuthoritativeAction) -> SessionParti
     return mate if mate and _within_reach(session, source, mate) else None
 
 
+def strikes(session: SessionState, source: AuthoritativeAction) -> str:
+    """Whom of the people in the story this deed hits. He does not stand there and wait for it, so it is rolled."""
+    here = [npc.name for npc in voices_here(session, str(source.actor_id)) if npc.name not in lost(session)]
+    return struck(source.text, names(session).get(str(source.actor_id), ""), here) if here else ""
+
+
 def snatches(session: SessionState, source: AuthoritativeAction) -> tuple[SessionParticipant | None, str]:
     """(from whom, what): two hands on the same piece of paper."""
     others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
@@ -457,7 +467,7 @@ def player_context(
              if all(scene in known_exits(session, actor) for actor in actors[1:])]
     people, gone = [npc for npc in voices_here(session, actors[0]) if _met(session, npc, actors)], lost(session)
     clues = [clue for clue in session.scenario.clues if all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in actors)]
-    playing = []
+    playing, bruised = [], beaten(session)
     for actor in actors:
         person = next(p for p in session.participants if p.actor_id == actor)
         state = session.character_states.get(actor)
@@ -485,7 +495,7 @@ def player_context(
         "era": era_of(session),
         "why_you_came": cut(session.scenario.hook, 260),
         "place": {"name": here.title, "looks_like": cut(here.summary, 300)},
-        "people_here": [{"name": npc.name, "role": npc.role or "", **({"state": "已经不在了"} if npc.name in gone else {})} for npc in people],
+        "people_here": [{"name": npc.name, "role": npc.role or "", **({"state": "已经不在了"} if npc.name in gone else {"state": f"{bruised[npc.name][0]}打伤了他，他记着"} if npc.name in bruised else {})} for npc in people],
         "can_go_to": [{"name": scene.title, "been_there": scene.scene_id in been} for scene in exits],
         "clues": [{"title": clue.title, "text": cut(texts.get(clue.clue_id, ""), 160)} for clue in clues][-8:],
         "recently": _spoken(session, [event for event in first.visible_events if event.event_id in shared], 7),
@@ -736,6 +746,7 @@ def _person(session: SessionState, npc: ScenarioNPC, says: Mapping[str, Any] = M
     if how := lost(session).get(npc.name):
         return {"name": npc.name, "role": npc.role or "", "state": f"已经不在了，不会再说话和走动：{how}"}
     return {"name": npc.name, "role": npc.role or "", "attitude": runtime.stance if runtime else npc.initial_attitude,
+            **({"hurt_by": f"{hit[0]}冲他动过手：{cut(hit[1], 80)}"} if (hit := beaten(session).get(npc.name)) else {}),
             **({"walks_with_them": "是"} if session.auto_table and npc.npc_id in session.auto_table.along else {}),
             "notes": [cut(note, 160) for note in npc.keeper_notes[:3]], **says}
 

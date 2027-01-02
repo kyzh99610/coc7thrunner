@@ -657,6 +657,8 @@ class AutoTableService:
                     roll = words.NO_ROLL  # A second look always pays off: no clue is lost to bad dice for good.
             if words.who_might_see(session, source) and (quick := words.quick_hands(session, str(source.actor_id))):
                 roll, offered.rolls[name][quick[0]] = quick  # Behind their backs, but in the same room.
+            if roll == words.NO_ROLL and words.strikes(session, source):
+                roll = next(iter(offered.rolls[name]), roll)
             if words.looks_after(session, source) and "急救" in offered.rolls[name]:
                 roll, finds = "急救", ""  # A life hangs on it, so the dice come out.
             hard = one.difficulty == "困难" and offered.rolls[name].get(roll) != "attribute:luck"
