@@ -28,13 +28,8 @@ def _said(**changes: Any) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("name", EXAMPLES.values())
-def test_our_own_stories_have_nobody_in_the_room_who_is_nobody_in_the_book(name: str) -> None:
-    told = [advice.what for advice in playability(read_bundled_draft(name))]
-    assert not [line for line in told if "却没有这个人" in line or "有人问就肯说的话" in line or "底细" in line or "哪一年" in line]
-
-
-def test_the_bathhouse_has_nothing_to_complain_about() -> None:
-    assert not _said()
+def test_there_is_nothing_to_complain_about_in_our_own_stories(name: str) -> None:
+    assert not playability(read_bundled_draft(name))
 
 
 @pytest.mark.parametrize(("where", "what", "changes"), [
