@@ -50,15 +50,40 @@ def _pairs(text: str) -> set[str]:
     return {run[at:at + 2] for run in re.findall("[一-龥]+", text) for at in range(len(run) - 1)}
 
 
+def known_as(session: SessionState) -> dict[str, str]:
+    """“老周” all through the module is 周守潮 in its list of people, as long as there is only one Zhou."""
+    story = session.scenario
+    book = "\n".join([story.hook, *(part for scene in story.scenes for part in (scene.summary, *scene.keeper_notes)), *(part for clue in story.clues for part in (clue.text, *clue.alternate_paths)),
+                      *(part for npc in story.npcs for part in (npc.role or "", *npc.tells, *npc.keeper_notes))])
+    listed = [npc.name for npc in story.npcs if re.fullmatch("[一-龥]{2,3}", npc.name)]
+    return {called: name for name in listed if sum(other[0] == name[0] for other in listed) == 1
+            for called in (f"老{name[0]}", f"小{name[0]}") if called in book and called not in "".join(listed)}
+
+
+def _speaker_away(session: SessionState, clue: ScenarioClue) -> bool:
+    """The clue is what somebody says, and he is not here to say it."""
+    runtimes, nicknames = session.canonical_state.npc_runtime if session.canonical_state else {}, known_as(session)
+    said = [*re.findall("([^。！？“”\n]{0,60}?)[：“]", clue.text)[:3], *re.findall("^[^，。！？]{2,8}", clue.text)]
+    speakers = [npc for npc in session.scenario.npcs for called in (npc.name, npc.name[-2:], *(nick for nick, name in nicknames.items() if name == npc.name))
+                if any(re.search(f"{re.escape(called)}(?!的|家|写|留|签|记|画)", lead) for lead in said)]
+    return bool(speakers) and not any((one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.active_scene_id == session.current_scene.scene_id for npc in speakers)
+
+
 def within_reach(session: SessionState, said: str = "") -> list[Lead]:
     """What can be found where somebody is standing now. ``said``: what they do. Whoever hits on the second way takes it."""
-    here, elsewhere = session.current_scene.scene_id, _still_to_see(session) if rounds_without_a_find(session) < _STUCK else {}
+    here, elsewhere, stuck = session.current_scene.scene_id, _still_to_see(session), rounds_without_a_find(session) >= _STUCK
     ways = {one.key: " ".join(method for scene, method in one.source_pairs if here.endswith(f".scene.{scene}"))
             for one in (session.scenario.authoring_source.clues if elsewhere and session.scenario.authoring_source else ())}
+    people = _pairs(" ".join(npc.name for npc in session.scenario.npcs))
 
-    def offered(clue: str) -> bool:
-        return elsewhere.get(clue, here) == here or len(_pairs(ways.get(int(clue.rpartition(".")[2]), "")) & _pairs(said)) >= 2
-    return [lead for lead in unseen(session) if lead.here and offered(lead.clue.clue_id)]
+    def offered(clue: ScenarioClue) -> bool:
+        if elsewhere.get(clue.clue_id, here) == here:
+            return True
+        if _speaker_away(session, clue):
+            return False  # “He turns the gong over and says”, and he is down at the shore.
+        way = ways.get(int(clue.clue_id.rpartition(".")[2]), "")
+        return stuck or len((_pairs(way) & _pairs(said)) - people) >= (3 if len(way) > 80 else 2)
+    return [lead for lead in unseen(session) if lead.here and offered(lead.clue)]
 
 
 def _open(session: SessionState, scene: ScenarioScene) -> bool:
@@ -331,10 +356,13 @@ def best_way_on(session: SessionState) -> ScenarioScene | None:
     if there := way_to_the_ending(session):
         return there
     core = {lead.clue.clue_id for lead in unseen(session) if lead.clue.core_clue_flag}
-    ways = exits(session)
+    ways = sorted(exits(session), key=lambda scene: been_in(session, scene))  # A clue with two places is found where nobody has been yet.
+    best = next_decision(session)
+    if not core and best and best.keeper_outcome and best.keeper_outcome.scene_id == session.current_scene.scene_id:
+        return None  # It is settled right here.
     return next((scene for scene in ways if core & set(scene.linked_clue_ids)), None) or next(
         (scene for scene in ways if _hides_something(session, scene)), None) or next(
-        (scene for scene in ways if (best := next_decision(session)) and best.keeper_outcome and scene.scene_id == best.keeper_outcome.scene_id), None) or next(
+        (scene for scene in ways if best and best.keeper_outcome and scene.scene_id == best.keeper_outcome.scene_id), None) or next(
         (scene for scene in ways if _awaits_a_decision(session, scene)), None)
 
 

@@ -153,7 +153,7 @@ def straight(who: str, lines: Sequence[str], turn: int, *, asked: str = "", refu
 
 
 _WANTS_A_FIGURE = re.compile("几|多少|多久|多大|多长|什么时候|何时|哪[一]?[天年]")
-_A_TIME = re.compile("今[早天晚年]|昨[天晚夜]|[前去]年|前[天晚]|早上|上午|中午|下午|傍晚|晚上|夜里|半夜|天一?[亮黑]")
+_A_TIME = re.compile("天[没刚快不][亮黑]|鸡叫|今[早天晚年]|昨[天晚夜]|[前去]年|前[天晚]|早上|上午|中午|下午|傍晚|晚上|夜里|半夜|天一?[亮黑]")
 _ROUGHLY = re.compile("[零两二三四五六七八九十百千半几\\d]|一[个年天点次岁位人枚块条只间层号月日件把辆头把]|[春夏秋冬]|上[个]?[周月]|礼拜|星期|周末|刚|一直|从小|打小|[好多]些?年|不久|很久|早就|小时候|一辈子|没[有几]"
                       "|不[知晓]|不清楚|记不|说不[准好上]|答不|没(?:数|留意|注意|问|听|记)|不(?:能|该|想|方便|便|好)[说讲告提]|别问|谁知道|问(?:他|她|别人)")
 
@@ -177,6 +177,8 @@ def beside_the_point(asked: str, text: str) -> bool:
     """“Since when has he been with you?”, and the answer is what a reliable man he is. Whoever asks for a number or a day wants one, or hears that there is none."""
     words = re.sub("[一两二三四五六七八九十几\\d]+([道遍句趟声番根])", lambda found: found[0] if found[1] in asked else "", "".join(re.findall("[“「]([^“”「」]*)[”」]?", text)))
     words, question = _of_that_kind(asked.partition("：")[2] or asked, words), asked.partition("：")[2] or asked
+    if words and re.search("几点|几时", question) and not (_A_TIME.search(words) or re.search("[点时]|不[知清记]|记不|答不|没[注留听数]", words)):
+        return True  # “I know it to the minute” does not say which.
     return bool(words) and bool(_WANTS_A_FIGURE.search(question)) and not (_ROUGHLY.search(words) or _A_TIME.search(words))
 
 

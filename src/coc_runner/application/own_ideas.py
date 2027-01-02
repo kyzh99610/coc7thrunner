@@ -15,6 +15,10 @@ DONE_BEFORE = "这件事已经做过了，再做也是一样。换一件别的�
 SAME_QUESTION = "队友已经在问「{}」了。别再问这一句：去看一样东西，或者问另一件事。"
 ELSEWHERE = "{0}不在这里，那边的东西现在碰不到。要么动身去{0}，要么查眼前的东西。"
 IN_VAIN = "「{}」已经问过好几遍，没有问出来。别再追这一句：换一样东西查，或者动手去做。"
+ASKED_BEFORE = "「{}」上一轮已经有人问过了。照刚才听到的往下走：问一件新的事，或者动手去做。"
+NOTHING_MORE = "{}已经翻来覆去看过好几回，没有别的了。去看另一样东西，问另一件事，或者动身去别处。"
+PUT_IT_AWAY = "{}前两回刚用过，收起来。这次空着手去做，或者用这里有的东西。"
+HANDS_OFF = "没做坏事的人，别去按住、拉扯。把话问出口，或者去看一样东西。"
 MATES_KNOW_NO_MORE = "{}是你的队友，这里的事他知道的不比你多。自己动手去看、去试，或者问在场的别人。"
 NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的东西，或者动身去找。"
 NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
@@ -22,6 +26,16 @@ NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
 _TOWARDS = re.compile("(?:去|到|往|回|进|奔|赶|冲|跑|溜|摸|上|下|离开|走|从|向|朝|通|在|是|叫|找|说起?|提到?|问|画着|写着|标着|关于|[“「（])(?:了|着|那个?|这个?)?$")
 _ABOUT_THE_WORLD = re.compile("谁|哪|几[个点年天层]|多少|什么|有没|是不是|[吗？?]$")
 _BETWEEN_US = re.compile("你|咱|我们|要不要|敢不敢|一起|先|怕|伤|累|冷|饿|疼|痛|信|觉得|打算|怎么办|准备")
+
+
+_ONE_WAY_TO_ASK = (("多少年|几年|多长时间|多少天|几天|多少日子", "多久"), ("什么时候|啥时候|何时|哪一?[年天日]|几时", "何时"), ("什么人|哪个人|何人", "谁"), ("到底|究竟|[这那]|[个根张只把件块条截道]|[是的了着在呢吗啊吧]|一直|可曾|曾经", ""))
+
+
+def _gist(question: str) -> set[str]:
+    """“How many years has this nail been in?” and “since when, exactly, is the nail there” are the same few words."""
+    for ways, one in _ONE_WAY_TO_ASK:
+        question = re.sub(ways, one, question)
+    return runs(question, size=2)
 
 
 def question_in(text: str) -> str:
@@ -34,12 +48,58 @@ def question_in(text: str) -> str:
 
 def asks_the_same(text: str, others: Iterable[str]) -> str:
     """The question somebody else is asking in this very round, if this is it once more."""
-    mine = runs(question_in(text), size=2)
+    mine = _gist(question_in(text))
     for other in others:
-        theirs = runs(said := question_in(other), size=2)
-        if min(len(mine), len(theirs)) >= 3 and len(mine & theirs) >= .6 * min(len(mine), len(theirs)):
+        theirs = _gist(said := question_in(other))
+        both = mine & theirs
+        to_the_point = len(both) >= 3 and any(re.fullmatch("谁[^，]|[^，]谁|[^多]多|[^何]何|时[^，]", pair) for pair in both)
+        if min(len(mine), len(theirs)) >= 3 and (len(both) >= .6 * min(len(mine), len(theirs)) or to_the_point):
             return re.sub("^[，,：: ]+", "", said)[:30]
     return ""
+
+
+_GRABS = re.compile("(?:按住|抓住|拽住|揪住|攥住|扣住|拉住|掐住|扯住|捏住)[^，。“”：]{0,8}?(?:的?(?:手[腕背臂]?|胳膊|肩膀?|衣领|领口|领子|袖子))|(?:拍|打|抽|扇)在?[^，。“”：]{0,8}(?:脸|耳光|巴掌)|逼(?:着|问)?[^，。“”：]{1,8}?[写说交讲认开]|推搡|踹[^，。“”：]{0,4}[他她人]")
+
+
+def grabs_somebody(text: str) -> bool:
+    return bool(_GRABS.search(re.sub("[“「][^”」]*[”」]?", "", text)))
+
+
+def asked_a_round_ago(text: str, lately: Iterable[str]) -> str:
+    """A friend's question, nearly word for word, after everybody has heard the answer."""
+    mine = runs(question_in(text), size=2)
+    return question_in(text).strip("，,：: ")[:30] if len(mine) >= 4 and any(len(mine & runs(question_in(old), size=2)) >= .8 * len(mine) for old in lately) else ""
+
+
+def to_nobody(text: str) -> str:
+    """In an empty place “who tied this?” is asked of the air. What he does along with it is enough."""
+    deed = re.sub("[：:，,]?[“「][^”」]*[”」]", "", text).strip("，。,. ")
+    return f"{deed}。" if len(deed) >= 8 and "“" in text and _ABOUT_THE_WORLD.search(asked := question_in(text)) and not _BETWEEN_US.search(asked) and not deed.endswith(("喊", "说", "道", "问")) else text
+
+
+def worn_out_thing(text: str, earlier: Sequence[str], things: Iterable[str]) -> str:
+    """The nail in the wall, which this table has now looked at from every side."""
+    deed = re.sub("[“「][^”」]*[”」]?", "", text)
+    return next((thing for thing in things if thing[-2:] in deed and sum(thing[-2:] in old for old in earlier) >= 3), "")
+
+
+_PROPS = re.compile("听诊器|放大镜|手电筒?|急救包|手帕|笔记本|本子|相机|怀表")
+
+
+def same_prop(text: str, mine: Sequence[str]) -> str:
+    """The doctor and his stethoscope, on the wall, on the pipe and on the gong."""
+    found = _PROPS.search(re.sub("[“「][^”」]*[”」]?", "", text))
+    return found[0] if found and sum(found[0][:2] in old for old in mine[-4:]) >= 2 else ""
+
+
+def without_echo(text: str, heard: Iterable[str]) -> str:
+    """“That nail has been there eleven years, like him”, says the widow, and then the player says it too."""
+    said = re.search("[：:，,]?[“「]([^”」]{6,})[”」]", text)
+    mine = runs(said[1], size=3) if said else set()
+    if not said or not mine or any(len(mine & runs(line, size=3)) >= .8 * len(mine) for line in heard) is False:
+        return text
+    deed = text.replace(said[0], "").strip("，。,. ")
+    return f"{deed}。" if len(deed) >= 6 and not deed.endswith(("喊", "说", "道", "问")) else ""
 
 
 def asked_in_vain(text: str, earlier: Iterable[str]) -> str:
@@ -50,7 +110,11 @@ def asked_in_vain(text: str, earlier: Iterable[str]) -> str:
 def far_away(text: str, here: str, places: Iterable[str]) -> str:
     """The other place whose things he lays his hands on from here. Whoever sets out for it, or only speaks of it, does no such thing."""
     told = re.sub("(?:问|打听|告诉|请教|聊)[^。；]*", "", re.sub("[“「][^”」]*[”」]?", "", text))
-    for place in sorted({place for place in places if len(place) > 2 and place != here and place not in here and here not in place}, key=len, reverse=True):
+    for place in sorted({place for place in places if place != here and place not in here and here not in place}, key=len, reverse=True):
+        if len(place) < 3:  # “码头” is in every other sentence. Only “I leaf through the 船行 papers” lays hands on it.
+            if re.search(f"(?:翻|摸|撬|拆|掀|抽|搜|检查|查看)(?:开|了|看|一下)?{re.escape(place)}", told):
+                return place
+            continue
         for found in re.finditer(re.escape(place), told):
             if _TOWARDS.search(told[:found.start()]) or re.search(f"(?:去|到|往|回|进|赶到|冲到|走到){re.escape(place)}", told):
                 break
@@ -75,20 +139,29 @@ def own_part(text: str, others: Iterable[str]) -> str:
 
 
 def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str], here: str = "", places: Iterable[str] = (),
-            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = ()) -> str:
+            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "") -> str:
     """What is wrong with this idea, for the one who had it, or nothing. ``again``: he or somebody else has done the same already.
-    ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before."""
+    ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before, and ``lately`` in the last.
+    ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out."""
     if not text:
         return NOT_CLEAR
     if too_early:
         return NOT_INVENTED.format(too_early)
     if asked := asks_the_same(text, taken):
         return SAME_QUESTION.format(asked)
+    if asked := asked_a_round_ago(text, lately):
+        return ASKED_BEFORE.format(asked)
+    if grabs_somebody(text):
+        return HANDS_OFF
     if asked := asked_in_vain(text, earlier):
         return IN_VAIN.format(asked)
     if again:
         return DONE_BEFORE
-    if place := far_away(text, here, places):
+    if worn:
+        return NOTHING_MORE.format(worn)
+    if prop:
+        return PUT_IT_AWAY.format(prop)
+    if place := far_away(text, here, places) or elsewhere:
         return ELSEWHERE.format(place)
     if away:
         return NOT_AROUND.format(away)

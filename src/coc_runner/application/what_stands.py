@@ -132,12 +132,14 @@ _NOBODY_YET = re.compile("“|(?:头也|没[看抬回接有]|瞥|盯着|抬[起�
 
 
 _ADDRESSED = re.compile("(?:问|请教|告诉|打听|喊住?|劝|骗|求|对|向|跟|和)(?:了|着|一下|一?声)?(?:那个|这个|那位|这位)?([^，。：:“”「」？?！!、；\\s]{1,14}?)(?:说道?|道|问道?|喊道?|搭话|搭腔|打招呼|开口)?[，：:“「]|[给递](?:了|到)?([^，。：:“”「」？?！!、；\\s]{2,14}?)(?:看|瞧|过目)(?:看|一眼|一看)?[，：:“「]")
+_POINTED = re.compile("[照看指走望朝面转伸冲奔跑扑靠凑射打扔投倒挪移推拉]$")
 _NO_NAME = re.compile("^(?:[他她它你您我咱]们?|对方|自己|大家|大伙儿?|所有人|别人|人|谁|一下|一句|清楚|明白|话|起|题|候|路)$")
 
 
 def addressed(text: str) -> str:
     """“I ask the bodyguard Hill: since when has the cook been here?” is for the bodyguard, whoever else is in the question."""
-    who = (found[1] or found[2]) if (found := _ADDRESSED.search(text)) else ""
+    found = next((one for one in _ADDRESSED.finditer(text) if not _POINTED.search(text[:one.start()])), None)  # “I point the lamp at the stove and ask the widow”
+    who = (found[1] or found[2]) if found else ""
     return "" if _NO_NAME.match(who) else who
 
 

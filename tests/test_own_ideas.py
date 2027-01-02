@@ -5,10 +5,11 @@ import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words
 from coc_runner.application.own_ideas import (
-    DONE_BEFORE, NOT_CLEAR, asks_the_same, far_away, own_part, question_in, things_in, why_not,
+    DONE_BEFORE, HANDS_OFF, NOT_CLEAR, asks_the_same, far_away, own_part, question_in, same_prop, things_in, to_nobody, why_not, without_echo,
+    worn_out_thing,
 )
-from coc_runner.application.straight_answers import keeps_it_back, pictures, without_old_pictures
-from coc_runner.application.what_stands import in_his_own_words, somebody
+from coc_runner.application.straight_answers import beside_the_point, keeps_it_back, pictures, without_old_pictures
+from coc_runner.application.what_stands import addressed, in_his_own_words, somebody
 from coc_runner.domain import auto_table
 from coc_runner.domain.models import ActorType, VisibilityScope
 from coc_runner.domain.table_claims import unfounded
@@ -157,3 +158,119 @@ def test_nobody_keeps_his_head_down_all_evening() -> None:
     told = ["裴冬生没抬头，说：“灯坏了。”", "他头也不抬：“明天来。”"]
     used = set().union(*map(pictures, told))
     assert without_old_pictures("裴冬生没抬头，说：“蓝绳穿过秤盘。”", used=used, names=["裴冬生"]) == "裴冬生说：“蓝绳穿过秤盘。”"
+
+
+def test_the_same_question_in_other_words_is_still_the_same() -> None:
+    assert asks_the_same("我盯着那根铁钉，问林细娘这钉子钉了多少年。", ["我伸手去摸那根铁钉：“这钉子看着像旧物，到底钉了几年？”"])
+    assert asks_the_same("我问方其昌：“这张单子是谁签的？”", ["我问周磬：“这单子谁签的名？”"])
+    assert not asks_the_same("我问方其昌：“昨晚谁来过？”", ["我问周磬：“这张单子什么时候签的？”"])
+
+
+def test_a_round_later_everybody_has_heard_the_answer() -> None:
+    lately = ["我指着破草鞋问周守潮：“这鞋里没水，谁穿这鞋？”"]
+    assert "有人问过" in why_not("我蹲下看草鞋：“这鞋里没水，谁穿这鞋？”", me="林舟", taken=[], players=["林舟"], lately=lately)
+    assert not why_not("我蹲下看草鞋：“鞋底怎么磨穿的？”", me="林舟", taken=[], players=["林舟"], lately=lately)
+
+
+def test_hands_off_people_who_have_done_nothing() -> None:
+    assert why_not("我一把按住林细娘的手：“别动。”", me="周叙", taken=[], players=["周叙"]) == HANDS_OFF
+    assert not why_not("我按住那扇门，不让风吹开。", me="周叙", taken=[], players=["周叙"])
+
+
+def test_a_nail_looked_at_three_times_has_nothing_more_to_say() -> None:
+    summary = "灶间的墙上钉着一根铁钉，门边搁着一只翻过来的鱼篓。"
+    earlier = ["我摸摸那根铁钉。", "我问这铁钉钉了几年。", "我照着铁钉看。", "我看鱼篓。"]
+    assert worn_out_thing("我凑近看看铁钉。", earlier, things_in(summary)) == "铁钉"
+    assert not worn_out_thing("我凑近看看鱼篓。", earlier, things_in(summary))
+
+
+def test_the_stethoscope_is_put_away_after_two_rounds() -> None:
+    mine = ["我拿听诊器贴住竹管。", "我问她怕不怕。", "我拿听诊器听那面锣。"]
+    assert same_prop("我拿听诊器贴住老周的手腕。", mine) == "听诊器"
+    assert not same_prop("我拿手电筒照照门外。", mine)
+
+
+def test_nobody_repeats_what_he_has_just_been_told() -> None:
+    heard = ["林细娘说：“这钉子插了十一年，和阿海一样。”"]
+    assert without_echo("我说：“这钉子插了十一年，和阿海一样。”", heard) == ""
+    assert without_echo("我蹲下来看那根钉子：“这钉子插了十一年，和阿海一样。”", heard) == "我蹲下来看那根钉子。"
+    assert without_echo("我看看钉子：“挺结实的，没松过。”", heard) == "我看看钉子：“挺结实的，没松过。”"
+
+
+def test_a_question_to_an_empty_quay_is_kept_to_oneself() -> None:
+    assert to_nobody("我蹲下摸缆桩上的麻绳，看绳结：“这绳谁结的？”") == "我蹲下摸缆桩上的麻绳，看绳结。"
+    assert to_nobody("我蹲下摸缆桩上的麻绳：“你们先别过来！”") == "我蹲下摸缆桩上的麻绳：“你们先别过来！”"
+
+
+def test_a_nickname_belongs_to_the_one_person_it_can_mean(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "sixty_second_slippers", 1)
+    now = _saved(app, session_id)
+    npc = now.scenario.npcs[0]
+    now.scenario.hook += f"大家都听老{npc.name[0]}的。"
+    assert auto_table.known_as(now) == {f"老{npc.name[0]}": npc.name}
+    assert words.by_their_names(now, f"我问老{npc.name[0]}：“锅炉谁管？”") == f"我问{npc.name}：“锅炉谁管？”"
+    now.scenario.npcs[1].name = f"{npc.name[0]}小满"
+    assert not auto_table.known_as(now)  # There are two of them now.
+
+
+def test_a_lamp_held_to_the_stove_is_no_word_to_the_stove() -> None:
+    assert addressed("我把手电照向灶膛，大声问林细娘：“这火怎么烧的？”") == "林细娘"
+    assert addressed("我对林细娘说：“这火烧得急。”") == "林细娘"
+
+
+def test_he_says_i_and_means_himself() -> None:
+    told = words.told_by_keeper("老周说：十一年前我用这面锣喊住那一潮。我要是让水重新走，就得自己举锣。", "林舟")
+    assert "林舟" not in told and told.count("我") == 2
+    assert words.told_by_keeper("我推开门，看见一张桌子。", "林舟") == "林舟推开门，看见一张桌子。"
+
+
+def test_what_has_been_settled_is_not_told_as_refused() -> None:
+    title = "劝老周自己举锣喊旧刻数"
+    assert words.undone("老周喉咙里哼了一声，没有举锣。", title) and not words.undone("老周举锣敲了三声，没有回头。", title)
+    assert words.without_undoing("老周看着水。他没有举锣。", title) == "老周看着水。"
+
+
+def test_nobody_counts_his_money_a_street_away(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "sixty_second_slippers", 1)
+    now = _saved(app, session_id)
+    runtimes, here = now.canonical_state.npc_runtime, now.current_scene.scene_id
+    away = next(npc for npc in now.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id not in (None, here))
+    told = f"门开着。{away.name}把账本翻得哗哗响。"
+    assert words.only_who_is_here(now, told, allowed=[]) == "门开着。"
+    assert words.only_who_is_here(now, told, allowed=[], comes=away.name) == told
+    assert words.only_who_is_here(now, f"{away.name}不在这里。", allowed=[]) == f"{away.name}不在这里。"
+
+
+def test_the_way_on_is_a_place_they_have_not_seen(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "sixty_second_slippers", 1)
+    now = _saved(app, session_id)
+    ways = auto_table.exits(now)
+    seen, new = ways[0], ways[1]
+    clue = next(lead.clue for lead in auto_table.unseen(now) if lead.clue.core_clue_flag)
+    for scene in now.scenario.scenes:
+        scene.linked_clue_ids = [clue.clue_id] if scene.scene_id in (seen.scene_id, new.scene_id) else []
+    now.canonical_state.scene_runtime[seen.scene_id].entry_count = 1
+    now.canonical_state.scene_runtime[new.scene_id].entry_count = 0
+    assert auto_table.best_way_on(now).scene_id == new.scene_id
+
+
+def test_a_clue_that_somebody_has_to_say_waits_for_him(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "sixty_second_slippers", 1)
+    now = _saved(app, session_id)
+    runtimes, here = now.canonical_state.npc_runtime, now.current_scene.scene_id
+    away = next(npc for npc in now.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id not in (None, here))
+    clue = now.scenario.clues[0].model_copy(update={"text": f"{away.name}把锣翻过来，说：“敲三声，水就走。”"})
+    assert auto_table._speaker_away(now, clue)
+    runtimes[away.npc_id].active_scene_id, runtimes[away.npc_id].present_in_scene = here, True
+    assert not auto_table._speaker_away(now, clue)
+    assert not auto_table._speaker_away(now, clue.model_copy(update={"text": f"{away.name}的名字写在第三行。"}))
+
+
+def test_the_exact_hour_is_not_the_exact_hour_till_it_is_named() -> None:
+    assert beside_the_point("我盯住老周：“刻数是几点几分？”", "周守潮说：“刻数我没忘过，差一刻都差不出来。”")
+    assert not beside_the_point("我盯住老周：“刻数是几点几分？”", "周守潮说：“下午三点。”")
+
+
+@pytest.mark.parametrize("text", ["我拍在门里的人脸上：“这单谁签的？”", "我抓起方其昌的笔，逼他写下签字人。", "我抓住她的胳膊往外拖。"])
+def test_nobody_is_slapped_for_an_answer(text: str) -> None:
+    assert why_not(text, me="周叙", taken=[], players=["周叙"]) == HANDS_OFF
