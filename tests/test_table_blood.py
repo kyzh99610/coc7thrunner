@@ -374,3 +374,12 @@ def test_the_mate_at_his_elbow_is_not_looked_for(app) -> None:  # noqa: F811
 
 def test_what_the_program_tells_the_model_is_not_read_out() -> None:
     assert words.whole("林舟推开门。江宁的结果跟前面讲过的对不上。那句算数。屋里没人。") == "林舟推开门。屋里没人。"
+
+
+def test_who_has_not_been_hurt_has_no_wound(app) -> None:  # noqa: F811
+    _, session_id, _, _ = _table(app)
+    now = _saved(app, session_id)
+    assert words.without_old_wounds(now, "周叙肩膀上的伤口在雨里渗血。罗平没签字。") == "罗平没签字。"
+    assert words.without_old_wounds(now, "死者腰上的伤口有两指宽，翻着白边。周叙凑近看那道伤口。") == "死者腰上的伤口有两指宽，翻着白边。周叙凑近看那道伤口。"
+    now.character_states[_who(now, "周叙").actor_id].current_hit_points -= 2
+    assert words.without_old_wounds(now, "周叙肩膀上的伤口在雨里渗血。") == "周叙肩膀上的伤口在雨里渗血。"

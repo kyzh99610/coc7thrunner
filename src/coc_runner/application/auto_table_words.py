@@ -1266,6 +1266,13 @@ def nobody_is_missing(session: SessionState, text: str) -> str:
     return mended(part for part in sentences(text) if not re.search(f"(?:{who})(?:不在(?![乎意])|多半在|(?:就|正|还)?在里[头面](?:，|。|$))", part)) if here and re.search(who, text) else text
 
 
+def without_old_wounds(session: SessionState, text: str) -> str:
+    """“The wound in his shoulder is bleeding in the rain”, and nobody has laid a hand on him all evening."""
+    whole_skins = "|".join(re.escape(person.display_name) for person in session.participants
+                           if (one := session.character_states.get(person.actor_id)) and one.current_hit_points >= person.character.max_hit_points)
+    return mended(part for part in sentences(text) if not re.search(f"(?:{whole_skins})(?:身上|头上|脸上|手上|肩膀上|胳膊上|腿上|背上|腰上|[^，。“”]{{0,3}})的?(?:旧)?伤口", part)) if whole_skins and "伤口" in text else text
+
+
 def stays_put(session: SessionState, text: str) -> str:
     """“He hurries off to the shop”, when nobody has gone anywhere: the next round begins right here."""
     here = session.current_scene

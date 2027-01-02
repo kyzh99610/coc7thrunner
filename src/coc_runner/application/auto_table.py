@@ -862,6 +862,7 @@ class AutoTableService:
 
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
+            text = text if any(one.blow for one in told) else words.without_old_wounds(session, text)
             text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, words.nobody_is_missing(session, text))
             text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=heard[one.name])
             # Somebody else has answered in his name, or nobody says that he is not there.
@@ -876,6 +877,8 @@ class AutoTableService:
         after = words.fresh("" if ruling.claims else words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         if len(session.participants) > 1:
             after = words.to_all(after)
+        if not any(one.blow for one in told):
+            after = words.without_old_wounds(session, after)
         if not ruling.stays:
             after = words.without_wishes(after)
         if not ruling.goes_to and not ruling.decision:
