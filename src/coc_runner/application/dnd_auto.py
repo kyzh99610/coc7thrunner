@@ -14,12 +14,12 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, SAID_NOTHING, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_declaration, by_name, cut, fresh, in_nobodys_mouth, is_crowd, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, only_a_question, own_way, same_again, split_up, talks_round, to_all, together, told_by_keeper, where_to, whole, works_on
+from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_a_proposal, as_declaration, by_name, cut, fresh, in_nobodys_mouth, is_crowd, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, only_a_question, own_way, same_again, split_up, talks_round, to_all, together, told_by_keeper, where_to, whole, works_on
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
-from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, answers_to, beside_the_point, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, told_this_round, without_bystanders
+from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, beside_the_point, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -262,8 +262,11 @@ class DndAutoService:
                 turn = turns.root.get(hero.name) if turns else None
                 before = [one.text for one in now.log if one.kind == "deed" and one.who == hero.hero_id][-8:]
                 text = as_declaration(turn, before, asks=not all_ai(now)) if turn else ""
+                ways = [] if all_ai(now) else [target.title for one in now.scene.exits if (target := now.adventure.scene(one.to))]
+                going = [deed.text for deed in now.deeds if not deed.private]
+                text = as_a_proposal(text, ways, going)
                 if not text or same_again(text, [*before[-6:], *taken]):
-                    text = words.spare_deed(now, hero, taken)
+                    text = as_a_proposal(words.spare_deed(now, hero, taken), ways, going)
                 taken.append(text)
                 if not still_on():
                     return
@@ -384,14 +387,15 @@ class DndAutoService:
 
         def unsteady(texts: Mapping[str, str]) -> dict[str, str]:
             """By hero: the line of the record that this cannot be true along with. Whoever has been talked round may change his story."""
-            return {one.name: line for one in told if texts.get(one.name) and not one.learns and not (one.roll and not one.failed and talks_round(one.does))
-                    and (line := self._clashes(llm, table, batch, texts[one.name], one.does, asked[one.name], so_far=told_this_round(list(texts.items()), one.name, words.cast(table), players, texts[one.name])))}
+            said = {one.name: besides_the_clue(text, f"{one.learns}{one.missed or ''}") if one.learns else text for one in told if (text := texts.get(one.name, ""))}
+            return {one.name: line for one in told if said.get(one.name) and not (one.roll and not one.failed and talks_round(one.does))
+                    and (line := self._clashes(llm, table, batch, said[one.name], one.does, asked[one.name], so_far=told_this_round(list(texts.items()), one.name, words.cast(table), players, texts[one.name])))}
         insisted = {one.name: text for each in tries if each for one in told if (who := asked[one.name]) and says_again(one.does, text := _news(table, one, each.results, again=True), who)}
         if answer and still_on() and (odd := unsteady(news(answer))):
             again = self._ask(llm, "dnd_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, DndTelling, _LIVELY)
             better = {name: text for name, text in news(again).items() if name in odd}
             still = unsteady(better)
-            insisted = {name: text for name, text in insisted.items() if name not in odd} | {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name]))}
+            insisted = {name: text for name, text in insisted.items() if name not in odd} | {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name], [each.text for each in table.log]))}
             fine = {name: again.results[name] for name, text in better.items() if again and text and name not in {*still, *evasive(better)}}
             answer = DndTelling(results={**{name: text for name, text in answer.results.items() if name not in odd}, **fine}, after=answer.after)
         if answer and answer.after and self._clashes(llm, table, batch, answer.after, "".join(asked_for.values())):
@@ -433,7 +437,8 @@ class DndAutoService:
     def _clashes(self, llm: LocalLLMService, table: Table, batch: Sequence[Deed], text: str, does: str, who: str = "", so_far: Sequence[str] = ()) -> str:
         """What the heroes have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
         return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
-                     text, does, [*so_far, *words.own_lines(table, text, who), *words.stands(table, [deed.hero_id for deed in batch], f"{does}{text}", who)], words.here(table))
+                     text, does, [*so_far, *in_order_of_weight(words.answered_before(table, [deed.hero_id for deed in batch], does), words.own_lines(table, text, who), who),
+                                  *words.stands(table, [deed.hero_id for deed in batch], f"{does}{text}", who)], words.here(table))
 
     def _tell_round(self, table: Table, llm: LocalLLMService, still_on: Callable[[], bool]) -> None:
         context, schema = words.round_context(table, _untold(table))
@@ -613,17 +618,10 @@ def _news(table: Table, one: Told, results: Mapping[str, str], *, again: bool = 
     return in_his_own_words(_heard(table, one, results, again=again), who, people, [hero.name for hero in table.heroes], keep=f"{one.learns}{one.missed or ''}")
 
 
-def _same_answers(table: Table, does: str) -> set[str]:
-    """Where in the log this very question was answered before. Two people may give the same answer to it."""
-    heroes = {hero.hero_id for hero in table.heroes}
-    return answers_to(does, [(str(at), each.text, each.kind == "deed" and each.who in heroes) for at, each in enumerate(table.log) if each.kind in {"deed", "say"}],
-                      [*(each.name for each in table.adventure.people), *(hero.name for hero in table.heroes)]) if words.talks_to(table, does) else set()
-
-
 def _heard(table: Table, one: Told, results: Mapping[str, str], *, again: bool = False) -> str:
     """What the model has written for this hero, without what is not its to write. Bystanders may still be in it."""
     heroes, learns = {hero.hero_id for hero in table.heroes}, f"{one.learns}{one.missed or ''}"
-    same = _same_answers(table, one.does)
+    same = words.same_answers(table, one.does)
     before = [] if again else [each.text for at, each in enumerate(table.log) if each.kind in {"say", "scene"} and str(at) not in same][-6:]
     theirs = [each.text for each in table.log if each.kind == "deed" and each.who in heroes][-8:]
     cast = [each.name for each in table.adventure.people]
@@ -638,7 +636,7 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
     open_words = [*(one.learns for one in told), *(one.missed or "" for one in told), *then.values()]
     has = "\n".join([*open_words, *(fact for hero in table.heroes for fact in words.on_file(table, hero)[0])])
     earlier, says, lines = [one.text for one in table.log if one.kind in {"say", "scene"}][-12:], words.answers(table, told), []
-    same = {one.name: _same_answers(table, one.does) for one in told}
+    same = {one.name: words.same_answers(table, one.does) for one in told}
     heard = {name: [one.text for at, one in enumerate(table.log) if one.kind in {"say", "scene"} and str(at) not in keys][-12:] for name, keys in same.items()}
     names = [*(hero.name for hero in table.heroes), *(part for each in table.adventure.people for part in dict.fromkeys((each.name, each.name.split("·")[0])))]
     painted = lately(earlier)

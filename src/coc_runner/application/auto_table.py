@@ -35,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, clash, in_his_own_words, insists, somebody, told_this_round, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -419,9 +419,12 @@ class AutoTableService:
             for actor in group:
                 turn = turns.root.get(called[actor]) if turns else None
                 before = words._own_words(session, actor, 3)
-                text = words.as_declaration(turn, words._own_words(session, actor, 8), asks=len(seats_taken) < len(session.participants)) if turn else ""
-                if not text or words.same_again(text, [*before, *taken]):
-                    text = words.spare_action(session, actor, taken)
+                asks = len(seats_taken) < len(session.participants)
+                text = words.as_declaration(turn, words._own_words(session, actor, 8), asks=asks) if turn else ""
+                ways = [scene.title for scene in auto_table.exits(session)] if asks and places[actor] == session.current_scene.scene_id else []
+                text = words.as_a_proposal(text, ways, taken)
+                if not text or words.same_again(text, [*before, *taken]) or words.ahead_of_its_time(session, text):
+                    text = words.as_a_proposal(words.spare_action(session, actor, taken), ways, taken)
                 taken.append(text)
                 if not still_on():
                     return
@@ -739,13 +742,14 @@ class AutoTableService:
 
         def unsteady(texts: Mapping[str, str]) -> dict[str, str]:
             """By player: the line of the record that this cannot be true along with. Whoever has been talked round may change his story."""
-            return {one.name: line for one in told if texts.get(one.name) and not one.learns and not (one.roll and not one.missed and words.talks_round(one.action.text))
-                    and (line := self._clashes(llm, session, sources, texts[one.name], one.action.text, asked[one.name], so_far=told_this_round(list(texts.items()), one.name, people, players, texts[one.name])))}
+            said = {one.name: besides_the_clue(text, f"{one.learns}{one.missed or ''}") if one.learns else text for one in told if (text := texts.get(one.name, ""))}
+            return {one.name: line for one in told if said.get(one.name) and not (one.roll and not one.missed and words.talks_round(one.action.text))
+                    and (line := self._clashes(llm, session, sources, said[one.name], one.action.text, asked[one.name], so_far=told_this_round(list(texts.items()), one.name, people, players, texts[one.name])))}
         if still_on() and (odd := unsteady(texts)):
             again = news(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": [STEADY.format(name, line) for name, line in odd.items()]}, schema, Telling, _LIVELY))
             better = {name: again.get(name, "") for name in odd}
             still = unsteady(better)
-            insisted = {name: text for name, text in insisted.items() if name not in odd} | {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name]))}
+            insisted = {name: text for name, text in insisted.items() if name not in odd} | {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name], [event.text for event in session.timeline]))}
             texts |= better | dict.fromkeys([*still, *evasive(better)], "")
         if not still_on():
             return
@@ -797,7 +801,7 @@ class AutoTableService:
         """What the players have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
         here = [npc.name for npc in words.voices_here(session, sources[0].actor_id) if npc.name not in words.lost(session)]
         return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
-                     text, does, [*so_far, *words.own_lines(session, text, who), *words.stands(session, sources, f"{does}{text}", who)], here)
+                     text, does, [*so_far, *in_order_of_weight(words.answered_before(session, sources, does), words.own_lines(session, text, who), who), *words.stands(session, sources, f"{does}{text}", who)], here)
 
     def _publish(
         self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,

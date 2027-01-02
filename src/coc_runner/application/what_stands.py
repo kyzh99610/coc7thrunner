@@ -172,6 +172,17 @@ def as_the_story_goes(text: str, who: str, tells: Sequence[tuple[str, Sequence[s
     return [line for mine in (True, False) for line in bearing_on(text, [one for one in lines if (one[0] == who) is mine], cast=cast, most=2)] if who else []
 
 
+def in_order_of_weight(answers: Sequence[tuple[str, str]], module: Sequence[str], who: str) -> list[str]:
+    """Answers to this very question first. Whoever has given one keeps to it, even if the module meant him to say something else."""
+    spoke = any(name == who for name, _ in answers)
+    return [*(line for _, line in answers[-3:]), *(line for line in module if not (spoke and line.startswith(f"{who}说：")))]
+
+
+def besides_the_clue(text: str, clue: str) -> str:
+    """What somebody says in passing while a clue comes to light. The clue itself is always true, whatever has been said before."""
+    return "".join(part for part in re.findall("[^。！？…”]*“[^”]*”", text) if not runs(part.partition("“")[2], size=3) & runs(clue, size=3))
+
+
 # --- holding it against the record -----------------------------------------------------------------------------------
 
 NOTHING = "没有"
@@ -207,10 +218,14 @@ def could_clash(new: str, stands: Iterable[str]) -> list[str]:
     return [line for line in dict.fromkeys(stands) if len((words := runs(re.sub("^[^「]{1,12}说：", "", line), size=2)) & said) < .7 * max(1, len(words))]
 
 
-def insists(line: str, who: str, asked: str) -> str:
-    """Twice the model had him say something else. Then he says again what he has said before, if it was he who said it, and about this."""
+def insists(line: str, who: str, asked: str, heard: Iterable[str] = ()) -> str:
+    """Twice the model had him say something else. Then he says what he has said before, or what the module gives him to say, if it is about this.
+
+    ``heard``: everything told so far. “As I said” is for somebody who has said it."""
     found = re.match("([^「]{1,14})说：「(.+)」$", line)
-    return f"{who}说：“还是那句话：{found[2]}”" if found and who and who == found[1] and has_to_do(asked, found[2], but=(who,)) else ""
+    if not found or not who or who != found[1] or not has_to_do(asked, found[2], but=(who,)):
+        return ""
+    return f"{who}说：“{'还是那句话：' if any(found[2][:12] in text.replace('「', '“') for text in heard) else ''}{found[2]}”"
 
 
 _BOTH, _ONE = "都能是真的", "只能有一个是真的"
@@ -223,6 +238,8 @@ def clash(ask: Callable[[str, dict[str, Any], dict[str, Any], type[BaseModel]], 
 
     A small model that is asked “which of these does it contradict?” finds one far too often, even where two people agree.
     Shown that one line and the new one side by side, it takes most of it back."""
+    if not re.search("[“「]", new):
+        stands = [line for line in stands if "说：「" not in line]  # “Nobody uses that door”, he says, and there are the footprints. That is what looking is for.
     if not worth_checking(new) or not (stands := could_clash(new, stands)):
         return ""
     lines = {str(at): line for at, line in enumerate([*([f"现在就在这里的人：{'、'.join(here)}。"] if here else []), *stands], 1)}

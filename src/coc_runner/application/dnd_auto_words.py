@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
-from coc_runner.application.straight_answers import LEAD, everyday, fitting, has_to_do, offer, offers_to_all, plain_facts, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, offer, offers_to_all, plain_facts, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
@@ -358,9 +358,24 @@ def own_lines(table: Table, text: str, who: str) -> list[str]:
     return as_the_story_goes(text, who, [(one.name, one.tells) for one in table.adventure.people], cast(table))
 
 
+def same_answers(table: Table, does: str) -> set[str]:
+    """Where in the log this very question was answered before. Two people may give the same answer to it."""
+    heroes = {hero.hero_id for hero in table.heroes}
+    return answers_to(does, [(str(at), each.text, each.kind == "deed" and each.who in heroes) for at, each in enumerate(table.log) if each.kind in {"deed", "say"}],
+                      [*(each.name for each in table.adventure.people), *(hero.name for hero in table.heroes)]) if talks_to(table, does) else set()
+
+
+def answered_before(table: Table, heard_by: Sequence[str], asked: str) -> list[tuple[str, str]]:
+    """(who, the words): what these heroes were told when this very question was asked before, in whatever words it was answered."""
+    then = same_answers(table, asked)
+    told = [one.text for at, one in enumerate(table.log) if str(at) in then and one.kind == "say" and (one.only is None or set(heard_by) <= set(one.only))]
+    return [(who, line) for who, line in statements(told, cast(table), [hero.name for hero in table.heroes]) if who]
+
+
 def _on_record(table: Table, heard_by: Sequence[str], asked: Iterable[str]) -> dict[str, list[str]]:
     """For whoever is asked now: what has been said about it, so that the answer fits."""
-    lines = [line for text in asked if (name := asks_somebody(table, text)) for line in stands(table, heard_by, text, name)]
+    lines = [line for text in asked if (name := asks_somebody(table, text))
+             for line in [*(line for _, line in answered_before(table, heard_by, text)[-2:]), *stands(table, heard_by, text, name)]]
     return {"stands": list(dict.fromkeys(lines))[:7]} if lines else {}
 
 

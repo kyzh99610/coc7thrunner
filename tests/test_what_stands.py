@@ -12,7 +12,7 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, clash, could_clash, in_his_own_words, insists, somebody, speeches, statements, told_this_round, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, somebody, speeches, statements, told_this_round, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
@@ -58,7 +58,7 @@ def test_he_has_a_name_again_when_the_sentence_with_it_is_gone() -> None:
 def test_the_same_words_twice_are_no_contradiction() -> None:
     line = "秦老板说：「昨晚我数过，住店的一共七个人。」"
     assert could_clash("秦老板说：“昨晚我数过，住店的一共七个人。”", [line, line, "张嫂说：「后门没锁。」"]) == ["张嫂说：「后门没锁。」"]
-    assert insists(line, "秦老板", "你昨晚数过住店的人吗？") == "秦老板说：“还是那句话：昨晚我数过，住店的一共七个人。”" and not insists(line, "张嫂", "几个人住店？") and not insists("雨停了。", "张嫂", "雨停了吗？") and not insists(line, "秦老板", "煤放在哪儿？")
+    assert insists(line, "秦老板", "你昨晚数过住店的人吗？", [line]) == "秦老板说：“还是那句话：昨晚我数过，住店的一共七个人。”" and not insists(line, "张嫂", "几个人住店？") and not insists("雨停了。", "张嫂", "雨停了吗？") and not insists(line, "秦老板", "煤放在哪儿？")
 
 
 _TOLD = ["林舟推开门。", "秦老板说：“昨晚我数过，住店的一共七个人。”雨还在下。", "张嫂擦着锅：“腌鱼放在后院的缸里。”", "墙角坐着一个穿灰雨衣的房客，面前的汤一口没动。", "从“码头”来到“雾港旅店”。大堂的钟停在两点十分。"]
@@ -243,6 +243,64 @@ def test_two_people_in_one_round_do_not_say_the_opposite() -> None:
     told = [("林舟", "秦老板说：“邮差是秋天来的，具体哪天我记不清。”"), ("江宁", "张嫂说：“邮差上周三才来，借了本旧书。”")]
     assert told_this_round(told, "江宁", _PEOPLE, ["林舟", "江宁"], told[1][1]) == ["秦老板说：「邮差是秋天来的，具体哪天我记不清。」"]
     assert told_this_round(told, "林舟", _PEOPLE, ["林舟", "江宁"], told[0][1]) == []
+
+
+def test_he_keeps_to_his_own_answer_even_against_the_module(tables) -> None:  # noqa: F811
+    """“On the stairs”, he said. The module has him say “at my bedside”; now it is too late for that, and “as I said” would be a lie."""
+    auto, table_id, hero = _inn(tables)
+    lines, before = iter(["贝尔纳说：“放在楼梯上。谁碰了它，谁就是贼。”", "贝尔纳说：“箱子就在我枕头底下。”", "贝尔纳说：“箱子在马厩里。”"]), ""
+
+    def picks(key, choices):
+        if key != "clash":
+            return choices[-1] if key == "verdict" else {"finds": "", "roll": "不用掷", "goes_to": "", "fight": "否"}.get(key)
+        return next((at for at, line in model.asked[-1][1]["stands"].items() if before and "放在楼梯上" in line), NOTHING)
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else _SIDES.get(key) if key in _SIDES else next(lines, ""), picks=picks)
+    before = _asks(tables, auto, table_id, hero, "我问贝尔纳：你的箱子昨晚放在哪儿？", model).log[-1].text
+    table, again = tables.table(table_id), "我再问贝尔纳：箱子昨晚到底放在哪儿？"
+    assert dnd_words.answered_before(table, [hero], again) == [("贝尔纳", "贝尔纳说：「放在楼梯上。谁碰了它，谁就是贼。」")] and dnd_words.answered_before(table, [hero], "我问贝尔纳：你打哪儿来？") == []
+    assert _asks(tables, auto, table_id, hero, again, model).log[-1].text == "贝尔纳说：“还是那句话：放在楼梯上。谁碰了它，谁就是贼。”"
+
+
+def test_what_he_has_answered_outweighs_what_the_module_gives_him() -> None:
+    module = ["秦老板说：「钥匙挂在柜台后头。」", "张嫂说：「钥匙我可没碰过。」"]
+    assert in_order_of_weight([("秦老板", "秦老板说：「在我身上，谁也不给。」")], module, "秦老板") == ["秦老板说：「在我身上，谁也不给。」", module[1]]
+    assert in_order_of_weight([("张嫂", "张嫂说：「问老秦去。」")], module, "秦老板") == ["张嫂说：「问老秦去。」", *module]
+
+
+def test_what_somebody_claims_does_not_wipe_out_the_footprints() -> None:
+    """Only what has been seen is held against what is seen."""
+    asked: list[dict] = []
+    clash(lambda key, context, schema, shape: asked.append(context), "脚印朝后门延伸，泥水已经干了。", "我看看脚印。", ["金班主说：「后门通河埠头，没人走那条。」", "后门外是河埠头，地上一直是干的。"])
+    assert [list(one["stands"].values()) for one in asked] == [["后门外是河埠头，地上一直是干的。"]]
+    asked.clear()
+    assert clash(lambda key, context, schema, shape: asked.append(context), "脚印朝后门延伸，泥水已经干了。", "我看看脚印。", ["金班主说：「后门通河埠头，没人走那条。」"]) == "" and not asked
+
+
+def test_nobody_pulls_a_telephone_out_of_his_pocket_in_1985(app) -> None:  # noqa: F811
+    say, model, _, _ = _keeper(app, ["秦老板说：“灯坏了。”"])
+    now = say("我掏出手机拍照。")
+    old, new = (now.model_copy(update={"scenario": now.scenario.model_copy(update={"hook": hook})}) for hook in ("1985 年的冬天，邮局停了电。", "2019 年的冬天，邮局停了电。"))
+    assert words.ahead_of_its_time(old, "我掏出手机拍照。") == "手机" and not words.ahead_of_its_time(new, "我掏出手机拍照。") and not words.ahead_of_its_time(old, "我举起照相机拍照。")
+    assert words.ahead_of_its_time(old, "我上网查查他。") == "网"
+
+
+def test_as_i_said_is_for_somebody_who_has_said_it() -> None:
+    line = "秦老板说：「钥匙挂在柜台后头。」"
+    assert insists(line, "秦老板", "我问秦老板：钥匙在哪儿？") == "秦老板说：“钥匙挂在柜台后头。”"
+    assert insists(line, "秦老板", "我问秦老板：钥匙在哪儿？", ["秦老板说：“钥匙挂在柜台后头。”"]) == "秦老板说：“还是那句话：钥匙挂在柜台后头。”"
+
+
+def test_a_clue_is_never_held_against_the_record() -> None:
+    clue = "秦老板的袖口沾着新鲜的煤灰，他昨夜去过后院。"
+    assert besides_the_clue("秦老板说：“箱子在楼梯上。”他的袖口沾着新鲜的煤灰。", clue) == "秦老板说：“箱子在楼梯上。”"
+    assert besides_the_clue("秦老板说：“我昨夜去过后院。”", clue) == ""
+
+
+@pytest.mark.parametrize(("text", "said", "told"), [
+    ("我去仓库找第七个信箱：“信箱在那边，我去看看。”", [], "要不要一起去后院仓库？"), ("我跟着去仓库。", ["我去后院仓库看看。"], "我跟着去仓库。"), ("我问老邢头：去仓库要钥匙吗？", [], "我问老邢头：去仓库要钥匙吗？"),
+    ("我翻翻柜台后头的单子。", [], "我翻翻柜台后头的单子。"), ("我翻完单子。这里弄完，要不要一起去后院仓库？", [], "我翻完单子。这里弄完，要不要一起去后院仓库？")])
+def test_an_ai_player_does_not_walk_off_alone(text: str, said: list[str], told: str) -> None:
+    assert words.as_a_proposal(text, ["后院仓库", "江边码头"], said) == told
 
 
 def test_half_a_speech_is_closed_before_the_other_half() -> None:

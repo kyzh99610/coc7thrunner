@@ -16,6 +16,7 @@ from coc_runner.application.npc_voice import plain_text, runs, sentences, voices
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
 from coc_runner.domain import auto_table
+from coc_runner.domain.campaign_settings import CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
@@ -178,13 +179,29 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
     for source in sources:
         carries, told = on_file(session, source)
         hidden = [clue.title for clue in session.scenario.clues if not is_clue_known_to_investigator(clue, actor_id=source.actor_id)]
-        if claim := unfounded(source.text, carries=carries, record=told, magic=False) or out_of_the_book(source.text, hidden, record=[*carries, *told, session.current_scene.summary]):
+        if thing := ahead_of_its_time(session, _unquoted(source.text)):
+            found[called[source.actor_id]] = f"这个年代还没有{thing}。"
+        elif claim := unfounded(source.text, carries=carries, record=told, magic=False) or out_of_the_book(source.text, hidden, record=[*carries, *told, session.current_scene.summary]):
             found[called[source.actor_id]] = claim.answer
         elif thing := not_at_hand(source.text, here=[session.current_scene.title, session.current_scene.summary, *carries, *told[-10:]],
                                   elsewhere=[scene.summary for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id],
                                   places=[scene.title for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id]):
             found[called[source.actor_id]] = f"这里没看见{thing}。要去别处的话，先说去哪。"
     return found
+
+
+_NOT_YET = re.compile("智能手机|手机|微信|短信|互联网|上网|网上|搜索引擎|二维码|扫码|无人机|自拍|导航仪|GPS")
+
+
+def ahead_of_its_time(session: SessionState, text: str) -> str:
+    """Whatever nobody has in their pocket in 1985, and in 1925 even less. A story that has such things in it may have more of them."""
+    found, settings = _NOT_YET.search(text), session.campaign_settings
+    if not found or settings and settings.era == CampaignEra.MODERN:
+        return ""
+    story = session.scenario
+    told = "".join([story.hook, *(scene.summary for scene in story.scenes), *(clue.text for clue in story.clues), *(line for npc in story.npcs for line in npc.tells)])
+    long_ago = settings is not None or re.search(r"1[5-9]\d\d ?年", told)
+    return "" if not long_ago or _NOT_YET.search(told) or re.search(r"(?:20\d\d|199[5-9]) ?年", told) else {"上网": "网", "网上": "网", "扫码": "二维码", "自拍": "手机"}.get(found[0], found[0])
 
 
 _AT_A_THING = re.compile("(?:(?:躲|藏|钻|爬)[在到进上]?|(?:打|撬|推|掀|翻)开|[往朝]|对着)(?:了|那[个座口扇]?)?([一-鿿]{2,5}?)(?:后面?|背后|里面?|下面?|上面?|旁边?|撒|扔|倒|喊|大喊|看看|一看|$|[，。！])")
@@ -390,6 +407,15 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
     return f"{text}说完就去{place}。" if text.endswith("”") else f"{text}，然后去{place}。"
 
 
+def as_a_proposal(text: str, ways: Iterable[str], said: Sequence[str] = ()) -> str:
+    """An AI player who wants to be off says so and waits. Nobody who is real is left behind in the hall while a friend rummages through the shed.
+
+    ``said``: what the others are doing. Whoever joins somebody already on the way simply goes."""
+    ways = list(ways)
+    place = where_to([own_way(_unquoted(text))], ways)
+    return text if not place or "一起去" in text or where_to([_unquoted(one) for one in said], ways) == place else f"要不要一起去{place}？"
+
+
 def _without_refrain(text: str, before: Sequence[str]) -> str:
     """Somebody who dabs at the bolt with a handkerchief every single round has a tic, not a character."""
     def parts(of: str) -> list[str]:
@@ -538,9 +564,21 @@ def own_lines(session: SessionState, text: str, who: str) -> list[str]:
     return as_the_story_goes(text, who, [(one.name, one.tells) for one in session.scenario.npcs], cast(session))
 
 
+def answered_before(session: SessionState, sources: Sequence[AuthoritativeAction], asked: str) -> list[tuple[str, str]]:
+    """(who, the words): what these players were told when this very question was asked before, in whatever words it was answered."""
+    if not asks_somebody(session, asked):
+        return []
+    now = {source.canonical_event_id for source in sources}
+    then = answers_to(asked, [(event.event_id, event.text, event.actor_type == ActorType.INVESTIGATOR) for event in session.timeline if event.event_id not in now], all_names(session))
+    told = [event.text for event in session.timeline if event.event_id in then and event.actor_type == ActorType.KEEPER
+            and all(event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
+    return [(who, line) for who, line in statements(told, cast(session), list(names(session).values())) if who]
+
+
 def _on_record(session: SessionState, sources: Sequence[AuthoritativeAction]) -> dict[str, list[str]]:
     """For whoever is asked now: what has been said about it, so that the answer fits."""
-    lines = [line for source in sources if (name := asks_somebody(session, source.text)) for line in stands(session, sources, source.text, name)]
+    lines = [line for source in sources if (name := asks_somebody(session, source.text))
+             for line in [*(line for _, line in answered_before(session, sources, source.text)[-2:]), *stands(session, sources, source.text, name)]]
     return {"stands": list(dict.fromkeys(lines))[:7]} if lines else {}
 
 

@@ -73,7 +73,7 @@ def test_thirteen_is_said_once() -> None:
 
 
 def test_following_somebody_is_not_asking_them_along() -> None:
-    assert not asked_along("我问护卫：你跟着贝尔纳多久了？", "贝尔纳") and asked_along("我们带着贝尔纳去厨房。", "贝尔纳")
+    assert not asked_along("我再问白姑娘：你刚才说跟着贝尔纳唱了几年？", "贝尔纳") and not asked_along("我问护卫：你跟着贝尔纳多久了？", "贝尔纳") and asked_along("我们带着贝尔纳去厨房。", "贝尔纳")
 
 
 def test_a_round_does_not_end_on_somebody_keeping_quiet() -> None:
