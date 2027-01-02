@@ -774,7 +774,7 @@ class AutoTableService:
             found = {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
                 words.told_by_keeper(words.without_undoing(words.by_their_names(session, words.whole(answer.results.get(one.name, ""))), ruling.decision if again else ""), one.name, cast), does=one.action.text, before=[] if again else heard[one.name], learns=one.learns, theirs=theirs), one.name, learns=one.learns))
                      for one in told} if answer else {}
-            own = {one.name: in_his_own_words(text, meant[one.name], people, players, keep=one.learns) for one in told if (text := found.get(one.name)) is not None}
+            own = {one.name: words.headless(in_his_own_words(text, meant[one.name], people, players, keep=one.learns)) for one in told if (text := found.get(one.name)) is not None}
             out_of_turn.clear()
             out_of_turn.update(name for name, text in own.items() if found[name] and not text)
             clues = {one.name: one.learns for one in told}

@@ -90,7 +90,13 @@ def in_hand(text: str, sheet: Character) -> Weapon:
         if one.name in told or any(len(word) > 1 and word in told for word in re.split("[、 ]", one.name)):
             return Weapon(one.name, compose_melee_damage_expression(damage_expression=one.damage_expression, damage_bonus_mode=one.damage_bonus_mode),
                           one.skill_name, impaling=one.impaling)
-    return next((weapon for words, weapon in _AT_HAND if words.search(told)), _FISTS)
+    found = next((weapon for words, weapon in _AT_HAND if words.search(told)), None)
+    if found:
+        return found
+    if "咬" in told:
+        return Weapon("牙", _FISTS.damage)
+    thing = re.search("(?:抄起|抓起|抡起|举起|拎起|捡起|操起|端起)[^，。；]*?([^，。；的里上下旁边根]{2,5})(?=[，。；]|$)", told)
+    return Weapon(thing[1], _FISTS.damage) if thing and re.search("砸|扔|抽|拍|打|甩|敲", told) else _FISTS
 
 
 def damage_done(weapon: Weapon, sheet: Character, outcome: str, *, throw: str) -> int:
@@ -152,7 +158,9 @@ def at_odds(told: str, blow: Blow) -> bool:
     if blow.grabs:
         kept_it = re.search("没(?:有)?(?:松手|抢到|夺到|够着|拿到|撒手|松开|得手)|不(?:松|放|撒)手|攥(?:紧|着|住)|护住|抽(?:回|开)|躲开|扑了?个?空|落空", told)
         return bool(told) and (blow.on not in told or bool(kept_it) is blow.lands)
-    away = re.search("(?:躲|闪|避)(?:开|过|了过去)|没(?:有)?(?:打|捅|刺|砍|射|踢|砸)中|落空|扑了?个?空|擦着|打偏|打在墙上|挡(?:住|开|下)", told)
+    away = re.search("(?:躲|闪|避)(?:开|过|了过去)|没(?:有)?(?:打|捅|刺|砍|射|踢|砸)中|落空|扑了?个?空|擦着|(?:打|砸|撞|落|扎|钉)[在到进][^，。]{0,6}(?:墙|地|门|桌|柜|空|椅|柱)|打偏|打在墙上|挡(?:住|开|下)", told)
+    if told and not (blow.lands or blow.turned) and not away:
+        return True  # He swings, and nobody hears what came of it.
     return bool(told) and (blow.hurt or blow.on) not in told or bool(blow.lands and away) or bool(
         not blow.lands and not away and re.search("打中|捅进|捅中|刺进|刺中|砍中|射中|血|倒下|倒在", told) and not blow.turned)
 

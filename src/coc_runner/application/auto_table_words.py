@@ -1604,13 +1604,18 @@ _BUSY = re.compile("(?:拍下|确认|伸手|蹲[下在到着]|退[到回]|仔细
                    "|摸[了到出]|推开|拉开|打开|撬开|低头|抬头|转身|查看|盯着|环顾|对照|比对|顺着|绕[到过])(?![^，。]{0,6}[的声])")
 
 
+def headless(text: str) -> str:
+    """“说完就转身走了”, when what was said has been cut: nobody knows who has gone."""
+    return re.sub("^(?:说完|说罢|话音|话没说完|说着)[^。！？“”]*[。！？]?\n?", "", text)
+
+
 def by_name(text: str, name: str, *, hears: str = "") -> str:
     """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”. ``hears``: whom they spoke to."""
     if re.match("[他她](?!们)", text) and (name in (first := (sentences(text) or [text])[0]) or re.match("[^。！？“”]*[：:，]“", text) or hears and keeps_quiet(first)):
         text = f"{hears or '对方'}{text[1:]}"  # “她避开江宁的目光”, “她支吾道：“……””, “她不肯多说”: that is not the one who asked.
     text = re.sub(r"^[你我他她](?!们)", name, text)
     text = re.sub("“[^”]*”?|你(?!们)", lambda found: name if found[0] == "你" else found[0], text)
-    text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}", r"\1", text)
+    text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}(?!的)", r"\1", text)
     text = re.sub(rf"^{re.escape(name)}(?=[^，。！？“”]{{0,4}}[看盯望瞪对向朝着][^，。！？“”]{{0,2}}{re.escape(name)})", hears or "对方", text)  # Nobody looks at himself.
     return f"{name}{text}" if _BUSY.match(text) else text
 

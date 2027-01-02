@@ -34,7 +34,7 @@ def taken(text: str, people: Iterable[str] = ()) -> Taken | None:
     told = _SPOKEN.sub("", text)
     if re.search("如果|要是|别|想不想|能不能|要不要|[?？]|假装", told):
         return None
-    found = re.search(f"(?:把|将)(?!他|她|你|手)([^，。；]{{1,24}}?)(?={_ON_ME.pattern}|{_GONE.pattern}|(?:{_TAKES}))", told) or re.search(
+    found = re.search(f"(?<!一)(?:把|将)(?!他|她|你|手)([^，。；]{{1,24}}?)(?={_ON_ME.pattern}|{_GONE.pattern}|(?:{_TAKES}))", told) or re.search(
         f"(?:{_TAKES})([^，。；：]{{2,24}}?)(?=[，。；：]|$|{_ON_ME.pattern}|{_GONE.pattern})", told)
     if not found:
         return None
@@ -101,8 +101,8 @@ def wrests(text: str, others: Iterable[str]) -> tuple[str, str]:
     others = list(others)
     told = _SPOKEN.sub("", text)
     for name in others:
-        if re.search(f"(?:抢|夺|拽|扯|掰|抠|抽走|搜)[^，。；]{{0,4}}{re.escape(name)}(?:的)?(?:手里|手中|手上|怀里|身上|口袋|兜|内袋|衣|包|攥|拿|藏)|(?:从|把){re.escape(name)}(?:的)?(?:手里|手中|手上|怀里|身上|口袋|兜|内袋|包)[^，。；]{{0,14}}(?:抢|夺|拽|扯|掰|掏|搜|抽)", told):
+        if re.search(f"(?:抢|夺|拽|扯|掰|抠|抽走|搜)[^，。；]{{0,4}}{re.escape(name)}(?:的)?(?:手里|手中|手上|怀里|身上|口袋|兜|内袋|衣|包|攥|拿|藏|抢|偷|那[张本封份])|(?:从|把){re.escape(name)}(?:的)?(?:手里|手中|手上|怀里|身上|口袋|兜|内袋|包)[^，。；]{{0,14}}(?:抢|夺|拽|扯|掰|掏|搜|抽)", told):
             found = taken(text, others)
-            out = re.search("(?:把|将)([^，。；]{2,16}?)(?:抢|夺|拽|扯|掰|掏|搜|抽|拿|摸|翻)|(?:抢|夺|拽|扯|掰|掏|搜|抽|拿|摸|翻)(?:过来|出来?|过|下|走|回)?([^，。；过来出下走回][^，。；]{1,15})", told[told.index(name) + len(name):])
+            out = re.search("(?<!一)(?:把|将)([^，。；]{2,16}?)(?:抢|夺|拽|扯|掰|掏|搜|抽|拿|摸|翻)|(?:抢|夺|拽|扯|掰|掏|搜|抽|拿|摸|翻)(?:过来|出来?|过|下|走|回)?([^，。；过来出下走回][^，。；]{1,15})", told[told.index(name) + len(name):])
             return name, found.thing if found else _bare(out[1] or out[2]) if out else ""
     return "", ""

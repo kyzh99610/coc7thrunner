@@ -11,7 +11,7 @@ from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import without_staring
 from coc_runner.application.who_has_it import kept
-from coc_runner.domain.belongings import ledger, out_of_reach_now, taken
+from coc_runner.domain.belongings import ledger, out_of_reach_now, taken, wrests
 from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
 from coc_runner.domain.case_ties import CaseTieBrief
@@ -273,3 +273,24 @@ def test_two_hands_on_one_paper_go_to_the_dice(app) -> None:  # noqa: F811
     hurt = [now.character_states[person.actor_id].current_hit_points < person.character.max_hit_points for person in now.participants]
     assert not any(hurt), "a tug of war costs nobody any blood"
     assert "林舟从江宁那里抢走了借阅登记簿" in "".join(event.text for event in now.timeline)
+
+
+def test_whose_fist_it_was() -> None:
+    assert words.by_name("江宁冲周叙挥拳，周叙侧身躲开，江宁的拳头落空了。", "江宁") == "江宁冲周叙挥拳，周叙侧身躲开，江宁的拳头落空了。"
+    assert words.by_name("江宁推开门，江宁走进去。", "江宁") == "江宁推开门，走进去。"
+    assert words.headless("说完就转身往门外走，脚步很快。周磬坐着没动。") == "周磬坐着没动。"
+
+
+@pytest.mark.parametrize("text, label", [("我抄起墙根旧纸捆，往周叙脸上砸。", "旧纸捆"), ("我冲过去咬江宁的脖子。", "牙"), ("我抡起椅子砸江宁。", "硬家伙"), ("我一拳打在江宁脸上。", "拳脚")])
+def test_what_he_strikes_with(app, text: str, label: str) -> None:  # noqa: F811
+    _, session_id, _, _ = _table(app)
+    assert in_hand(text, _who(_saved(app, session_id), "江宁").character).label == label
+
+
+def test_a_miss_is_told_as_one() -> None:
+    miss = Blow(by="林舟", on="周叙", weapon=Weapon("拳脚", "1d3+db"), lands=False)
+    assert at_odds("林舟抄起墙根旧纸砸向周叙。", miss) and not at_odds("林舟抄起旧纸砸向周叙，砸在了墙上。", miss)
+
+
+def test_a_grab_at_what_a_mate_has_just_grabbed() -> None:
+    assert wrests("我一把夺过江宁抢来的登记联，撕下那张纸。", ["江宁", "周叙"]) == ("江宁", "登记联")
