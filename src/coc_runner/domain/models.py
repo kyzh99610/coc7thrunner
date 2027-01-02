@@ -1105,6 +1105,7 @@ class ScenarioNPC(BaseModel):
 
 class KeeperOutcomeSpec(BaseModel):
     scene_id: str = Field(min_length=1, max_length=120)
+    anywhere: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)  # A letter burns in any stove.
     keeper_note: str = Field(min_length=1, max_length=600)
     reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
     deadline_timed_plot_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
@@ -1127,6 +1128,9 @@ class KeeperOutcomeSpec(BaseModel):
     def player_choice_cannot_be_reported(self) -> "KeeperOutcomeSpec":
         if len(set(self.required_evidence_clue_ids)) != len(self.required_evidence_clue_ids):
             raise ValueError("重大结果的必要证据不能重复。")
+        if self.anywhere and (self.reporter_npc_id is not None or self.requires_player_declaration or self.requires_all_player_declarations
+                              or self.requires_scene_player_declarations):
+            raise ValueError("在哪儿都算的重大结果，不能再要求谁亲口决定，或由谁事后报信。")
         if self.requires_all_player_declarations and (self.requires_player_declaration or self.personal_ending_group):
             raise ValueError("“全队一起决定”不能同时算个人决定或个人结局。")
         if self.requires_scene_player_declarations and (

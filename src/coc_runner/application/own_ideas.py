@@ -21,10 +21,11 @@ PUT_IT_AWAY = "{}前两回刚用过，收起来。这次空着手去做，或者
 MATES_KNOW_NO_MORE = "{}是你的队友，这里的事他知道的不比你多。自己动手去看、去试，或者问在场的别人。"
 NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的东西，或者动身去找。"
 NOT_THERE = "{}，这样拿不到。要么找有它的人要、跟他抢，要么做别的。"
+LETS_IT_PASS = "刚才有这么一件事，「{}」，你像没看见一样。这一轮先冲这个人来：还手、夺回来、当面质问、躲开、告诉别人，挑一样。"
 NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
 
 # Better said twice than a stock phrase: with these the second idea is good enough.
-_NO_GREAT_HARM = tuple(line.partition("{}")[2] or line for line in (NOT_THERE, ASKED_BEFORE, NOTHING_MORE, PUT_IT_AWAY, IN_VAIN))
+_NO_GREAT_HARM = tuple(line.partition("{}")[2] or line for line in (LETS_IT_PASS, NOT_THERE, ASKED_BEFORE, NOTHING_MORE, PUT_IT_AWAY, IN_VAIN))
 
 _TOWARDS = re.compile("(?:去|到|往|回|进|奔|赶|冲|跑|溜|摸|上|下|离开|走|从|向|朝|通|在|是|叫|找|说起?|提到?|问|画着|写着|标着|关于|[“「（])(?:了|着|那个?|这个?)?$")
 _ABOUT_THE_WORLD = re.compile("谁|哪|几[个点年天层]|多少|什么|有没|是不是|[吗？?]$")
@@ -146,15 +147,17 @@ def own_part(text: str, others: Iterable[str]) -> str:
 
 
 def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str], here: str = "", places: Iterable[str] = (),
-            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "", not_there: str = "") -> str:
+            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "", not_there: str = "", wronged: str = "") -> str:
     """What is wrong with this idea, for the one who had it, or nothing. ``again``: he or somebody else has done the same already.
     ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before, and ``lately`` in the last.
     ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out.
-    ``not_there``: who has the thing he is after, or what became of it."""
+    ``not_there``: who has the thing he is after, or what became of it. ``wronged``: what a mate has just done to him, and he says nothing about it."""
     if not text:
         return NOT_CLEAR
     if too_early:
         return NOT_INVENTED.format(too_early)
+    if wronged:
+        return LETS_IT_PASS.format(wronged)
     if not_there:
         return NOT_THERE.format(not_there)
     if asked := asks_the_same(text, taken):

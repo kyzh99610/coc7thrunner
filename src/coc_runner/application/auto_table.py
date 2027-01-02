@@ -423,7 +423,7 @@ class AutoTableService:
         views = {actor: self.sessions.get_session_view(session_id, viewer_id=actor, viewer_role=ViewerRole.INVESTIGATOR)
                  for actor in seats}
         places = {actor: investigator_scene(session, actor).scene_id for actor in seats}
-        alone = [actor for actor in seats if words.knows_more(session, actor, views)]
+        alone = [actor for actor in seats if words.knows_more(session, actor, views) or words.done_to(session, actor)]
         rest: dict[str, list[str]] = {}
         for actor in seats:
             if actor not in alone:
@@ -462,7 +462,8 @@ class AutoTableService:
                                         places=[scene.title for scene in session.scenario.scenes], too_early=words.ahead_of_its_time(session, text),
                                         away="" if words.where_to([text], [scene.title for scene in auto_table.exits(session)]) else (words.not_here(session, text) or ("", ""))[1],
                                         again=words.same_again(text, [*words._own_words(session, actor, 3), *taken]), earlier=earlier,
-                                        lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), not_there=words.not_his_to_take(session, actor, text), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
+                                        lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), not_there=words.not_his_to_take(session, actor, text),
+                                        wronged=words.lets_it_pass(session, actor, text, turn.goes_to if turn else ""), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
                     if objection and turns and not last_try:
                         objections[actor] = objection
                         continue
@@ -730,7 +731,7 @@ class AutoTableService:
         called, turn = words.names(session), inspect_player_turn(session)
         receipts = {str(receipt.structured_action.get("source_player_action_id")): receipt for receipt in turn.rule_check_receipts}
         clues = {clue.title: clue for clue in session.scenario.clues}
-        told, finds, hit_points = [], {}, dict[str, int]()
+        told, finds, hit_points, grabbed = [], {}, dict[str, int](), dict[str, str]()
         for source in sources:
             name, receipt = called[source.actor_id], receipts.get(source.action_id)
             if name in ruling.claims:
@@ -738,17 +739,18 @@ class AutoTableService:
             payload = task_resolution_payload(receipt) if receipt else {}
             passed = bool(payload.get("success")) if receipt else None
             clue = clues.get(ruling.rulings[name].finds)
-            learns = ""
-            if clue is not None:
+            learns, seen = "", next(iter(words.who_might_see(session, source)), "") if passed is False else ""
+            if clue is not None and seen:  # He has it, and somebody saw him take it.
+                finds[source.action_id], learns = (clue, None, None), clue.text
+            elif clue is not None:
                 finds[source.action_id] = clue, receipt, passed
                 learns = clue.text if passed is not False else (clue.fail_forward_text or "") if clue.core_clue_flag else ""
             roll = {"what": payload.get("check_label") or payload.get("check_name"),
                     "result": _ROLL_WORDS.get(str(payload.get("effective_outcome") or (payload.get("roll") or {}).get("outcome")),
                                               "成功" if passed else "失败") if passed or passed is None
                     else "大失败" if (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE else "失败"} if receipt else None
-            blow = what_came_of_it(session, source, receipt, hit_points)
-            seen = next(iter(words.who_might_see(session, source)), "") if passed is False else ""
-            told.append(Told(source, name, roll, learns, missed=passed is False, blow=blow, caught=seen))
+            blow = what_came_of_it(session, source, receipt, hit_points, grabbed)
+            told.append(Told(source, name, {**roll, "result": words.NOT_UNSEEN} if seen and roll else roll, learns, missed=passed is False and not seen, blow=blow, caught=seen))
         then = {key: value for key, value in (("how_it_goes", words.how_it_goes(session, ruling.decision)), ("goes_to", ruling.goes_to), ("stays", ruling.stays), ("together", ruling.together), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
         if ruling.goes_to and any(words.works_on(one.action.text, [ruling.goes_to]) for one in told):

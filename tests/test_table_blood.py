@@ -10,6 +10,7 @@ from coc_runner.application.auto_table import AutoTableService, Kind, next_step
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import without_staring
+from coc_runner.application.what_stands import mate_asked
 from coc_runner.application.who_has_it import kept
 from coc_runner.domain.belongings import ledger, out_of_reach_now, taken, wrests
 from coc_runner.application.straight_answers import without_old_pictures
@@ -248,6 +249,8 @@ def test_one_page_is_in_one_coat() -> None:
     assert out_of_reach_now("我拿起桌上的茶杯看看。", "江宁", held, ["林舟", "周叙"]) is None
     held = ledger([("林舟", "我抓起桌上的登记联，塞进贴身的口袋。", ["林舟"]), ("江宁", "我从林舟怀里把登记联掏出来。", None)], mates)
     assert [one.as_known_to("周叙") for one in held] == ["登记联在江宁身上"]
+    held = ledger([("林舟", "我抓起桌上的钥匙，塞进口袋。", None), ("江宁", "我抢过林舟手里的钥匙。", None), ("周叙", "我抢过林舟手里的钥匙。", None)], mates)
+    assert [one.as_known_to("周叙") for one in held] == ["钥匙在江宁身上"], "whoever comes second finds an empty hand"
 
 
 @pytest.mark.parametrize("text, found", [
@@ -294,3 +297,28 @@ def test_a_miss_is_told_as_one() -> None:
 
 def test_a_grab_at_what_a_mate_has_just_grabbed() -> None:
     assert wrests("我一把夺过江宁抢来的登记联，撕下那张纸。", ["江宁", "周叙"]) == ("江宁", "登记联")
+
+
+def test_a_blow_is_not_slept_through(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    _dice(app, 60)
+    now = _round(table, app, session_id, llm, {"江宁": "我一拳打在周叙脸上。"})
+    zhou, lin = _who(now, "周叙").actor_id, _who(now, "林舟").actor_id
+    assert [who for who, _ in words.done_to(now, zhou)] == ["江宁"] and not words.done_to(now, lin)
+    assert words.lets_it_pass(now, zhou, "我翻抽屉找值班表。", "") and not words.lets_it_pass(now, zhou, "我揪住江宁的领子。", "")
+    assert not words.lets_it_pass(now, zhou, "我往外跑。", "走廊"), "running away is an answer"
+    now = _round(table, app, session_id, llm, {"周叙": "我揪住江宁的领子，把江宁按在墙上。"})
+    assert not words.done_to(now, zhou)
+
+
+def test_whoever_is_asked_at_gunpoint_answers_himself() -> None:
+    mates = ("林舟", "江宁", "周叙")
+    assert mate_asked("我把江宁逼到白线边上，铁管顶着江宁的胸口：“最后问一遍，你看见了没有。”", mates, "林舟") == "江宁"
+    assert not mate_asked("我把江宁推开，冲罗平喊：“你到底看见了没有？”", mates, "林舟") and not mate_asked("我指着江宁身后的门，问罗平：“你锁的？”", mates, "林舟")
+
+
+@pytest.mark.parametrize("told, lands, odd", [
+    ("林舟一把攥住周叙的手腕，钥匙掉进林舟口袋，周叙闷哼一声缩回手。", True, False), ("林舟抢过钥匙，攥在手心，指节发白。", True, False),
+    ("林舟去抢钥匙，周叙没松手。", True, True), ("林舟去抢钥匙，周叙没松手。", False, False), ("林舟抢走了周叙的钥匙。", False, True), ("林舟伸手去够，周叙把钥匙攥得更紧。", False, False)])
+def test_who_holds_the_key_in_the_end(told: str, lands: bool, odd: bool) -> None:
+    assert at_odds(told, Blow(by="林舟", on="周叙", weapon=Weapon("拳脚", "1d3"), lands=lands, grabs="钥匙")) is odd

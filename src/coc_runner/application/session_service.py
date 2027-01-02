@@ -651,6 +651,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     covers_declaration_seats,
     scene_human_declaration_seats,
     keeper_confirmed_beat_ids,
+    outcome_place,
     keeper_outcome_reporter_available,
     keeper_outcome_deadline_blocker,
     keeper_outcome_evidence_sources,
@@ -20006,7 +20007,7 @@ class SessionService:
                     "game_day": clock.game_day,
                     "minute_of_day": clock.minute_of_day,
                 }
-            scene_id = outcome.scene_id
+            scene_id = outcome_place(session, outcome, [str(action.actor_id) for action in pending_actions if action.action_id in source_ids])
             if report is not None:
                 if not keeper_outcome_reporter_available(session, outcome):
                     raise ValueError("选的这个人不在那里，或者现在没法回报。")

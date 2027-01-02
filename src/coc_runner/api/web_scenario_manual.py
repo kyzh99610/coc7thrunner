@@ -106,15 +106,17 @@ def _results(scenario: ScenarioScaffold, places: dict[str, str], clues: dict[str
         if (outcome := beat.keeper_outcome) is None:
             continue
         deadline = plans.get(outcome.deadline_timed_plot_id or "")
+        shut = {one.beat_status_is.beat_id for one in (beat.block_conditions.any_of if beat.block_conditions else []) if one.beat_status_is}
         consent = ("全队每个人都要亲口决定" if outcome.requires_all_player_declarations
                    else "在场的每个人都要亲口决定" if outcome.requires_scene_player_declarations
                    else "要有一名在场玩家亲口决定" if outcome.requires_player_declaration else "")
         cards.append(
             f'<article class="list-card"><h4>{escape(beat.title)}</h4><p class="keeper-only">{escape(outcome.keeper_note)}</p>'
             + _facts([
-                ("在哪里", places[outcome.scene_id]), ("在场的人要知道", _names(outcome.required_evidence_clue_ids, clues)),
+                ("在哪里", f"在哪儿都算，多半是{places[outcome.scene_id]}" if outcome.anywhere else places[outcome.scene_id]), ("在场的人要知道", _names(outcome.required_evidence_clue_ids, clues)),
                 ("要赶在", f"“{deadline.title}”之前（第 {deadline.game_day} 天 {deadline.minute_of_day // 60:02d}:{deadline.minute_of_day % 60:02d}）" if deadline else ""),
                 ("谁说了算", consent),
+                ("这些做成了就办不成", "、".join(one.title for one in scenario.beats if shut and one.beat_id in shut)),
                 ("个人结局组", f"{outcome.personal_ending_group}（每人各选各的）" if outcome.personal_ending_group else ""),
                 ("能事后报信", people.get(outcome.reporter_npc_id or "", "")),
             ]) + "</article>")

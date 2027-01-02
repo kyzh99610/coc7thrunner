@@ -313,10 +313,12 @@ def _result(row: _Fields, prefix: str) -> str:
                                    "requires_all_player_declarations", "personal_ending_group"))
     return (
         row.text("title", "发生了什么", example="例如：救出守夜人") + row.pick("scene", "在哪里")
+        + row.tick("anywhere", "在别处做成也算", hint="例如烧掉一封信。大家当时在哪儿，就在哪儿算。")
         + row.text("keeper_note", "看到什么才算（只给主持人）", large=True)
         + row.refs("required_clues", "确认前，在场的人要知道哪些线索")
         + _pair(row.pick("deadline_timed_event", "要赶在哪件事之前", empty="不限时间"),
                 row.pick("reporter_npc", "谁能事后来报信", empty="只有亲眼看到才算"))
+        + row.refs("ruled_out_by", "这些做成了，这一件就办不成")
         + consent
     )
 

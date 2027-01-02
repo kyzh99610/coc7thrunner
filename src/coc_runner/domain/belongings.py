@@ -10,7 +10,7 @@ import re
 _SPOKEN = re.compile("“[^”]*”?|「[^」]*」?")
 _TAKES = "抓起|抄起|拿起|拿走|拿过|抢过来?|抢走|抢下|夺过来?|夺走|夺下|抽走|抽出|扯下|扯过|扯走|撕下|撕掉|撕碎|撕毁|撕了|烧掉|烧了|偷走|偷出|顺走|捡起|收起|摸走|揣起|取下|取走|拽过|抢|夺|偷|撕|烧"
 _ON_ME = re.compile("(?:塞|揣|藏|收|装|放|掖|别)(?:进|到|在|入)(?:我|自己)?(?:的|贴身)?的?[^，。]{0,4}(?:口袋|兜|怀|衣|内袋|袖|身上|包里?|背包|鞋|袜|腰)|揣起来|收起来|藏起来|(?:塞|揣)进怀")
-_GONE = re.compile("撕(?:碎|毁|掉|烂|了(?!下))|撕成|烧(?:掉|毁|了|成灰)|点着|扔进(?:炉|火|灶|水|河|井|江|海)|丢进(?:炉|火|灶|水|河|井|江|海)|塞进(?:炉|火|灶)|嚼碎|吞下去|咽下去|毁掉|砸碎|砸烂|踩碎")
+_GONE = re.compile("撕(?:碎|毁|掉|烂|了(?!下))|撕成|烧(?:掉|毁|了|成灰)|点着|扔进(?:炉|火|灶|水|河|井|江|海)|丢进(?:炉|火|灶|水|河|井|江|海)|塞进(?:炉|火|灶)|(?:扔|丢|沉)(?:进|到|入|下)(?:了)?(?:河|江|海|湖|井|水|火|炉|灶)|嚼碎|吞下去|咽下去|毁掉|砸碎|砸烂|踩碎")
 _HOW = (("撕", "撕了"), ("烧|点着|炉|火|灶", "烧了"), ("水|河|井|江|海", "扔进水里了"), ("嚼|吞|咽", "吞下去了"), ("", "毁了"))
 _NO_THING = re.compile("^(?:他|她|它|你|我|人|手|门|东西|口袋|衣领|领子|头发|胳膊|手腕|袖子|这|那|一)?$|手腕$|衣领$|头发$|胳膊$|喉咙$|袖口$|电话$|火柴$|烟$")
 
@@ -40,12 +40,19 @@ def taken(text: str, people: Iterable[str] = ()) -> Taken | None:
         return None
     thing, near = _bare(found[1]), found[1]
     holder = next((name for name in people if name in near), "")
-    if len(thing) < 2 and thing not in "信刀枪书画笔表酒药钱票钥灯" or not thing or len(thing) > 8 or _NO_THING.search(thing):
+    if len(thing) < 2 and thing not in "信刀枪书画笔表酒药钱票灯秤镜像骨印符琴鼓钟铃绳箱盒袋牌章册簿" or not thing or len(thing) > 8 or _NO_THING.search(thing):
         return None
     rest = told[found.start():]
     if (how := _GONE.search(rest)) and not re.search("撕下", told[:found.end()]):
         return Taken(thing, next(word for sign, word in _HOW if re.search(sign, how[0])), holder)
     return Taken(thing, "", holder) if _ON_ME.search(rest) or re.search("抢|夺|偷|顺走|拿走|抽走|摸走|取走|撕下|扯[下过走]|拽过", found[0]) else None
+
+
+def undoes(said: str, title: str) -> bool:
+    """“I hold the register over the stove till it is ash” is the big thing the module calls “burning the register”."""
+    if not _GONE.search(title):
+        return False
+    return any(found.gone and (found.thing in title or len(found.thing) > 2 and found.thing[-2:] in title) for part in re.split("[。！？\n]", said) if (found := taken(part)))
 
 
 def the_same(one: str, other: str) -> bool:
@@ -80,6 +87,8 @@ def ledger(deeds: Iterable[tuple[str, str, Iterable[str] | None]], players: Iter
             continue
         # A page out of the same pile is the same pile: one name for it.
         name = next((old for old in kept if the_same(old, found.thing)), found.thing)
+        if whom and name in kept and not kept[name].gone and kept[name].by != whom:
+            continue  # Somebody else had been quicker.
         kept[name] = Kept(name, who, found.gone, None if knows is None else frozenset(knows))
     return list(kept.values())
 

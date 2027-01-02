@@ -8,6 +8,7 @@ from coc_runner.application import auto_table_words as words
 from coc_runner.application.scenario_resolution import scenario_resolution_blocking_prompts
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain import auto_table
+from coc_runner.domain.belongings import the_same
 from coc_runner.domain.blows import Blow, damage_done, how_bad, in_hand
 from coc_runner.domain.companion_check import task_resolution_payload
 from coc_runner.domain.dice import RollOutcome
@@ -44,8 +45,10 @@ def strike(sessions: SessionService, session: SessionState, source: Authoritativ
         opponent_goal="不挨这一下", opponent_target_value=max(dodge, fists, 1), even_goes_to="actor" if fists > dodge else "opponent", **common))
 
 
-def what_came_of_it(session: SessionState, source: AuthoritativeAction, receipt: AuthoritativeAction | None, hit_points: dict[str, int]) -> Blow | None:
-    """Read off the dice. ``hit_points``: what is left of everybody this round, for two may go for the same man."""
+def what_came_of_it(session: SessionState, source: AuthoritativeAction, receipt: AuthoritativeAction | None, hit_points: dict[str, int],
+                    grabbed: dict[str, str]) -> Blow | None:
+    """Read off the dice. ``hit_points``: what is left of everybody this round, for two may go for the same man.
+    ``grabbed``: who has got hold of what this round. Whoever comes second finds an empty hand."""
     mate, thing = words.goes_for(session, source), ""
     if mate is None:
         mate, thing = words.snatches(session, source)
@@ -53,7 +56,11 @@ def what_came_of_it(session: SessionState, source: AuthoritativeAction, receipt:
         return None
     by, payload = _person(session, str(source.actor_id)), task_resolution_payload(receipt)
     if thing:
-        return Blow(by=by.display_name, on=mate.display_name, weapon=in_hand("", by.character), lands=bool(payload.get("success")), grabs=thing)
+        late = next((who for what, who in grabbed.items() if the_same(what, thing)), "")
+        lands = bool(payload.get("success")) and not late
+        if lands:
+            grabbed[thing] = by.display_name
+        return Blow(by=by.display_name, on=mate.display_name, weapon=in_hand("", by.character), lands=lands, grabs=thing, late=late)
     weapon, lands = in_hand(source.text, by.character), bool(payload.get("success"))
     turned = not lands and payload.get("resolution") == "opponent_win" and str(payload.get("opponent_label") or "").endswith(HITS_BACK)
     if not (lands or turned):

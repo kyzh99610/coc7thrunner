@@ -330,6 +330,11 @@ class AuthoredKeeperOutcome(AuthoringFields):
     required_clues: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["clue"], strict=True)]] = Field(
         default_factory=list, max_length=ROW_LIMITS["clue"], exclude_if=lambda value: not value,
     )
+    anywhere: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    # Once the book is burnt, nobody reads it aloud any more.
+    ruled_out_by: list[Annotated[int, Field(ge=1, le=ROW_LIMITS["result"], strict=True)]] = Field(
+        default_factory=list, max_length=ROW_LIMITS["result"], exclude_if=lambda value: not value,
+    )
     requires_player_declaration: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_all_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     requires_scene_player_declarations: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
@@ -351,6 +356,9 @@ class AuthoredKeeperOutcome(AuthoringFields):
             self.requires_player_declaration or self.requires_all_player_declarations or self.requires_scene_player_declarations
         ):
             raise ValueError("要玩家亲口决定的结果，不能靠人物事后报信。")
+        if self.anywhere and (self.reporter_npc is not None or self.requires_player_declaration or self.requires_all_player_declarations
+                              or self.requires_scene_player_declarations):
+            raise ValueError("勾了“在哪儿都算”，就不能再要求谁亲口决定，或由谁事后报信。")
         return self
 
 
@@ -607,6 +615,8 @@ class ScenarioAuthoringDraft(AuthoringFields):
                 raise ValueError(f"重大结果 {outcome.key} 要赶在前面的那件定时事件还没写。")
             if len(set(outcome.required_clues)) != len(outcome.required_clues) or set(outcome.required_clues) - core_clues:
                 raise ValueError(f"重大结果 {outcome.key} 要求知道的线索，得是已经写好的核心线索，也不能重复。")
+            if len(set(outcome.ruled_out_by)) != len(outcome.ruled_out_by) or set(outcome.ruled_out_by) - (outcomes - {outcome.key}):
+                raise ValueError(f"重大结果 {outcome.key} 的“这些做成了就办不成”里，要写别的、已经写好的重大结果，也不能重复。")
         group_sites = {row.key: row.scene for row in self.keeper_outcomes if row.requires_scene_player_declarations}
         choices = set(group_sites) | {row.key for row in self.keeper_outcomes if row.requires_player_declaration}
         check_ending_priorities(ending.recommendation_priority for ending in self.endings)
@@ -703,9 +713,12 @@ class ScenarioAuthoringDraft(AuthoringFields):
         ) for clue in self.clues if clue.core_clue_flag]
         beats.extend(ScenarioBeat(
             beat_id=f"{prefix}.outcome.{outcome.key}", title=outcome.title, start_unlocked=True,
+            block_conditions=BeatCondition.model_validate({"any_of": [
+                {"beat_status_is": {"beat_id": f"{prefix}.outcome.{key}", "status": "completed"}} for key in outcome.ruled_out_by]})
+            if outcome.ruled_out_by else None,
             keeper_confirmation_required=True,
             keeper_outcome=KeeperOutcomeSpec(
-                scene_id=scene_id(outcome.scene), keeper_note=outcome.keeper_note,
+                scene_id=scene_id(outcome.scene), anywhere=outcome.anywhere, keeper_note=outcome.keeper_note,
                 reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
                 deadline_timed_plot_id=(f"{prefix}.timed.{outcome.deadline_timed_event}"
                                         if outcome.deadline_timed_event is not None else None),

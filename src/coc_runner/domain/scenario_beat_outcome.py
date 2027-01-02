@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import re
 
 from coc_runner.domain.combat import NpcCombatStatus
-from coc_runner.domain.investigator_location import present_investigators_at_scene
+from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
 from coc_runner.domain.models import (
     ActorType,
     AuthoritativeAction,
@@ -15,6 +15,7 @@ from coc_runner.domain.models import (
     KeeperOutcomeSpec,
     ParticipantKind,
     ScenarioBeat,
+    ScenarioBeatStatus,
     SessionCharacterState,
     SessionEvent,
     SessionState,
@@ -92,6 +93,22 @@ def keeper_outcome_deadline(session: SessionState, outcome: KeeperOutcomeSpec) -
     if outcome.deadline_timed_plot_id is None:
         return None
     return next((entry for entry in session.timed_plot if entry.plan_id == outcome.deadline_timed_plot_id), None)
+
+
+def outcome_place(session: SessionState, outcome: KeeperOutcomeSpec, actor_ids: Iterable[str] = ()) -> str:
+    """Where it happens: in its own place, or wherever whoever does it is standing."""
+    if not outcome.anywhere:
+        return outcome.scene_id
+    return next((investigator_scene(session, actor).scene_id for actor in actor_ids), session.current_scene.scene_id)
+
+
+def is_ruled_out(session: SessionState, beat: ScenarioBeat) -> bool:
+    """Something that has happened shut the door on this. The record of blocked beats only catches up with the next action."""
+    shut = beat.block_conditions or beat.block_when
+    past = {*keeper_confirmed_beat_ids(session), *session.progress_state.completed_beats}
+    return beat.beat_id in session.progress_state.blocked_beats or bool(shut) and any(
+        one.beat_status_is and one.beat_status_is.status == ScenarioBeatStatus.COMPLETED and one.beat_status_is.beat_id in past
+        for one in [shut, *shut.any_of])
 
 
 def keeper_outcome_deadline_blocker(session: SessionState, outcome: KeeperOutcomeSpec) -> str | None:

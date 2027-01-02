@@ -154,6 +154,10 @@ def mate_asked(text: str, players: Iterable[str], asker: str) -> str:
         called = "|".join(re.escape(part) for part in {name, *name.split("·")} if len(part) > 1)
         if name != asker and called and re.search(f"(?:问|请教|告诉|喊|叫)(?:了|着|一下|一?声)?(?:{called})(?!的|家|们)|(?:对|向|跟|和|朝)(?:着)?(?:{called})(?:说|问|道|讲|喊|商量|打听|[：:，]?[“「])", text):
             return name
+    # “I hold the pipe against Jiang's chest: did you see it or not?” Nobody else is being asked.
+    said = re.search("([^，。；“”]+)[：:，,]?“[^”]*你[^”]*”?[^“”]*$", text)
+    if said and not re.search("(?:问|对|向|跟|朝|冲)", said[1]):
+        return next((name for name in players if name != asker and name in said[1]), "")
     return ""
 
 

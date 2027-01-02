@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import re
 
+from coc_runner.domain.belongings import undoes
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
 from coc_runner.domain.going_by import first_name, goes_by, other_names
 from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
@@ -17,7 +18,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.player_declaration import withdrawn_player_action_ids
 from coc_runner.domain.scenario_beat_outcome import (
-    keeper_confirmed_beat_ids, keeper_outcome_deadline_blocker, keeper_outcome_evidence_sources, requires_keeper_outcome,
+    is_ruled_out, keeper_confirmed_beat_ids, keeper_outcome_deadline_blocker, keeper_outcome_evidence_sources, outcome_place, requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion, keeper_ending_options
 from coc_runner.domain.turn_evidence import KEEPER_SCENE_TRANSITION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE
@@ -143,7 +144,7 @@ def _undecided(session: SessionState) -> list[ScenarioBeat]:
     settled = keeper_confirmed_beat_ids(session)
     live = {*session.progress_state.unlocked_beats, *session.progress_state.completed_beats, session.progress_state.current_beat}
     return [beat for beat in session.scenario.beats
-            if requires_keeper_outcome(session, beat) and beat.beat_id not in settled and beat.beat_id in live
+            if requires_keeper_outcome(session, beat) and beat.beat_id not in settled and beat.beat_id in live and not is_ruled_out(session, beat)
             and not (beat.keeper_outcome and (beat.keeper_outcome.personal_ending_group
                                               or keeper_outcome_deadline_blocker(session, beat.keeper_outcome)))
             and any(_reachable(session, ending) for ending in session.scenario.conclusions if beat.beat_id in _beats_of(ending))]
@@ -181,6 +182,8 @@ def _pairs_of(*texts: str) -> set[str]:
 
 def _speaks_of(session: SessionState, said: str, beat: ScenarioBeat) -> bool:
     """The players mean this very deed. Naming the place or a person is not enough, and nobody fails by a slip of the tongue."""
+    if undoes(said, beat.title):
+        return True
     names = _pairs_of(session.scenario.title, *(scene.title for scene in session.scenario.scenes), *(npc.name for npc in session.scenario.npcs))
     deed = {pair for pair in _pairs(beat.title) - names if "的" not in pair}
     if _worth_hoping_for(session, beat):
@@ -196,7 +199,7 @@ def decisions_here(session: SessionState, said: str = "") -> list[ScenarioBeat]:
         _hides_something(session, scene) for scene in shut(session))  # Half the module unseen is no clear case.
     return [beat for beat in _undecided(session)
             if (clear and _worth_hoping_for(session, beat) or _speaks_of(session, said, beat))
-            and (not (outcome := beat.keeper_outcome) or (outcome.scene_id == here and witnesses and not (
+            and (not (outcome := beat.keeper_outcome) or (outcome_place(session, outcome) == here and witnesses and not (
                 set(outcome.required_evidence_clue_ids) - keeper_outcome_evidence_sources(session, outcome, witnesses).keys())))]
 
 

@@ -18,7 +18,7 @@ from coc_runner.application.straight_answers import LEAD, answers_to, everyday, 
 from coc_runner.application.who_has_it import kept, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
-from coc_runner.domain.belongings import out_of_reach_now, wrests
+from coc_runner.domain.belongings import out_of_reach_now, undoes, wrests
 from coc_runner.domain.blows import Blow, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
@@ -313,6 +313,7 @@ def his_aim(view: InvestigatorView) -> str:
 
 
 CAUGHT = "{}一转头，正看见{}{}"
+NOT_UNSEEN = "做成了，只是没瞒住"
 FOR_YOURSELF = "这一轮先为自己走一步，别管查案。你真正要的是：{}眼前谁、哪样东西跟这件事有关，就冲着去：藏起来、抢过来、骗过去；队友碍事，就对队友动手。"
 _SLY = re.compile("藏|塞|揣|撕|烧|偷|拿走|抽走|顺走|换掉|调包|毁|割|剪|拆|抢|摸走|扔|丢[进到]|涂|改掉|锁上|下药|下毒|投毒|溜")
 
@@ -331,6 +332,34 @@ def who_might_see(session: SessionState, source: AuthoritativeAction) -> list[st
     here = investigator_scene(session, str(source.actor_id)).scene_id
     return [person.display_name for person in session.participants if person.actor_id != source.actor_id
             and investigator_scene(session, person.actor_id).scene_id == here and active_action_block_reason(session, person.actor_id) is None]
+
+
+def done_to(session: SessionState, actor_id: str) -> list[tuple[str, str]]:
+    """(who, what): blows and grabs at this player that he has not answered yet, and what he has caught a mate at."""
+    called, mine = names(session), ""
+    me, found = called[actor_id], list[tuple[str, str]]()
+    for action in reversed(session.authoritative_actions):
+        if action.actor_id not in called or action.structured_action.get("type") != "free_text_action" or action.invalidated_by_rollback_version is not None:
+            continue
+        who = called[action.actor_id]
+        if auto_table.rounds_since(session, action.created_at) > 1:
+            break
+        if who == me:
+            mine += action.text
+        elif who not in mine and action.visibility_scope == "public" and (struck(action.text, who, [me]) or wrests(action.text, [me])[0]):
+            found.append((who, f"{who}：{cut(action.text, 90)}"))
+    for event in session.timeline:
+        if event.actor_type == ActorType.KEEPER and event.text.startswith(f"{me}一转头，正看见") and auto_table.rounds_since(session, event.created_at) <= 1:
+            who = next((name for name in called.values() if event.text.startswith(f"{me}一转头，正看见{name}")), "")
+            if who and who not in mine:
+                found.append((who, event.text))
+    return found[:2]
+
+
+def lets_it_pass(session: SessionState, actor_id: str, text: str, goes_to: str) -> str:
+    """He has just been hit over the head, and asks who was on duty twelve years ago."""
+    done = done_to(session, actor_id)
+    return "" if goes_to.strip() or any(who in text for who, _ in done) else next((what for _, what in done), "")
 
 
 def quick_hands(session: SessionState, actor_id: str) -> tuple[str, str]:
@@ -441,6 +470,7 @@ def player_context(
             "done_before": _own_words(session, actor, 4),
             **({"only_you_know": secrets} if len(actors) == 1 and (secrets := only_his_own(first)) else {}),
             **({"hurt": how} if (how := condition(session, actor)) else {}),
+            **({"done_to_you": [what for _, what in done]} if len(actors) == 1 and (done := done_to(session, actor)) else {}),
             **({"asked_you": asked} if (asked := asked_by_mates([*((called[event.actor_id], event.text) for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.INVESTIGATOR and event.actor_id in called and event.event_type in _SPOKEN),
                                                                  *((line.partition("：")[0], line.partition("：")[2]) for line in said_now)], called[actor], list(called.values()))) else {}),
         })
@@ -1296,6 +1326,8 @@ _ONLY_TALK = re.compile("[吗？?]|如果|要是|要不要|能不能|可不可�
 
 def settles_it(text: str, titles: Iterable[str]) -> str:
     """“I cut the old tank open and bring him out” is the very thing the ending hangs on, also when the model has not noticed."""
+    if burnt := next((title for title in titles if undoes(text, title)), ""):
+        return burnt
     done = "，".join(part for part in re.split("[，。！；\n“”]", text) if not _ONLY_TALK.search(part))
     common = {title: len(runs(title, size=2) & runs(done, size=2)) for title in titles}
     best = max(common, key=lambda title: common[title], default="")

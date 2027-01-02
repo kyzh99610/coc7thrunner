@@ -67,7 +67,7 @@ REFERENCES: dict[tuple[str, str], tuple[str, str]] = {
     ("search", "clue"): ("clue", "one"), ("search", "briefing_clue"): ("clue", "one"),
     ("search", "briefing_routes"): ("clue", "routes"), ("search", "previous_search"): ("search", "one"),
     ("result", "scene"): ("scene", "one"), ("result", "reporter_npc"): ("npc", "one"),
-    ("result", "deadline_timed_event"): ("timed", "one"), ("result", "required_clues"): ("clue", "list"),
+    ("result", "deadline_timed_event"): ("timed", "one"), ("result", "required_clues"): ("clue", "list"), ("result", "ruled_out_by"): ("result", "list"),
     ("ending", "required_clues"): ("clue", "list"), ("ending", "required_timed_events"): ("timed", "list"),
     ("ending", "required_outcomes"): ("result", "list"), ("ending", "alternative_outcome_routes"): ("result", "routes"),
     ("ending", "excluded_outcomes"): ("result", "list"), ("ending", "simultaneous_outcomes"): ("result", "list"),
@@ -414,7 +414,7 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                 except ValueError as exc:
                     raise ValueError(f"托人查访 {number} 还没选好谁去、去哪里，或没写技能值和要多少分钟。") from exc
             if kind == "result":
-                for flag in ("requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations"):
+                for flag in ("anywhere", "requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations"):
                     if row[flag] not in {"", "true"}:
                         raise ValueError(f"重大结果 {number} 的选项读不出来，请重新勾。")
                     row[flag] = row[flag] == "true"
@@ -428,6 +428,13 @@ def parse_draft(form: dict[str, str]) -> ScenarioAuthoringDraft:
                                  or len(deadline) > len(str(ROW_LIMITS["timed"]))):
                     raise ValueError(f"重大结果 {number} 的“赶在哪件事之前”读不出来，请重新选。")
                 row["deadline_timed_event"] = int(deadline) if deadline else None
+                others = row["ruled_out_by"].replace("，", ",").replace("、", ",")
+                if len(others) > MAX_OUTCOME_REFERENCES_TEXT:
+                    raise ValueError(f"重大结果 {number} 的“这些做成了就办不成”选得太多了。")
+                try:
+                    row["ruled_out_by"] = [int(part.strip()) for part in others.split(",") if part.strip()]
+                except ValueError as exc:
+                    raise ValueError(f"重大结果 {number} 的“这些做成了就办不成”读不出来，请重新选。") from exc
             if kind == "clue":
                 row["handout_insert"] = parse_insert(row, number)
                 site = row["revisit_scene"]
@@ -578,7 +585,7 @@ def draft_form_values(draft: ScenarioAuthoringDraft) -> dict[str, str]:
                     values[f"clue_{row.key}_{field}"] = "\n".join(f"{source.scene}｜{source.method}" for source in sources)
                     continue
                 if field in {
-                    "requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations", "known_at_start",
+                    "anywhere", "requires_player_declaration", "requires_all_player_declarations", "requires_scene_player_declarations", "known_at_start",
                     "clock_checkpoint", "individual_narration", "requires_witnessed_promise", "public", "repeatable",
                 }:
                     values[f"{kind}_{row.key}_{field}"] = "true" if value else ""

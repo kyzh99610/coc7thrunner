@@ -16,9 +16,11 @@ from coc_runner.domain.scenario_beat_outcome import (
     human_declaration_seats,
     investigator_personal_ending_choices,
     is_authenticated_player_declaration,
+    is_ruled_out,
     keeper_confirmed_beat_ids,
     keeper_outcome_deadline,
     keeper_outcome_deadline_blocker,
+    outcome_place,
     keeper_outcome_evidence_sources,
     keeper_outcome_reporter_available,
     requires_keeper_outcome,
@@ -110,15 +112,16 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
             continue
         legacy = beat.beat_id in session.progress_state.completed_beats
         status = "以前标过完成，等你确认" if legacy else "可以选"
-        disabled = " disabled" if beat.beat_id not in available else ""
+        disabled = " disabled" if beat.beat_id not in available or is_ruled_out(session, beat) else ""
         if disabled:
-            status = "前面的调查还没做完"
+            status = "别的事已经做成，这一件办不成了" if is_ruled_out(session, beat) else "前面的调查还没做完"
         if outcome is not None:
-            scene = next(scene for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id)
+            place = outcome_place(session, outcome)
+            scene = next(scene for scene in session.scenario.scenes if scene.scene_id == place)
             reporter_available = keeper_outcome_reporter_available(session, outcome)
             deadline_blocker = keeper_outcome_deadline_blocker(session, outcome)
             report_selectable = outcome.reporter_npc_id is not None and not disabled and deadline_blocker is None
-            witnesses = set(present_investigators_at_scene(session, outcome.scene_id))
+            witnesses = set(present_investigators_at_scene(session, place))
             evidence_groups = (witnesses,)
             if not witnesses:
                 if not disabled and reporter_available:
@@ -126,12 +129,12 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 else:
                     status = "那里没有调查员"
                     disabled = " disabled"
-            pending_count = pending_by_scene[outcome.scene_id]
+            pending_count = pending_by_scene[place]
             personal_note = ""
             if outcome.requires_scene_player_declarations and not disabled:
-                scene_seats = scene_human_declaration_seats(session, outcome.scene_id)
+                scene_seats = scene_human_declaration_seats(session, place)
                 evidence_groups = (scene_seats,)
-                missing = scene_seats - personal_pending[outcome.scene_id]
+                missing = scene_seats - personal_pending[place]
                 if not scene_seats:
                     status = "等玩家到场"
                     disabled = " disabled"
@@ -144,7 +147,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     personal_note = f"<p>告诉：{pending_note_names}</p>"
             elif outcome.requires_all_player_declarations and not disabled:
                 evidence_groups = (human_seats,)
-                missing = human_seats - (personal_pending[outcome.scene_id] & witnesses)
+                missing = human_seats - (personal_pending[place] & witnesses)
                 if not human_seats or missing:
                     status = f"等所有人到场并写下行动（{len(human_seats) - len(missing)}/{len(human_seats)}）"
                     disabled = " disabled"
@@ -152,7 +155,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     status = "每个人都同意后，一起勾选他们的行动"
             elif outcome.requires_player_declaration and not disabled:
                 group = outcome.personal_ending_group
-                candidates = personal_pending[outcome.scene_id]
+                candidates = personal_pending[place]
                 if group:
                     candidates = {
                         a.actor_id for a in pending_actions
@@ -165,7 +168,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                         if candidates:
                             status = "可以给这些人：" + "、".join(escape(actor_names[a]) for a in sorted(candidates))
                     disabled = "" if candidates else " disabled"
-                elif not personal_pending[outcome.scene_id]:
+                elif not personal_pending[place]:
                     status = "等在场的玩家写行动"
                     disabled = " disabled"
                 else:
@@ -180,7 +183,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                 )
                 remote_ready = reporter_available and any(
                     person.actor_id not in witnesses
-                    and (where := investigator_scene(session, person.actor_id).scene_id) != outcome.scene_id
+                    and (where := investigator_scene(session, person.actor_id).scene_id) != place
                     and person.actor_id in present_investigators_at_scene(session, where)
                     and required.issubset(keeper_outcome_evidence_sources(session, outcome, (person.actor_id,)))
                     for person in session.participants if person.kind == ParticipantKind.HUMAN
@@ -221,7 +224,7 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     pending_note += _joint_reminder(session, beat.beat_id)
             if outcome.requires_player_declaration and not disabled:
                 pending_note += "<p>只勾这一条行动。</p>"
-            if not disabled and can_confirm_local_outcome_during_conflict(session, outcome.scene_id):
+            if not disabled and can_confirm_local_outcome_during_conflict(session, place):
                 pending_note += (
                     "<p>另一边还在打。这边的事可以先处理，结局要等那边打完。</p>"
                 )
