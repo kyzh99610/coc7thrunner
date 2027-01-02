@@ -14,12 +14,12 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, SAID_NOTHING, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_a_proposal, as_declaration, by_name, cut, fresh, in_nobodys_mouth, is_crowd, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, only_a_question, own_way, same_again, split_up, talks_round, to_all, together, told_by_keeper, where_to, whole, works_on
+from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_a_proposal, as_declaration, by_name, cut, fresh, in_nobodys_mouth, is_crowd, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, only_a_question, own_way, same_again, split_up, talks_round, to_all, together, told_by_keeper, where_to, whole, works_on, with_his_answer
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, beside_the_point, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -266,7 +266,7 @@ class DndAutoService:
                 going = [deed.text for deed in now.deeds if not deed.private]
                 text = as_a_proposal(text, ways, going)
                 if not text or same_again(text, [*before[-6:], *taken]):
-                    text = as_a_proposal(words.spare_deed(now, hero, taken), ways, going)
+                    text = with_his_answer(as_a_proposal(words.spare_deed(now, hero, taken), ways, going), turn, context["you_play"], hero.name)
                 taken.append(text)
                 if not still_on():
                     return
@@ -616,7 +616,10 @@ def _news(table: Table, one: Told, results: Mapping[str, str], *, again: bool = 
     people, who = words.cast(table), words.talks_to(table, one.does)
     if who and not is_crowd(who) and all(each.name != who for each in people):
         people.append(somebody(who, ""))
-    return in_his_own_words(_heard(table, one, results, again=again), who, people, [hero.name for hero in table.heroes], keep=f"{one.learns}{one.missed or ''}")
+    players = [hero.name for hero in table.heroes]
+    text = in_his_own_words(_heard(table, one, results, again=again), who, people, players, keep=f"{one.learns}{one.missed or ''}")
+    mate = "" if who else mate_asked(one.does, players, one.name)
+    return left_to_him(text, mate) or ("" if one.learns or one.missed else UP_TO_HIM.format(mate)) if mate else text
 
 
 def _heard(table: Table, one: Told, results: Mapping[str, str], *, again: bool = False) -> str:

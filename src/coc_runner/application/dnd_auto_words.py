@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, lets_slip, offer, offers_to_all, plain_facts, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements, whoever_it_was
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -133,7 +133,7 @@ def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]
     views = [view_for(table, hero.hero_id) for hero in heroes]
     first, given = views[0], table.auto.tempers if table.auto else {}
     private = {one.entry_id for view in views for one in view.log if one.private}
-    playing = []
+    playing, called = [], {hero.hero_id: hero.name for hero in table.heroes}
     for hero, view in zip(heroes, views, strict=True):
         temper = tempers().get(given.get(hero.hero_id, ""))
         deeds = [cut(one.text, 120) for one in view.log if one.kind == "deed" and one.who == hero.hero_id]
@@ -143,6 +143,8 @@ def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]
             "spells": [one.name for one in view.me.spells][:10], "carries": [one.name for one in view.me.items][:10],
             "nature": [cut(text, 80) for text in (hero.look, hero.story) if text],
             "done_before": deeds[-4:],
+            **({"asked_you": asked} if (asked := asked_by_mates([*((called[one.who], one.text) for one in first.log if one.kind == "deed" and one.who in called and one.entry_id not in private),
+                                                                 *((line.partition("：")[0], line.partition("：")[2]) for line in said_now)], hero.name, list(called.values()))) else {}),
         })
     shown = next((one.text for one in reversed(first.log) if one.kind == "say" and one.entry_id not in private), "")
     context = {
@@ -339,7 +341,7 @@ def cast(table: Table) -> list[Somebody]:
 
 def talks_to(table: Table, text: str) -> str:
     """Whom these words are for, even somebody the adventure has no entry for. Nobody else answers them."""
-    return asks_somebody(table, text) or (addressed(text) if speaks_up(text) else "")
+    return asks_somebody(table, text) or (addressed(text) if speaks_up(text) and not mate_asked(text, [hero.name for hero in table.heroes], "") else "")
 
 
 def here(table: Table) -> list[str]:

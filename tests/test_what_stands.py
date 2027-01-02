@@ -12,9 +12,9 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, another_figure, as_he_told_it, as_the_story_goes, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, somebody, speeches, statements, told_this_round, what_about, whoever_it_was, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, another_figure, as_he_told_it, as_the_story_goes, asked_by_mates, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, speeches, statements, told_this_round, what_about, whoever_it_was, without_bystanders, worth_checking,
 )
-from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
+from tests.test_auto_table import _alone, _dice_say, _open_table, _rolls, _saved, _say, _seat, _wait_for_people, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
 
 _PEOPLE = [somebody("秦老板", "旅店老板，五十来岁"), somebody("张嫂", "厨娘"), somebody("罗伯特·哈德", "看守灯塔的人，左撇子"), somebody("第七位房客", "灰雨衣，草帽，从不抬头。\n其实是失踪的船长。")]
@@ -373,6 +373,60 @@ def test_a_checker_that_sees_nothing_is_asked_about_the_two_numbers() -> None:
     line = "张嫂说：「信都是礼拜三到的，没有寄信人。」"
     assert clash(ask, "秦老板说：「礼拜一到，当场就分。」", "我问秦老板：信都是礼拜几到的？", ["煤在后院。", line]) == line and asked == ["steady", "steady_pair"]
     assert clash(ask, "秦老板说：「信是邮差送来的，走前门。」", "我问秦老板：信是谁送来的？", [line]) == "" and asked[2:] == ["steady"]
+
+
+@pytest.mark.parametrize(("text", "mate"), [
+    ("我问周叙：钥匙是谁借的？", "周叙"), ("我对着残页问周叙，问签名和钥匙：“谁借的？”", "周叙"), ("我叫周叙把灯递过来。", "周叙"), ("我对周叙说：“你先走。”", "周叙"), ("我跟周叙说一声，先去后院。", "周叙"),
+    ("我跟着周叙去大堂。", ""), ("我把周叙的灯举起来。", ""), ("我问周叙的舅舅：钥匙呢？", ""), ("我问秦老板：钥匙呢？", ""), ("我问林舟：钥匙呢？", "")])
+def test_who_asks_another_player_has_not_asked_the_keeper(text: str, mate: str) -> None:
+    assert mate_asked(text, ["林舟", "江宁", "周叙"], "林舟") == mate
+
+
+@pytest.mark.parametrize(("told", "left"), [
+    ("林舟问周叙钥匙的事，周叙没接话，只把听诊器塞进外套口袋。", ""), ("周叙摇摇头，没说话。", ""), ("林舟翻着残页，签名眼熟。周叙摇摇头。", "林舟翻着残页，签名眼熟。"),
+    ("林舟念出签名，跟周叙的字不一样。", "林舟念出签名，跟周叙的字不一样。"), ("", "")])
+def test_nobody_shrugs_for_another_player(told: str, left: str) -> None:
+    assert left_to_him(told, "周叙") == left
+
+
+def test_what_the_others_want_to_know_waits_until_he_speaks() -> None:
+    players = ["林舟", "江宁", "周叙"]
+    said = [("林舟", "我问周叙：灯呢？"), ("周叙", "我举起灯。"), ("江宁", "我问周叙：钥匙呢？"), ("林舟", "我看看墙角。"), ("江宁", "我问周叙：钥匙呢？")]
+    assert asked_by_mates(said, "周叙", players) == ["江宁：我问周叙：钥匙呢？"] and asked_by_mates(said, "江宁", players) == []
+
+
+def test_a_question_to_another_player_is_answered_by_that_player(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "whispering_guesthouse", 2)
+
+    def says(key: str, context: dict[str, Any]) -> str:
+        if key in {"does", "says"}:
+            return "我看看墙上的钥匙板。" if key == "does" else "在我口袋里呢。" if context["you_play"][0].get("asked_you") else ""
+        asks = any("问江宁" in one["does"] for one in context.get("actions", []))
+        return "" if key == "after" else "林舟靠着柜台。" if key == "林舟" and not asks else "林舟问江宁钥匙的事，江宁摇摇头，没有说话。" if key == "林舟" else "江宁数了数，钥匙板上少了一把。"
+    table, model = _seat(app, session_id, names=("江宁",)), StandIn(2, says=says, picks=lambda key, choices: "不用掷" if key == "roll" else "")
+    llm = LocalLLMService(model, enabled=True)
+    _wait_for_people(table, session_id, llm)
+    now = _say(app, table, session_id, llm, "我问江宁：账房的钥匙在谁手里？")
+    told = "".join(event.text for event in now.timeline[-6:])
+    assert "江宁听见了。怎么回答，由江宁自己说。" in told and "摇摇头" not in told
+    now = _say(app, table, session_id, llm, "我靠在柜台上等着。")
+    assert "在我口袋里呢" in "".join(event.text for event in now.timeline)
+
+
+def test_the_same_goes_for_two_at_the_inn(tables) -> None:  # noqa: F811
+    auto, table_id = _open(tables, 0, 2, people=[0])
+    one, other = tables.table(table_id).heroes
+
+    def says(key: str, context: dict[str, Any]) -> str:
+        if key in {"does", "says"}:
+            return "我守着门口。" if key == "does" else "在我包里呢。" if context["you_play"][0].get("asked_you") else ""
+        asks = any(other.name in each["does"] for each in context.get("actions", []))
+        return "" if key == "after" else f"{one.name}坐下了。" if key == one.name and not asks else f"{other.name}耸耸肩，没有回答。" if key == one.name else f"{other.name}守在门口，外面没有动静。"
+    model = StandIn(2, says=says, picks=lambda key, choices: {"finds": "", "roll": "不用掷", "goes_to": "", "clash": NOTHING, "fight": "否", "ending": "", "gives": "", "rest": "不休息"}.get(key, choices[-1]))
+    _asks(tables, auto, table_id, one.hero_id, f"我问{other.name}：绳子在谁那儿？", model)
+    now = _asks(tables, auto, table_id, one.hero_id, "我坐下来歇口气。", model)
+    log = "".join(each.text for each in now.log)
+    assert f"{other.name}听见了。怎么回答，由{other.name}自己说。" in log and "耸耸肩" not in log and "在我包里呢" in log
 
 
 def test_as_i_said_is_for_somebody_who_has_said_it() -> None:

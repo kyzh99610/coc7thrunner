@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements, whoever_it_was
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
@@ -314,6 +314,8 @@ def player_context(
             "good_at": [name for name, _ in best if name != "母语"][:6], "carries": (state.inventory if state else [])[:8],
             "nature": [cut(value, 80) for value in background.values() if value][:4],
             "done_before": _own_words(session, actor, 4),
+            **({"asked_you": asked} if (asked := asked_by_mates([*((called[event.actor_id], event.text) for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.INVESTIGATOR and event.actor_id in called and event.event_type in _SPOKEN),
+                                                                 *((line.partition("：")[0], line.partition("：")[2]) for line in said_now)], called[actor], list(called.values()))) else {}),
         })
     here = investigator_scene(session, actors[0])
     been = {scene_id for scene_id, runtime in session.canonical_state.scene_runtime.items() if runtime.entry_count} if session.canonical_state else set()
@@ -414,6 +416,13 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
     if asks:
         return f"{text}{'' if text.endswith('”') else '。'}这里弄完，要不要一起去{place}？"
     return f"{text}说完就去{place}。" if text.endswith("”") else f"{text}，然后去{place}。"
+
+
+def with_his_answer(deed: str, turn: PlayerTurn | None, playing: Iterable[Mapping[str, Any]], name: str) -> str:
+    """Somebody at the table has asked him something. That answer is not lost because he had nothing new to do."""
+    speech = cut(re.sub("[“”\"「」『』]", "", turn.says).strip(), 120) if turn else ""
+    asked = any(one["name"] == name and one.get("asked_you") for one in playing)
+    return f"{deed.rstrip('。')}：“{speech}”" if asked and speech and "“" not in deed else deed
 
 
 def as_a_proposal(text: str, ways: Iterable[str], said: Sequence[str] = ()) -> str:
@@ -556,7 +565,7 @@ def cast(session: SessionState) -> list[Somebody]:
 
 def talks_to(session: SessionState, text: str) -> str:
     """Whom these words are for, even somebody the module has no entry for. Nobody else answers them."""
-    return asks_somebody(session, text) or ("" if not speaks_up(text) or not_here(session, text) else addressed(text))
+    return asks_somebody(session, text) or ("" if not speaks_up(text) or not_here(session, text) or mate_asked(text, names(session).values(), "") else addressed(text))
 
 
 def stands(session: SessionState, sources: Sequence[AuthoritativeAction], text: str, who: str = "") -> list[str]:
@@ -915,6 +924,8 @@ def listener(session: SessionState, text: str) -> str:
     here, to = [npc for npc in there if runtimes[npc.npc_id].known_to_investigators], addressed(text)
     if by_name := next((npc.name for npc in there if any(word in to for word in (npc.name, _short_name(npc.name), *_also_called(npc.name)))), ""):
         return by_name  # Even if nobody has pointed him out yet.
+    if mate_asked(text, names(session).values(), ""):
+        return ""  # That was for somebody at the table, and the landlord, alone in the room, keeps out of it.
     if named := [(text.index(word), npc.name) for npc in here if (word := called_by(npc, to or text))]:
         return min(named)[1]
     if to and (to in "".join(event.text for event in session.timeline if event.actor_type != ActorType.INVESTIGATOR) or any(word in to for word in all_names(session))):

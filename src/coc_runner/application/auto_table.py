@@ -35,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -424,7 +424,7 @@ class AutoTableService:
                 ways = [scene.title for scene in auto_table.exits(session)] if asks and places[actor] == session.current_scene.scene_id else []
                 text = words.as_a_proposal(text, ways, taken)
                 if not text or words.same_again(text, [*before, *taken]) or words.ahead_of_its_time(session, text):
-                    text = words.as_a_proposal(words.spare_action(session, actor, taken), ways, taken)
+                    text = words.with_his_answer(words.as_a_proposal(words.spare_action(session, actor, taken), ways, taken), turn, context["you_play"], called[actor])
                 taken.append(text)
                 if not still_on():
                     return
@@ -693,6 +693,7 @@ class AutoTableService:
         cast, asked = [npc.name for npc in session.scenario.npcs], {one.name: words.asks_somebody(session, one.action.text) for one in told}
         meant = {one.name: words.talks_to(session, one.action.text) for one in told}
         people = [*words.cast(session), *(somebody(name, "") for name in dict.fromkeys(meant.values()) if name and name not in cast and not words.is_crowd(name))]
+        mates = {one.name: "" if meant[one.name] else mate_asked(one.action.text, players, one.name) for one in told}
         out_of_turn: set[str] = set()  # Whoever asked one person and was answered by another.
 
         def news(answer: Ruling | Telling | None, *, again: bool = False) -> dict[str, str]:
@@ -702,7 +703,8 @@ class AutoTableService:
             own = {one.name: in_his_own_words(text, meant[one.name], people, players, keep=one.learns) for one in told if (text := found.get(one.name)) is not None}
             out_of_turn.clear()
             out_of_turn.update(name for name, text in own.items() if found[name] and not text)
-            return own
+            clues = {one.name: one.learns for one in told}
+            return {name: left_to_him(text, mates[name]) or ("" if clues[name] else UP_TO_HIM.format(mates[name])) if mates[name] else text for name, text in own.items()}
 
         def silent(texts: Mapping[str, str], after: str) -> list[str]:
             return [one.name for one in told if texts.get(one.name) and words.left_unanswered(
@@ -790,6 +792,8 @@ class AutoTableService:
         after = words.cut(without_old_pictures(no_shrugs(safe(after)), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=everybody, keep=ruling.stays + ruling.decision, told=before), 200)
         if not then:
             after = not_twice(after, said.values())
+        for mate in filter(None, mates.values()):
+            after = left_to_him(after, mate)
         if any(meant.values()) and not then:
             after = without_bystanders(after, people, players)
         if after and self._clashes(llm, session, sources, after, "".join(one.action.text for one in told)):

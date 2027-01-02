@@ -136,6 +136,37 @@ def addressed(text: str) -> str:
     return "" if _NO_NAME.match(who) else who
 
 
+def mate_asked(text: str, players: Iterable[str], asker: str) -> str:
+    """“I ask Lin: who has the key?” is for whoever plays Lin, not for the Keeper."""
+    for name in players:
+        called = "|".join(re.escape(part) for part in {name, *name.split("·")} if len(part) > 1)
+        if name != asker and called and re.search(f"(?:问|请教|告诉|喊|叫)(?:了|着|一下|一?声)?(?:{called})(?!的|家|们)|(?:对|向|跟|和|朝)(?:着)?(?:{called})(?:说|问|道|讲|喊|商量|打听|[：:，]?[“「])", text):
+            return name
+    return ""
+
+
+def left_to_him(text: str, mate: str) -> str:
+    """The Keeper neither answers for that player nor has them shrug it off: “Zhou says nothing and puts the stethoscope away.”"""
+    called = "|".join(re.escape(part) for part in sorted({mate, *mate.split("·")}, key=len, reverse=True) if len(part) > 1)
+    kept = [re.sub(f"[，；](?:可是?|但是?|不过|而)?(?:{called})(?!的|那|家)[^“”]*?([。！？])$", r"\1", part) for part in sentences(text) if not re.match(f"\\s*(?:{called})(?!的|那|家)", part)]
+    left = "".join(kept).strip()
+    return "" if re.fullmatch(f"[^。！？“”]*问[^。！？“”]*(?:{called})[^。！？“”]*[。！？]?", left) else left
+
+
+UP_TO_HIM = "{0}听见了。怎么回答，由{0}自己说。"
+
+
+def asked_by_mates(said: Iterable[tuple[str, str]], me: str, players: Sequence[str]) -> list[str]:
+    """What the others at the table have asked me since I last opened my mouth. (who, the words), the latest last."""
+    mine: list[str] = []
+    for who, text in said:
+        if who == me:
+            mine = []
+        elif who in players and mate_asked(text, [me], who):
+            mine.append(text if text.startswith(who) else f"{who}：{text}")
+    return list(dict.fromkeys(mine))[-2:]
+
+
 _HE = re.compile("^(?:他|她)(?!们|俩|的)")
 
 
