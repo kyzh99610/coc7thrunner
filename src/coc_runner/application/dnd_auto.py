@@ -276,7 +276,7 @@ class DndAutoService:
                     objection = why_not(text, me=hero.name, taken=[*going, *taken], players=called.values(), here=now.scene.title,
                                         places=[one.title for one in now.adventure.scenes], again=same_again(text, [*before[-6:], *taken]),
                                         earlier=(deeds := [one.text for one in now.log if one.kind == "deed"])[-30:], lately=deeds[-len(now.heroes):],
-                                        prop=same_prop(text, before), rough=True)
+                                        prop=same_prop(text, before))
                     if objection and turns and not last_try:
                         objections[hero.hero_id] = objection
                         continue

@@ -6214,6 +6214,7 @@ class SessionService:
                     "actor_penalty_dice": request.actor_penalty_dice,
                     "opponent_bonus_dice": request.opponent_bonus_dice,
                     "opponent_penalty_dice": request.opponent_penalty_dice,
+                    **({"even_goes_to": request.even_goes_to} if request.even_goes_to != "higher" else {}),
                     "keeper_authorized": True,
                     "requested_at_state_version": session.state_version + 1,
                     "player_parameters_locked": True,
@@ -6608,7 +6609,7 @@ class SessionService:
             opponent_roll = dice_result.opposed_roll.for_investigation(rule, opponent_target_value).model_copy(
                 update={"bonus_dice": opponent_bonus_dice, "penalty_dice": opponent_penalty_dice}
             )
-            resolution = evaluate_opposed_rolls(actor_roll, opponent_roll, rule=rule)
+            resolution = evaluate_opposed_rolls(actor_roll, opponent_roll, rule=rule, even_goes_to=str(prompt_payload.get("even_goes_to") or "higher"))
             success = resolution == OpposedCheckResolution.ACTOR_WIN
             normalized_dice_result = dice_result.model_copy(
                 update={
@@ -6702,6 +6703,7 @@ class SessionService:
                             same_success_level
                             and both_succeeded
                             and actor_target_value != opponent_target_value
+                            and "even_goes_to" not in prompt_payload
                         ),
                         "stalemate_recheck_required": (
                             resolution == OpposedCheckResolution.DRAW

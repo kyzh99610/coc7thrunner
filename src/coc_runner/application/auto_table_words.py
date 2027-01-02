@@ -17,14 +17,15 @@ from coc_runner.application.own_ideas import far_away, things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
+from coc_runner.domain.blows import Blow, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
-from coc_runner.domain.character_creation import effective_investigator_skill_scores
+from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
 from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
 from coc_runner.domain.going_by import first_name, goes_by, other_names
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
-    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionState,
+    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionParticipant, SessionState,
 )
 from coc_runner.domain.scenario_beat_outcome import shown_when_done
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
@@ -49,7 +50,8 @@ _WORDLESS = re.compile(r"(?:^|(?<=[，。！？]))[^，。！？“”]{0,12}?(?
 # What no Keeper may make up in passing.
 _DIES = re.compile("倒在血泊|(?<![没不未装假])死(?:了|去|在|于|状|亡)|尸体|遗体|断了?气|咽气|没了(?:呼吸|气息)|停止了?呼吸|身亡|毙命|丧命|被(?:杀|害)|遇害|解体|四分五裂|化[为成](?:灰|一滩|白骨)")
 _SOMEBODY_ELSE = "的?(?:儿子|女儿|孩子|丈夫|妻子|父亲|母亲|爸|妈|哥|弟|姐|妹|朋友|同事|同伴|搭档)"
-_HARMS = re.compile("开枪|射|捅|刺|砍|劈|砸|掐|勒|杀|毒|扑倒|推下|撞")
+_HARMS = re.compile("开枪|一枪|射|捅|刺|砍|劈|砸|掐|勒|割|杀|毒|烧|扑倒|推下|撞|打死|弄死|闷死|淹|了结")
+_AT_HIM = re.compile("(?<![其吉])[他她它](?!们)|那(?:人|家伙|东西|怪物)|对方|凶手|守卫|老板")
 _HANGS = re.compile("(?:写着|刻着|印着|听见|听到|看见|看到|像是|那句|[说念喊问叫是])$")
 # Large models slip into Vietnamese, Thai, Arabic or plain English for a single word now and then.
 _STRAY = re.compile(r"\s*[A-Za-z\u00c0-\u024f]*[\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff][A-Za-z\u00c0-\u024f\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff]*\s*"
@@ -74,6 +76,7 @@ class PlayerTurn(BaseModel):
     does: str = Field(min_length=2, max_length=400)
     says: str = Field(default="", max_length=400)  # Apart from the deed: models trip over quotation marks inside an answer.
     goes_to: str = ""
+    hidden: str = "否"  # Only offered to somebody with a secret of his own.
 
 
 class PlayerTurns(RootModel[dict[str, PlayerTurn]]):
@@ -118,6 +121,7 @@ class Told:
     roll: Mapping[str, Any] | None = None
     learns: str = ""
     missed: bool = False
+    blow: Blow | None = None  # One of the players went for another.
 
 
 def _object(properties: dict[str, Any]) -> dict[str, Any]:
@@ -290,11 +294,59 @@ def _visible_ids(view: InvestigatorView) -> set[str]:
     return {event.event_id for event in view.visible_events}
 
 
+def only_his_own(view: InvestigatorView) -> list[str]:
+    """What this player alone may know of his own investigator: why he has really come, and what he has been told under his breath."""
+    private, tie = view.own_private_state, view.own_case_tie
+    return [cut(line, 260) for line in dict.fromkeys(filter(None, (
+        *((tie.title, tie.motivation, tie.prior_knowledge) if tie else ()),
+        *((*private.personal_goals, *private.private_notes, *private.personal_clues, *private.hidden_flags) if private else ()))))][-8:]
+
+
+def goes_for(session: SessionState, source: AuthoritativeAction) -> SessionParticipant | None:
+    """The investigator this deed is meant to hurt, if they stand within reach."""
+    others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
+    mate = others.get(struck(source.text, names(session).get(str(source.actor_id), ""), others))
+    return mate if mate and _within_reach(session, source, mate) else None
+
+
+def noticed(session: SessionState, actor_id: str, text: str) -> bool:
+    """What cannot be kept from the others: a blow at one of them, or a word said aloud."""
+    called = names(session)
+    return bool("“" in text or struck(text, called[actor_id], called.values()) or mate_asked(text, called.values(), called[actor_id]))
+
+
+def looks_after(session: SessionState, source: AuthoritativeAction) -> SessionParticipant | None:
+    """The dying friend this player is trying to keep alive."""
+    others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
+    mate = others.get(nurses(source.text, names(session).get(str(source.actor_id), ""), others))
+    return mate if mate and _within_reach(session, source, mate) and session.character_states[mate.actor_id].is_dying else None
+
+
+def _within_reach(session: SessionState, source: AuthoritativeAction, mate: SessionParticipant) -> bool:
+    state = session.character_states.get(mate.actor_id)
+    return bool(state and not state.death_confirmed and source.actor_id
+                and investigator_scene(session, mate.actor_id).scene_id == investigator_scene(session, source.actor_id).scene_id)
+
+
+def skill_for(session: SessionState, actor_id: str, *skills: str) -> tuple[str, int]:
+    """The name on the sheet and the value, for the first of these skills that is there."""
+    own = {effective_skill_key(key.split(":", 1)[1]): (key.split(":", 1)[1], value) for key, value in scores(session, actor_id).items() if key.startswith("skill:")}
+    return next((own[effective_skill_key(skill)] for skill in skills if effective_skill_key(skill) in own), ("", 0))
+
+
+def condition(session: SessionState, actor_id: str) -> str:
+    """How somebody is, in words. Nobody has to read hit points to know that he is bleeding."""
+    state, person = session.character_states.get(actor_id), next(one for one in session.participants if one.actor_id == actor_id)
+    if not state or state.current_hit_points >= person.character.max_hit_points and not state.heavy_wound_active:
+        return ""
+    return ("死了" if state.death_confirmed else "快死了，再没人急救就活不成" if state.is_dying else "昏迷不醒" if state.is_unconscious
+            else "伤得很重" if state.heavy_wound_active or state.current_hit_points * 2 <= person.character.max_hit_points else "受了伤")
+
+
 def knows_more(session: SessionState, actor_id: str, views: Mapping[str, InvestigatorView]) -> bool:
     """True if this investigator has been told something the others at the table have not."""
     own = views[actor_id]
-    private = own.own_private_state
-    if private and any(private.model_dump().values()):
+    if only_his_own(own):
         return True
     others = [_visible_ids(view) for actor, view in views.items() if actor != actor_id]
     if any(event.event_id not in seen and event.event_type in _SPOKEN and event.actor_id == session.keeper_id
@@ -328,6 +380,8 @@ def player_context(
             "good_at": [name for name, _ in best if name != "母语"][:6], "carries": (state.inventory if state else [])[:8],
             "nature": [cut(value, 80) for value in background.values() if value][:4],
             "done_before": _own_words(session, actor, 4),
+            **({"only_you_know": secrets} if len(actors) == 1 and (secrets := only_his_own(first)) else {}),
+            **({"hurt": how} if (how := condition(session, actor)) else {}),
             **({"asked_you": asked} if (asked := asked_by_mates([*((called[event.actor_id], event.text) for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.INVESTIGATOR and event.actor_id in called and event.event_type in _SPOKEN),
                                                                  *((line.partition("：")[0], line.partition("：")[2]) for line in said_now)], called[actor], list(called.values()))) else {}),
         })
@@ -345,11 +399,13 @@ def player_context(
         "clues": [{"title": clue.title, "text": cut(texts.get(clue.clue_id, ""), 160)} for clue in clues][-8:],
         "recently": _spoken(session, [event for event in first.visible_events if event.event_id in shared], 7),
         "teammates_now": list(said_now),
+        **({"teammates_hurt": hurt} if (hurt := {called[person.actor_id]: how for person in session.participants if person.actor_id not in actors and (how := condition(session, person.actor_id))}) else {}),
         **({"settled": done} if (done := heard_settled(session, [event.text for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.KEEPER])) else {}),
-        **({"stuck": ENOUGH_KNOWN + (f"眼下就差这一件，这一轮把它做成：{title}" if (title := to_be_done(session)) else "")} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
+        **({"stuck": ENOUGH_KNOWN + (f"眼下就差这一件，这一轮由一个人去做成它，别人在旁边搭把手，做点别的：{title}" if (title := to_be_done(session)) else "")} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
            if (waited := auto_table.rounds_without_a_find(session)) >= 2 else {}),
     }
-    schema = _object({called[actor]: _object({"does": {"type": "string"}, "says": {"type": "string"}, "goes_to": _one_of(["", *(scene.title for scene in exits)])})
+    secretly = {"hidden": _one_of(["否", "是"])} if any("only_you_know" in one for one in playing) else {}
+    schema = _object({called[actor]: _object({"does": {"type": "string"}, "says": {"type": "string"}, "goes_to": _one_of(["", *(scene.title for scene in exits)]), **secretly})
                       for actor in actors})
     return context, schema
 
@@ -761,7 +817,7 @@ def telling_context(
         "known": [clue.title for clue in _known(session, sources)][-8:],
         "recently": plain_facts(told_lately(session, sources, 5)),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
-                     "learns": cut(one.learns, 300), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
+                     "learns": cut(one.learns, 300), **({"blow": one.blow.told()} if one.blow else {}), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
                      **({"not_here": gone} if one.name not in hears and (gone := missing_here(session, one.action.text, then.get("goes_to", ""))[1] or out_of_reach(session, one.action.text, then.get("goes_to", ""))) else {})} for one in told],
         **_on_record(session, sources), **_settled(session), **({"then": dict(then)} if then else {}),
     }
@@ -1233,6 +1289,8 @@ def said_once(said: Mapping[str, str]) -> dict[str, str]:
 
 
 def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = "", gone: str = "", stays: str = "", says: Sequence[str] = (), knows: Mapping[str, str] = MappingProxyType({})) -> str:
+    if one.blow:
+        return one.blow.told()
     if one.learns:
         return f"{one.name}找到了要紧的东西：{one.learns}"
     if gone:
@@ -1254,6 +1312,18 @@ def plain_result(one: Told, turn: int = 0, *, goes_to: str = "", hears: str = ""
     if re.search("揣|顺走|拿走|塞进|装进|偷|搜刮|值钱", one.action.text) and not hears:
         return f"{one.name}找了一圈，没有什么值得带走的。"
     return f"{one.name}忙了好一阵，没有查出什么新的来。" if one.missed else f"{one.name}{NO_CHANGE[turn % len(NO_CHANGE)]}"
+
+
+def seen_once(told: Mapping[str, str]) -> dict[str, str]:
+    """All three have pushed the pen through the window. It comes back once, not three times over."""
+    shown: set[str] = set()
+    found: dict[str, str] = {}
+    for name, text in told.items():
+        parts = sentences(text)
+        new = [part for part in parts if len(seen := runs(part.replace(name, ""), size=3)) < 6 or len(seen & shown) < .7 * len(seen)]
+        found[name] = text if len(new) == len(parts) else mended(new) or f"{name}也搭了把手。"
+        shown |= runs(text, size=3)
+    return found
 
 
 def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "", theirs: Iterable[str] = ()) -> str:
@@ -1283,7 +1353,7 @@ def fresh(text: str, *, does: str, before: Iterable[str] = (), learns: str = "",
 _ON_THE_MOVE = re.compile("赶来|走[来过进]|过来|跟[来着过了]|经过|路过|追[来出上]|出现|回来|不在|远处|那边|等着|昨|今早|早上|从前|当年|以前")
 
 
-def only_who_is_here(session: SessionState, text: str, *, allowed: Iterable[str], goes_to: str = "", comes: str = "") -> str:
+def only_who_is_here(session: SessionState, text: str, *, allowed: Iterable[str], goes_to: str = "", comes: str = "", deeds: Iterable[str] = ()) -> str:
     """The clerk goes on counting while they stand on the quay, a street away: that sentence goes. Nobody dies for the drama of it either."""
     runtimes, here = session.canonical_state.npc_runtime if session.canonical_state else {}, session.current_scene.scene_id
     along = session.auto_table.along if session.auto_table else []
@@ -1292,17 +1362,21 @@ def only_who_is_here(session: SessionState, text: str, *, allowed: Iterable[str]
     begins = [re.escape(called) for npc in away for called in names_for(session, npc.name)]
     if begins:
         text = mended(part for part in sentences(text) if not re.match(f"\\s*(?:{'|'.join(begins)})(?![的家那和跟与])", part) or _ON_THE_MOVE.search(_unquoted(part)))
-    return alive(session, text, allowed=allowed)
+    return alive(session, text, allowed=allowed, deeds=deeds)
 
 
-def alive(session: SessionState, text: str, *, allowed: Iterable[str]) -> str:
-    """Nobody drops dead because a small model wanted some drama: who dies, and when, is up to the module and the dice."""
-    given = "".join(allowed)
+def alive(session: SessionState, text: str, *, allowed: Iterable[str], deeds: Iterable[str] = ()) -> str:
+    """Nobody drops dead because a small model wanted some drama: who dies, and when, is up to the module, the dice and the players.
+
+    ``deeds``: what the players have just done and brought off. If that was a knife in somebody's belly, he may die of it."""
+    people = {npc.name: names_for(session, npc.name) for npc in session.scenario.npcs}
+    given, done = ([one for line in lines for one in sentences(line) if _DIES.search(one) or _HARMS.search(one) or lays_hands_on(one)] for lines in (list(allowed), list(deeds)))
+    # “我一刀捅进他肚子里。” Whoever that was, somebody is bleeding.
+    somebody = any(_AT_HIM.search(one) and not any(called in one for known in people.values() for called in known) for one in done)
 
     def dies(part: str) -> bool:
-        return bool(_DIES.search(part)) and any(
-            called in part and not any(called in one and (_DIES.search(one) or _HARMS.search(one)) for one in sentences(given))
-            for npc in session.scenario.npcs for called in names_for(session, npc.name))
+        return bool(_DIES.search(part)) and not somebody and any(
+            called in part and not any(called in one for one in [*given, *done]) for known in people.values() for called in known)
 
     return mended([part for part in sentences(text) if not dies(part)]) if _DIES.search(text) else text
 

@@ -144,7 +144,9 @@ def evaluate_opposed_rolls(
     opponent_roll: D100Roll,
     *,
     rule: InvestigationRule = InvestigationRule.STANDARD,
+    even_goes_to: str = "higher",
 ) -> OpposedCheckResolution:
+    """``even_goes_to``: who wins if both did equally well, where it is not the higher value."""
     actor_failed = actor_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
     opponent_failed = opponent_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
     if actor_failed and opponent_failed:
@@ -160,6 +162,8 @@ def evaluate_opposed_rolls(
         return OpposedCheckResolution.ACTOR_WIN
     if opponent_priority > actor_priority:
         return OpposedCheckResolution.OPPONENT_WIN
+    if even_goes_to != "higher":
+        return OpposedCheckResolution.ACTOR_WIN if even_goes_to == "actor" else OpposedCheckResolution.OPPONENT_WIN
     if actor_roll.target > opponent_roll.target:
         return OpposedCheckResolution.ACTOR_WIN
     if opponent_roll.target > actor_roll.target:

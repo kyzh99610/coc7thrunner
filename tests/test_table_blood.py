@@ -1,0 +1,215 @@
+"""Investigators who go for each other, secrets one of them keeps, and who is still alive at the end of it."""
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from coc_runner.application import auto_table_words as words
+from coc_runner.application.auto_table import AutoTableService, Kind, next_step
+from coc_runner.application.dice_execution import LocalDiceExecutionBackend
+from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.application.straight_answers import without_old_pictures
+from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
+from coc_runner.domain.case_ties import CaseTieBrief
+from coc_runner.domain.dice import D100Roll, OpposedCheckResolution, RollOutcome, evaluate_d100_roll, evaluate_opposed_rolls, roll_d100
+from coc_runner.domain.models import SessionState, SessionStatus, ViewerRole
+from tests.test_auto_table import StandIn, _open_table, _play, _saved, _seat, app  # noqa: F401
+
+MATES = ("林舟", "江宁", "周叙")
+
+
+@pytest.mark.parametrize("text", [
+    "我一拳打在江宁脸上。", "我捅江宁一刀。", "我割开江宁的喉咙。", "我朝江宁开枪。", "我把江宁推下井。", "我揪住江宁，一拳砸在鼻子上。", "我掐住江宁的脖子。",
+    "我抄起酒瓶砸向江宁的头。", "我把刀捅进江宁肚子里。", "我给江宁一巴掌。", "我一脚把江宁踹下楼梯。", "我对着江宁的膝盖开了一枪。"])
+def test_a_blow_is_a_blow(text: str) -> None:
+    assert struck(text, "周叙", MATES) == "江宁"
+
+
+@pytest.mark.parametrize("text", [
+    "我替江宁挡下那一刀。", "我砸开江宁身后的门。", "我打电话给江宁。", "我打着手电照江宁的脸。", "我拿刀抵住江宁的喉咙，逼她把信交出来。", "我对江宁说：“再动我就打死你。”",
+    "我帮江宁砍断绳子。", "我撞开门，让江宁先走。", "如果江宁再说话，我就揍他。", "我把江宁推进柜子里躲好。", "我割开绑着江宁的绳子。", "我叫江宁别动，一枪打碎窗户。"])
+def test_what_is_only_said_or_meant_for_something_else_is_none(text: str) -> None:
+    assert struck(text, "周叙", MATES) == ""
+
+
+def test_stopping_the_blood_is_not_asking_after_it() -> None:
+    assert nurses("我撕下衬衫给江宁包扎。", "周叙", MATES) == nurses("我按住江宁肚子上的伤口。", "周叙", MATES) == "江宁"
+    assert not nurses("我问江宁伤口疼不疼。", "周叙", MATES) and not nurses("我见死不救，看着江宁。", "周叙", MATES)
+
+
+def _rolled(total: int, target: int) -> D100Roll:
+    return roll_d100(target).model_copy(update={"total": total, "outcome": evaluate_d100_roll(total, target)})
+
+
+def test_whoever_dodges_just_as_well_is_missed_and_whoever_hits_back_just_as_well_is_hit() -> None:
+    strong, weak = _rolled(30, 50), _rolled(25, 40)
+    assert evaluate_opposed_rolls(strong, weak) == OpposedCheckResolution.ACTOR_WIN
+    assert evaluate_opposed_rolls(strong, weak, even_goes_to="opponent") == OpposedCheckResolution.OPPONENT_WIN
+    assert evaluate_opposed_rolls(weak, strong, even_goes_to="actor") == OpposedCheckResolution.ACTOR_WIN
+    better = _rolled(5, 50)  # Evenness is about the grade, not about the chair one sits in.
+    assert evaluate_opposed_rolls(better, weak, even_goes_to="opponent") == OpposedCheckResolution.ACTOR_WIN
+
+
+def test_the_telling_has_to_agree_with_the_dice() -> None:
+    hit = Blow(by="周叙", on="江宁", weapon=Weapon("刀", "1d4+db"), lands=True, damage=4, how_bad="受了伤，还站得住")
+    miss = Blow(by="周叙", on="江宁", weapon=Weapon("刀", "1d4+db"), lands=False)
+    assert not at_odds("刀尖划开江宁的袖子，血顺着手腕往下淌。", hit) and at_odds("江宁一侧身躲开了。", hit) and at_odds("刀扎在门框上。", hit)
+    assert not at_odds("江宁一侧身躲开了。", miss) and at_odds("刀捅进江宁的肚子。", miss)
+    assert [how_bad(3, before=10, most=11), how_bad(7, before=10, most=11), how_bad(9, before=9, most=11), how_bad(3, before=3, most=11), how_bad(2, before=0, most=11)] == [
+        "受了伤，还站得住", "伤得很重，随时会倒下", "倒在地上，血止不住，眼看就要断气", "倒下去，不省人事", "当场断了气"]
+
+
+def _dice(app: Any, total: int) -> None:
+    app.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=lambda target, **given: next(roll for seed in range(9999) if (roll := roll_d100(target, **{**given, "seed": seed})).total == total))
+
+
+def _next(table: AutoTableService, app: Any, session_id: str) -> Kind:
+    return next_step(_saved(app, session_id), table._rulings.get(session_id)).kind
+
+
+def _round(table: AutoTableService, app: Any, session_id: str, llm: LocalLLMService, deeds: dict[str, str], *, hidden: bool = False) -> SessionState:
+    """The AI players do what the test wants. Everything after that is the table's own."""
+    for _ in range(60):
+        step = next_step(_saved(app, session_id), table._rulings.get(session_id))
+        if step.kind == Kind.DECLARE:
+            break
+        table.advance(session_id, llm)
+    for person in (person for person in _saved(app, session_id).participants if person.actor_id in step.actors):
+        table._say(session_id, person.actor_id, deeds.get(person.display_name, "我看着他们。"), hidden=hidden)
+    for _ in range(40):
+        if _next(table, app, session_id) in {Kind.DECLARE, Kind.KEEPER, Kind.END, Kind.CLOSED, Kind.PLAYERS}:
+            break
+        table.advance(session_id, llm)
+    return _saved(app, session_id)
+
+
+def _table(app: Any, players: int = 3, names: tuple[str, ...] = MATES) -> tuple[AutoTableService, str, StandIn, LocalLLMService]:
+    _, session_id = _open_table(app, "midnight_archive", players)
+    model = StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else "")
+    return _seat(app, session_id, names=names), session_id, model, LocalLLMService(model, enabled=True)
+
+
+def _who(now: SessionState, name: str) -> Any:
+    return next(person for person in now.participants if person.display_name == name)
+
+
+def test_a_knife_in_a_friend_costs_blood_and_everybody_sees_it(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    _dice(app, 12)  # Both roll it. Whoever is better at it does better with it.
+    before = _saved(app, session_id)
+    jiang = _who(before, "江宁")
+    jiang.character.skills.update({"闪避": 20, "斗殴": 10})
+    _who(before, "周叙").character.skills["斗殴"] = 60
+    before.state_version += 1
+    app.app.state.session_service._save_session(before, expected_version=before.state_version - 1, reason="test", language=before.language_preference)
+    had = before.character_states[jiang.actor_id].current_hit_points
+    now = _round(table, app, session_id, llm, {"周叙": "我捅江宁一刀。"})
+    has = now.character_states[jiang.actor_id].current_hit_points
+    assert has < had
+    told = "".join(event.text for event in now.timeline if event.visibility_scope == "public")
+    assert "周叙用刀伤到了江宁。江宁" in told  # The stand-in talks of other things, so the table says it itself.
+    assert [event.visible_to for event in now.timeline if "挨了周叙一下" in event.text and event.visibility_scope == "investigator_private"] == [[jiang.actor_id]]
+    _dice(app, 99)
+    after = _round(table, app, session_id, llm, {"周叙": "我捅江宁一刀。"})
+    assert after.character_states[jiang.actor_id].current_hit_points == has and "江宁躲开了" in after.timeline[-1].text + after.timeline[-2].text
+
+
+def _put_down(app: Any, session_id: str, name: str) -> str:
+    """Dying on the floor, by the same way the rules get there."""
+    from coc_runner.application.table_wounds import draw_blood
+    now = _saved(app, session_id)
+    blow = Blow(by="周叙", on=name, weapon=Weapon("刀", "1d4+db"), lands=True, damage=40, how_bad="")
+    draw_blood(app.app.state.session_service, now, blow)
+    return _who(now, name).actor_id
+
+
+def test_an_ai_player_may_bleed_to_death_and_the_others_play_on(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    _round(table, app, session_id, llm, {})
+    jiang = _put_down(app, session_id, "江宁")
+    assert _saved(app, session_id).character_states[jiang].is_dying
+    _dice(app, 99)
+    now = _round(table, app, session_id, llm, {"周叙": "我去翻登记簿。", "林舟": "我看看窗户。"})
+    now = _round(table, app, session_id, llm, {}) if not now.character_states[jiang].death_confirmed else now
+    assert now.character_states[jiang].death_confirmed and any("江宁没撑过去" in event.text for event in now.timeline)
+    _play(table, session_id, StandIn(5))
+    end = _saved(app, session_id)
+    assert end.status == SessionStatus.COMPLETED
+    assert not [action for action in end.authoritative_actions if action.actor_id == jiang and action.created_at > now.updated_at]
+
+
+def test_a_bandage_in_time_saves_him(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    _round(table, app, session_id, llm, {})
+    jiang = _put_down(app, session_id, "江宁")
+    _dice(app, 3)
+    now = _round(table, app, session_id, llm, {"周叙": "我撕下衬衫给江宁包扎止血。", "林舟": "我看看窗户。"})
+    state = now.character_states[jiang]
+    assert not state.is_dying and not state.death_confirmed and state.is_unconscious
+
+
+def test_whether_a_persons_investigator_is_dead_is_for_a_person_to_say(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app, names=("林舟", "周叙"))
+    for _ in range(40):
+        if table.advance(session_id, llm).kind == Kind.PLAYERS:
+            break
+    jiang = _put_down(app, session_id, "江宁")
+    _dice(app, 99)
+    for _ in range(40):
+        if (kind := table.advance(session_id, llm).kind) in {Kind.KEEPER, Kind.CLOSED}:
+            break
+    now = _saved(app, session_id)
+    assert kind == Kind.KEEPER and now.character_states[jiang].dying_roll and not now.character_states[jiang].death_confirmed
+
+
+def test_only_he_knows_why_he_has_really_come(app, monkeypatch) -> None:  # noqa: F811
+    table, session_id, model, llm = _table(app)
+    jiang = _who(_saved(app, session_id), "江宁").actor_id
+    service, secret = app.app.state.session_service, "你收了钱，要在天亮前把账本烧掉。"
+    plain = service.get_session_view
+
+    def view(session_id: str, *, viewer_id: str, viewer_role: ViewerRole, **more: Any) -> Any:
+        shown = plain(session_id, viewer_id=viewer_id, viewer_role=viewer_role, **more)
+        return shown.model_copy(update={"own_case_tie": CaseTieBrief(title="烧账本的人", motivation=secret)}) if viewer_id == jiang else shown
+    monkeypatch.setattr(service, "get_session_view", view)
+    _play(table, session_id, model, steps=12)
+    thought = [context for who, context in model.asked if who == "玩家"]
+    his = [context for context in thought if [one["name"] for one in context["you_play"]] == ["江宁"]]
+    assert his and all(secret in context["you_play"][0]["only_you_know"] for context in his)
+    assert len(his) < len(thought) and not any(secret in str(context) for context in thought if context not in his)
+    assert not any(secret in str(context) for who, context in model.asked if who == "主持")
+
+
+def test_what_is_done_behind_their_backs_stays_there_but_a_blow_does_not(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    now = _round(table, app, session_id, llm, {"江宁": "我把账本塞进炉子里。", "周叙": "我一拳打在林舟脸上。", "林舟": "我说：“谁拿了账本？”"}, hidden=True)
+    said = {event.text: event.visibility_scope for event in now.timeline if event.actor_type == "investigator"}
+    assert said["我把账本塞进炉子里。"] == "investigator_private"
+    assert said["我一拳打在林舟脸上。"] == said["我说：“谁拿了账本？”"] == "public"
+
+
+def test_whom_the_players_kill_is_dead(app) -> None:  # noqa: F811
+    table, session_id, _, _ = _table(app)
+    now = _saved(app, session_id)
+    name = now.scenario.npcs[0].name
+    told = f"{name}捂着脖子跪下去，血从指缝里往外冒，很快断了气。"
+    assert words.alive(now, told, allowed=[]) == ""
+    assert words.alive(now, told, allowed=[], deeds=["我割开他的喉咙。"]) == words.alive(now, told, allowed=[], deeds=[f"我割开{name}的喉咙。"]) == told
+    assert words.alive(now, told, allowed=["凶手用刀杀了对方。"], deeds=["我看看抽屉。"]) == "", "what happened ten years ago kills nobody tonight"
+
+
+def test_eyes_where_no_eyes_should_be_may_be_looked_at_twice() -> None:
+    told = "他掀开绷带，皮肉底下挤着七只眼珠，瞳孔一齐转过来。"
+    assert without_old_pictures(told, used={"eyes", "threat", "face"}) == told
+    assert without_old_pictures("他的目光闪了一下。抽屉里有把钥匙。", used={"eyes"}) == "抽屉里有把钥匙。"
+
+
+def test_what_lies_at_hand_hits_as_hard_as_it_should(app) -> None:  # noqa: F811
+    _, session_id, _, _ = _table(app)
+    sheet = _who(_saved(app, session_id), "周叙").character
+    assert [in_hand(text, sheet).label for text in ("我一拳打在江宁脸上。", "我捅江宁一刀。", "我抄起酒瓶砸向江宁的头。", "我抡起斧头砍江宁。")][:2] == ["拳脚", "刀"]
+    knife = Weapon("刀", "1d4+db", impaling=True)
+    once = damage_done(knife, sheet, RollOutcome.SUCCESS, throw="a-deed")
+    assert once == damage_done(knife, sheet, RollOutcome.SUCCESS, throw="a-deed") and 0 <= once <= damage_done(knife, sheet, RollOutcome.EXTREME_SUCCESS, throw="a-deed")

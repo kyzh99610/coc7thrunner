@@ -18,7 +18,6 @@ IN_VAIN = "「{}」已经问过好几遍，没有问出来。别再追这一句�
 ASKED_BEFORE = "「{}」上一轮已经有人问过了。照刚才听到的往下走：问一件新的事，或者动手去做。"
 NOTHING_MORE = "{}已经翻来覆去看过好几回，没有别的了。去看另一样东西，问另一件事，或者动身去别处。"
 PUT_IT_AWAY = "{}前两回刚用过，收起来。这次空着手去做，或者用这里有的东西。"
-HANDS_OFF = "没做坏事的人，别去按住、拉扯。把话问出口，或者去看一样东西。"
 MATES_KNOW_NO_MORE = "{}是你的队友，这里的事他知道的不比你多。自己动手去看、去试，或者问在场的别人。"
 NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的东西，或者动身去找。"
 NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
@@ -59,13 +58,6 @@ def asks_the_same(text: str, others: Iterable[str]) -> str:
         if min(len(mine), len(theirs)) >= 3 and (len(both) >= .6 * min(len(mine), len(theirs)) or to_the_point):
             return re.sub("^[，,：: ]+", "", said)[:30]
     return ""
-
-
-_GRABS = re.compile("(?:按住|抓住|拽住|揪住|攥住|扣住|拉住|掐住|扯住|捏住)[^，。“”：]{0,8}?(?:的?(?:手[腕背臂]?|胳膊|肩膀?|衣领|领口|领子|袖子))|(?:拍|打|抽|扇)在?[^，。“”：]{0,8}(?:脸|耳光|巴掌)|逼(?:着|问)?[^，。“”：]{1,8}?[写说交讲认开]|推搡|踹[^，。“”：]{0,4}[他她人]")
-
-
-def grabs_somebody(text: str) -> bool:
-    return bool(_GRABS.search(re.sub("[“「][^”」]*[”」]?", "", text)))
 
 
 def asked_a_round_ago(text: str, lately: Iterable[str]) -> str:
@@ -146,19 +138,16 @@ def own_part(text: str, others: Iterable[str]) -> str:
 
 
 def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str], here: str = "", places: Iterable[str] = (),
-            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "", rough: bool = False) -> str:
+            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "") -> str:
     """What is wrong with this idea, for the one who had it, or nothing. ``again``: he or somebody else has done the same already.
     ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before, and ``lately`` in the last.
-    ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out.
-    ``rough``: in this story an arm may be twisted."""
+    ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out."""
     if not text:
         return NOT_CLEAR
     if too_early:
         return NOT_INVENTED.format(too_early)
     if asked := asks_the_same(text, taken):
         return SAME_QUESTION.format(asked)
-    if not rough and grabs_somebody(text):
-        return HANDS_OFF
     if asked := asked_in_vain(text, earlier):
         return IN_VAIN.format(asked)
     if again:

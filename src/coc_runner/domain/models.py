@@ -5497,6 +5497,8 @@ class KeeperOpposedCheckPromptRequest(BaseModel):
     actor_penalty_dice: int = Field(default=0, ge=0, le=2)
     opponent_bonus_dice: int = Field(default=0, ge=0, le=2)
     opponent_penalty_dice: int = Field(default=0, ge=0, le=2)
+    # A blow is not an arm-wrestle: whoever dodges well enough is missed, whoever hits back as well is hit first.
+    even_goes_to: Literal["higher", "actor", "opponent"] = "higher"
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 

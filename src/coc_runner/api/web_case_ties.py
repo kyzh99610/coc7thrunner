@@ -91,15 +91,21 @@ def render_keeper_ties(snapshot: Mapping[str, Any]) -> str:
             for index, p in enumerate(people, 1)
         )
         return f'<details id="keeper-case-ties"><summary>开场关系 · 已发给谁</summary>{rows}</details>'
-    choices = "".join(
-        f'<option value="{tie.key}">{tie.key}. {escape(tie.title)}{" · 可以多人选" if tie.repeatable else ""}</option>'
-        for tie in draft.case_ties
-    )
+    seats = (snapshot.get("auto_table") or {}).get("seats") or []
+    alone = iter([tie.key for tie in draft.case_ties if not tie.repeatable])  # An AI player takes what it is given, each one something else.
+    given = {p["actor_id"]: next(alone, None) for p in reversed(people) if p["actor_id"] in seats}
+
+    def choices(actor: str) -> str:
+        return "".join(
+            f'<option value="{tie.key}"{" selected" if given.get(actor) == tie.key else ""}>'
+            f'{tie.key}. {escape(tie.title)}{" · 可以多人选" if tie.repeatable else ""}</option>'
+            for tie in draft.case_ties
+        )
     controls = "".join(
         f'<label>{index} 席 · {escape(p["display_name"])}'
         f'<select name="case_tie__{escape(p["actor_id"], quote=True)}" required>'
         '<option value="">请选择商定的关系</option><option value="skip">只听公开委托</option>'
-        f'{choices}</select></label>'
+        f'{choices(p["actor_id"])}</select></label>'
         for index, p in enumerate(people, 1)
     )
     return (

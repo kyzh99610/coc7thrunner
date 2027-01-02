@@ -39,7 +39,9 @@ from coc_runner.application.scenario_resolution import (
 from coc_runner.application.session_service import SessionService
 from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.application.table_talk import say_aside
+from coc_runner.application.table_wounds import bandage, draw_blood, see_to, strike, to_see_to, what_came_of_it, wounds
 from coc_runner.domain import auto_table
+from coc_runner.domain.blows import at_odds
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
 from coc_runner.domain.clue_discovery import KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE, ClueDiscoveryOutcomeKind
 from coc_runner.domain.company import ALONG
@@ -87,6 +89,7 @@ class Kind(StrEnum):
     MEET = "meet"  # somebody standing here is introduced
     RULE = "rule"
     TELL = "tell"
+    WOUND = "wound"  # somebody bleeding: awake or not, alive or not
     ANSWER = "answer"  # a question asked across the table
     LAST = "last"  # people are told that the story is about to end, and have one more round
     END = "end"
@@ -198,8 +201,10 @@ def next_step(session: SessionState, rulings: Mapping[tuple[str, ...], Ruling] |
     turn = inspect_player_turn(session)
     able = [actor for actor in turn.waiting_actor_ids if active_action_block_reason(session, actor) is None]
     if table.keeper:
-        if len(_chores(session)) < len(scenario_resolution_blocking_prompts(session)):
+        if len(_chores(session)) + len(wounds(session)) < len(scenario_resolution_blocking_prompts(session)):
             return Next(Kind.KEEPER, why="有人伤得不轻，或者精神撑不住了，要由人来处理。处理完它就接着来。")
+        if wounds(session) and (found := to_see_to(session, last=not turn.source_actions and _time_to_end(session) is not None)):
+            return Next(Kind.WOUND, (str(found[1].combat_actor_id),), item=found)
         if not turn.source_actions and _untold(session):
             return Next(Kind.OPEN)
         if waiting := pending_push_check_requests(session.authoritative_actions):
@@ -248,7 +253,7 @@ def _untold(session: SessionState) -> bool:
 def _in_the_way(session: SessionState, *, ignore: str = "") -> list[str]:
     """What the rules want settled first, apart from the reminders the automatic Keeper ticks off by itself."""
     return [code for code in collect_scenario_resolution_runtime_blockers(session) if code != ignore and (
-        code != "active_keeper_prompt" or len(_chores(session)) < len(scenario_resolution_blocking_prompts(session)))]
+        code != "active_keeper_prompt" or len(_chores(session)) + len(wounds(session)) < len(scenario_resolution_blocking_prompts(session)))]
 
 
 def _stranger_here(session: SessionState) -> ScenarioNPC | None:
@@ -281,6 +286,7 @@ SAID_BEFORE = "上一遍写给{}的，都是 recently 里讲过的话。这次�
 SAID_NOTHING = "{}开口问了人，上一遍那个人只是躲闪，没说出东西来。这次让他写出原话，照 can_say 里最对得上的一条说；没有 can_say，就让他干脆地说知道还是不知道。"
 NOT_ANSWERED = "{}开口问了人，上一遍没写对方怎么回答。这次让被问的人用自己的话答上一句，推脱也行；这里没有这个人，就写明没人应声。"
 _IT_IS_DONE = "{}的结果讲成了没做成，可是这一轮他们已经把这件事做成了：[]。照 how_it_goes 写做成的经过，不再写谁不肯、谁没动。"
+_AS_IT_FELL = "{}动了手，上一遍写的跟 blow 对不上。这次照 blow 写：打没打中、谁受了伤、伤得多重，都跟它一样。"
 _IT_WORKED = "{}掷成功了，上一遍却写成没做成。这次照做成了写：他动手的那件事办到了；要是还差一步，就写清楚差在哪里。他是在套话、说服或者吓唬人，就让对方松口，说出一件具体的事。"
 LAST_CALL = "故事快走到头了。收尾之前还有一轮：还想做什么、问什么、跟谁说句话，现在来。"
 
@@ -378,7 +384,7 @@ class AutoTableService:
         if doing:
             doing(session, step, llm, still_on)
         else:
-            {Kind.ROLL: self._roll, Kind.ALLOW: self._allow, Kind.OPEN: self._open, Kind.MEET: self._meet, Kind.LAST: self._last, Kind.END: self._end}[step.kind](session, step)
+            {Kind.ROLL: self._roll, Kind.ALLOW: self._allow, Kind.OPEN: self._open, Kind.MEET: self._meet, Kind.LAST: self._last, Kind.END: self._end, Kind.WOUND: self._wound}[step.kind](session, step)
         return step
 
     def _ask[Answer: BaseModel](
@@ -453,21 +459,30 @@ class AutoTableService:
                     said.append(f"{called[actor]}：{words.cut(text, 120)}")
                     if not still_on():
                         return
-                    self._say(session_id, actor, text)
+                    self._say(session_id, actor, text, hidden=bool(turn and turn.hidden == "是" and not turn.goes_to.strip()))
 
-    def _say(self, session_id: str, actor: str, text: str) -> None:
+    def _say(self, session_id: str, actor: str, text: str, *, hidden: bool = False) -> None:
         now = self._load(session_id)
         if now.auto_table is None or actor not in now.auto_table.seats or actor not in inspect_player_turn(now).waiting_actor_ids:
             return  # Somebody took the seat back, or it has spoken already.
         self.sessions.submit_player_action(session_id, PlayerActionRequest(
             actor_id=actor, action_text=text, expected_state_version=now.state_version,
-            structured_action={"type": "free_text_action", PLAYED_BY: AI_SEAT}, **player_declaration_audience(now, actor),
+            structured_action={"type": "free_text_action", PLAYED_BY: AI_SEAT},
+            # Nobody is knocked down, or spoken to, without noticing.
+            **player_declaration_audience(now, actor, private_to_keeper=hidden and not words.noticed(now, actor, text)),
         ), authenticated_investigator_id=actor)
 
     def _roll(self, session: SessionState, step: Next) -> None:
         take_roll(self.sessions, session, step)
         if step.item[0] == "check":
             self._pay_with_luck(session.session_id, step.actors[0])
+
+    def _wound(self, session: SessionState, step: Next) -> None:
+        what, prompt = step.item
+        see_to(self.sessions, session, what, prompt)
+        now, actor = self._load(session.session_id), step.actors[0]
+        if now.character_states[actor].death_confirmed and not session.character_states[actor].death_confirmed:
+            self._narrate(session.session_id, f"{_names(now, [actor])}没撑过去，死了。", [])
 
     def _pay_with_luck(self, session_id: str, actor: str) -> None:
         """A near miss is worth a little Luck, as long as plenty is left."""
@@ -568,7 +583,7 @@ class AutoTableService:
             pace = "该查的差不多了，把眼前要做的选择摆到他们面前。"
         reminders = [*self._cues.get(session_id, []), *_cues(session)][-3:]
         context, schema = words.ruling_context(session, sources, offered, pace=pace, reminders=reminders)
-        if all(words.names(session)[source.actor_id] in offered.claims for source in sources):
+        if all(words.names(session)[source.actor_id] in offered.claims or words.goes_for(session, source) for source in sources):
             ruling = Ruling(rulings={})  # Nobody has done anything yet, so there is nothing for the model to rule on.
         else:
             ruling = self._ask(llm, "auto_ruling", "裁定这一轮的行动", context, schema, Ruling, _FAIR) or words.guess_ruling(session, sources, offered)
@@ -580,6 +595,9 @@ class AutoTableService:
         called = words.names(session)
         for source in sources:
             one = ruling.rulings[called[source.actor_id]]
+            if source.action_id not in rolled and called[source.actor_id] not in ruling.claims and (mate := words.goes_for(session, source)):
+                strike(self.sessions, self._load(session_id), source, mate)
+                continue
             if one.roll == words.NO_ROLL or source.action_id in rolled:
                 continue
             kind, _, name = offered.rolls[called[source.actor_id]][one.roll].partition(":")
@@ -594,11 +612,12 @@ class AutoTableService:
     ) -> Ruling:
         """Hold the model to what it was offered, and to a few promises this table makes to its players."""
         called, taken, rulings = words.names(session), set(), {}
-        honest = [source for source in sources if called[source.actor_id] not in offered.claims]
+        fighting = [source for source in sources if called[source.actor_id] not in offered.claims and words.goes_for(session, source)]
+        honest = [source for source in sources if called[source.actor_id] not in offered.claims and source not in fighting]
         if not honest:
             return Ruling(rulings={called[source.actor_id]: ActionRuling() for source in sources}, claims=dict(offered.claims))
         decision = ruling.decision if ruling.decision in offered.decisions else next(filter(None, (words.settles_it(source.text, offered.decisions) or words.talks_into_it(session, source.text, offered.decisions) for source in honest)), "")
-        rulings |= {name: ActionRuling() for name in offered.claims}
+        rulings |= {name: ActionRuling() for name in [*offered.claims, *(called[source.actor_id] for source in fighting)]}
         for source in honest:
             name = called[source.actor_id]
             one = ruling.rulings.get(name) or ActionRuling()
@@ -619,6 +638,8 @@ class AutoTableService:
                 taken.add(finds)
                 if _tried_before(session, offered.clues[finds]):
                     roll = words.NO_ROLL  # A second look always pays off: no clue is lost to bad dice for good.
+            if words.looks_after(session, source) and "急救" in offered.rolls[name]:
+                roll, finds = "急救", ""  # A life hangs on it, so the dice come out.
             hard = one.difficulty == "困难" and offered.rolls[name].get(roll) != "attribute:luck"
             rulings[name] = ActionRuling(roll=roll, difficulty="困难" if hard else "普通", finds=finds)
         spare = [title for title in offered.clues if title not in taken]
@@ -680,10 +701,10 @@ class AutoTableService:
             goes_to = way.title
         if everyone and goes_to and not any(words.heads_for(session, source.text, offered.ways) == goes_to for source in honest) and (last := auto_table.finale(session)) and last.satisfying:
             goes_to = ""  # It ends where it was settled.
-        if decision:
-            goes_to = ""
+        if decision or fighting:
+            goes_to = ""  # Nobody strolls off while two of them are at each other's throats.
         other_way = goes_to != ruling.goes_to or decision != ruling.decision  # What was written does not lead there.
-        told = {} if stays or other_way or any(words.not_here(session, source.text) for source in honest) or any(words.split_up(source.text) for source in people) or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
+        told = {} if stays or other_way or fighting or any(words.not_here(session, source.text) for source in honest) or any(words.split_up(source.text) for source in people) or any(one.roll != words.NO_ROLL for one in rulings.values()) else ruling.results
         return ruling.model_copy(update={"rulings": rulings, "goes_to": goes_to, "stays": stays, "decision": decision, "results": told, "claims": dict(offered.claims),
                                          "together": words.TOGETHER.format(goes_to) if goes_to and any(words.split_up(source.text) for source in people) else "",
                                          "enters": ruling.enters if ruling.enters in offered.entering else words.asked_for(said, offered.entering.values()),
@@ -694,7 +715,7 @@ class AutoTableService:
         called, turn = words.names(session), inspect_player_turn(session)
         receipts = {str(receipt.structured_action.get("source_player_action_id")): receipt for receipt in turn.rule_check_receipts}
         clues = {clue.title: clue for clue in session.scenario.clues}
-        told, finds = [], {}
+        told, finds, hit_points = [], {}, dict[str, int]()
         for source in sources:
             name, receipt = called[source.actor_id], receipts.get(source.action_id)
             if name in ruling.claims:
@@ -710,7 +731,8 @@ class AutoTableService:
                     "result": _ROLL_WORDS.get(str(payload.get("effective_outcome") or (payload.get("roll") or {}).get("outcome")),
                                               "成功" if passed else "失败") if passed or passed is None
                     else "大失败" if (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE else "失败"} if receipt else None
-            told.append(Told(source, name, roll, learns, missed=passed is False))
+            blow = what_came_of_it(session, source, receipt, hit_points)
+            told.append(Told(source, name, roll, learns, missed=passed is False, blow=blow))
         then = {key: value for key, value in (("how_it_goes", words.how_it_goes(session, ruling.decision)), ("goes_to", ruling.goes_to), ("stays", ruling.stays), ("together", ruling.together), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
         if ruling.goes_to and any(words.works_on(one.action.text, [ruling.goes_to]) for one in told):
@@ -767,17 +789,18 @@ class AutoTableService:
             jumped = {name: meant[name] for name in out_of_turn}
             stale = [one.name for one in told if telling and telling.results.get(one.name) and not texts.get(one.name) and one.name not in jumped]
             wrong = [one.name for one in told if words.takes_it_back(one, texts.get(one.name, ""))]
+            bloodless = [one.name for one in told if one.blow and at_odds(texts.get(one.name, ""), one.blow)]
             undone = [one.name for one in told if words.undone(texts.get(one.name, ""), ruling.decision)]
             mute = silent(texts, after)
             vague = [name for name in evasive(texts) if name not in mute]
             missed, secret = [name for name in beside(texts) if name not in {*mute, *vague}], hidden(texts)
-            if (stale or wrong or undone or mute or vague or missed or secret or jumped) and still_on():
+            if (stale or bloodless or wrong or undone or mute or vague or missed or secret or jumped) and still_on():
                 # Nothing but what was said a round ago, or a good roll told as a failure: once more, and told so.
-                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (_IT_IS_DONE.replace("[]", ruling.decision), undone), (NOT_ANSWERED, mute), (SAID_NOTHING, vague), (BESIDE_THE_POINT, missed), (KEPT_BACK, secret)) if names]
+                reminders = [line.format("、".join(names)) for line, names in ((SAID_BEFORE, stale), (_IT_WORKED, wrong), (_AS_IT_FELL, bloodless), (_IT_IS_DONE.replace("[]", ruling.decision), undone), (NOT_ANSWERED, mute), (SAID_NOTHING, vague), (BESIDE_THE_POINT, missed), (KEPT_BACK, secret)) if names]
                 reminders += [OUT_OF_TURN.format(name, who) for name, who in jumped.items()]
                 tries.append(self._ask(llm, "auto_telling", "换个说法再讲一次", {**context, "reminders": reminders}, schema, Telling, _LIVELY))
                 again = news(tries[-1])
-                texts |= {name: text for name, text in again.items() if text and name in {*stale, *wrong, *undone, *mute, *vague, *missed, *secret, *jumped}}
+                texts |= {name: text for name, text in again.items() if text and name in {*stale, *bloodless, *wrong, *undone, *mute, *vague, *missed, *secret, *jumped}}
                 texts |= {one.name: "" for one in told if one.name in wrong and words.takes_it_back(one, texts[one.name])}
             texts |= {name: words.without_undoing(texts[name], ruling.decision) for name in undone}
             texts |= dict.fromkeys(evasive(texts), "")  # Twice nothing: then the module speaks for them.
@@ -802,12 +825,13 @@ class AutoTableService:
         allowed = [ruling.decision, then.get("how_it_goes", ""), *(one.learns for one in told), *(line for lines in says.values() for line in lines), *(clue.title for clue, _, passed in finds.values() if passed is not False)]
         facts = [*allowed, *(source.text for source in sources), *before, *words.known_facts(session)]
 
+        done = [one.action.text for one in told if not one.missed]
         # Whoever is talked out of a key does hand it over.
         won = [one.action.text for one in told if one.roll and not one.missed and words.leans_on_somebody(one.action.text)]
         has = "\n".join([*allowed, *won, *(fact for source in sources for fact in words.on_file(session, source)[0])])
 
         def safe(text: str) -> str:
-            return words.only_who_is_here(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts, goes_to=ruling.goes_to, comes=ruling.enters)
+            return words.only_who_is_here(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts, goes_to=ruling.goes_to, comes=ruling.enters, deeds=done)
         denied = [source.text for source in sources if called[source.actor_id] in ruling.claims]
         gone = {one.name: words.missing_here(session, one.action.text, ruling.goes_to) for one in told}
         everybody, painted = [*players, *words.all_names(session)], lately(before)
@@ -818,11 +842,12 @@ class AutoTableService:
             text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=heard[one.name])
             # Somebody else has answered in his name, or nobody says that he is not there.
             return "" if who and not one.learns and "不在" not in text or evasive({one.name: text}) else text
+        texts |= {one.name: "" for one in told if one.blow and at_odds(texts.get(one.name, ""), one.blow)}
         said = {one.name: words.cut(kept(one), 400) or words.cut(safe(insisted.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.asks_somebody(session, one.action.text) or words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays, says=says.get(one.name, []), knows=words.mentioned(session, one.action.text)) for one in told}
         if len(session.participants) > 1:
             spoken_to = {one.name: words.listener(session, one.action.text) for one in told}
             said = {name: words.by_name(text, name, hears=spoken_to[name]) for name, text in said.items()}
-        said = words.said_once(said) | {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
+        said = words.seen_once(words.said_once(said)) | {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
         # “No, there is no gun on your sheet”, and then the shot rings through the hall.
         after = words.fresh("" if ruling.claims else words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         if len(session.participants) > 1:
@@ -843,6 +868,11 @@ class AutoTableService:
             after = ""
         after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
         self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
+        for one in told:
+            if one.blow and one.blow.hurt and one.blow.damage:
+                self._quietly(lambda blow=one.blow: draw_blood(self.sessions, self._load(session_id), blow))
+            elif one.roll and not one.missed and (mate := words.looks_after(now := self._load(session_id), one.action)):
+                self._quietly(lambda now=now, mate=mate: bandage(self.sessions, now, mate))
         self._rulings.pop(session_id, None)
 
     def _clashes(self, llm: LocalLLMService, session: SessionState, sources: Sequence[AuthoritativeAction], text: str, does: str, who: str = "", so_far: Sequence[str] = ()) -> str:

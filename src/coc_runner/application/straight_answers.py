@@ -261,6 +261,8 @@ _NOT_SHIFTY = re.compile("(?:并?没有?|不再|毫不|不)(?:躲闪|回避|闪�
 _SHE_SAID = re.compile("[^，。“”]{0,8}[说道喊吼][道着]?。")  # What was said has gone.
 _YES_OR_NO = re.compile("(?:不|是|对|没有?|有|好|行|可以|谢谢|当然|不行|不知道|我|的|了|吧)+")
 _ONCE_MORE = re.compile("再(?:看|读|念|听|说|讲|问)|重(?:新|复|读|看)|又(?:看|读|问)|刚才(?:说|讲|写)|一遍")
+# A wound or a thing with too many eyes is what they have come for. It may be looked at twice.
+_FLESH = re.compile("血(?![色缘统型])|肉(?!眼)|骨(?!气|干|折)|内脏|肠子|脑浆|脓|皮(?:肤|下|开|翻)|伤口|刀口|断[肢臂指手腿]|残肢|尸|溃烂|腐烂|蛆|触[手须]|獠牙|鳞|黏液|粘液|眼[珠球眶]|[几数两三四五六七八九十多无]+[只颗个]眼")
 _LIKE = re.compile("仿佛|好像|似乎|像(?:是)?|就像|宛如")
 _NOTHING_THERE = re.compile("(?:没有?|并未|未)(?:再)?(?:发现|找到|看[见到出]|听[见到出]|别的|异[常样])|什么(?:也|都)没|空(?:的|无一)|不在")
 
@@ -323,10 +325,10 @@ def without_old_pictures(text: str, *, used: set[str], names: Iterable[str] = ()
     for sentence in sentences(text):
         if heard(sentence) or parroted(sentence) or _SHE_SAID.fullmatch(sentence.strip()) and not (kept and kept[-1].rstrip().endswith("”")):
             continue
-        made, who, cut_off = "", "", False
+        made, who, cut_off, fleshly = "", "", False, bool(_FLESH.search(sentence))
         for piece in _pieces(sentence):
             mine, seen, sense = runs(piece, size=2), pictures(piece), runs(re.sub("^(?:随后|接着|然后|这时|说完)，?", "", piece), size=3)
-            matters = "“" in piece or "：" in piece or _NOTHING_THERE.search(piece) or len(mine & theirs) >= .4 * max(len(mine), 1)
+            matters = "“" in piece or fleshly or "：" in piece or _NOTHING_THERE.search(piece) or len(mine & theirs) >= .4 * max(len(mine), 1)
             if not matters and (seen and seen <= used or len(sense) >= 6 and len(sense & before) >= .8 * len(sense) or cut_off and _LIKE.match(piece)) or (
                     "“" not in piece and "eyes" not in looked and _SHIFTY.search(piece) and len(mine & wanted) < .4 * max(len(mine), 1)):
                 who, cut_off = next((name for name in names if piece.startswith(name)), he[0] if (he := _HE.match(piece)) else who), True

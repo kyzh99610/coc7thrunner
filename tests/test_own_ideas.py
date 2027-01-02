@@ -5,7 +5,7 @@ import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words
 from coc_runner.application.own_ideas import (
-    DONE_BEFORE, HANDS_OFF, NOT_CLEAR, asks_the_same, far_away, own_part, question_in, same_prop, things_in, to_nobody, why_not, will_do, without_echo,
+    DONE_BEFORE, NOT_CLEAR, asks_the_same, far_away, own_part, question_in, same_prop, things_in, to_nobody, why_not, will_do, without_echo,
     worn_out_thing,
 )
 from coc_runner.application.straight_answers import beside_the_point, keeps_it_back, pictures, without_old_pictures
@@ -173,11 +173,6 @@ def test_a_round_later_everybody_has_heard_the_answer() -> None:
     assert not why_not("我蹲下看草鞋：“鞋底怎么磨穿的？”", me="林舟", taken=[], players=["林舟"], lately=lately)
 
 
-def test_hands_off_people_who_have_done_nothing() -> None:
-    assert why_not("我一把按住林细娘的手：“别动。”", me="周叙", taken=[], players=["周叙"]) == HANDS_OFF
-    assert not why_not("我按住那扇门，不让风吹开。", me="周叙", taken=[], players=["周叙"])
-
-
 def test_a_nail_looked_at_three_times_has_nothing_more_to_say() -> None:
     summary = "灶间的墙上钉着一根铁钉，门边搁着一只翻过来的鱼篓。"
     earlier = ["我摸摸那根铁钉。", "我问这铁钉钉了几年。", "我照着铁钉看。", "我看鱼篓。"]
@@ -272,15 +267,15 @@ def test_the_exact_hour_is_not_the_exact_hour_till_it_is_named() -> None:
     assert not beside_the_point("我盯住老周：“刻数是几点几分？”", "周守潮说：“下午三点。”")
 
 
-@pytest.mark.parametrize("text", ["我拍在门里的人脸上：“这单谁签的？”", "我抓起方其昌的笔，逼他写下签字人。", "我抓住她的胳膊往外拖。"])
-def test_nobody_is_slapped_for_an_answer(text: str) -> None:
-    assert why_not(text, me="周叙", taken=[], players=["周叙"]) == HANDS_OFF
+@pytest.mark.parametrize("text", ["我拍在门里的人脸上：“这单谁签的？”", "我抓起方其昌的笔，逼他写下签字人。", "我抓住她的胳膊往外拖。", "我一拳打在江宁脸上。"])
+def test_nobody_is_told_to_keep_his_hands_to_himself(text: str) -> None:
+    assert why_not(text, me="周叙", taken=[], players=["周叙", "江宁"]) == ""
 
 
 def test_a_second_thought_that_is_merely_dull_beats_a_stock_phrase() -> None:
     dull = why_not("我凑近看看铁钉。", me="林舟", taken=[], players=["林舟"], worn="铁钉")
     wrong = why_not("我凑近看看铁钉。", me="林舟", taken=[], players=["林舟"], elsewhere="老屋")
-    assert will_do(dull) and not will_do(wrong) and not will_do(HANDS_OFF)
+    assert will_do(dull) and not will_do(wrong)
 
 
 @pytest.mark.parametrize(("text", "who"), [
@@ -333,3 +328,9 @@ def test_everybody_sees_what_it_looks_like_and_nobody_reads_the_conditions(app) 
     assert seen.startswith("葛春生在副联上签了字") and "均不成立" not in seen and seen == words.seen_when_done(now, beat.title)
     beat.keeper_outcome.keeper_note = "只有口头承诺不成立。"
     assert words.seen_when_done(now, beat.title) == ""  # Nothing is marked for everybody's eyes, so nothing is read out word for word.
+
+
+def test_what_all_three_bring_about_is_seen_once() -> None:
+    sight = "笔从窗缝里推出来，纸上是小满自己的字，笔画朝左边倾。"
+    told = words.seen_once({"林舟": f"林舟把笔推过去。{sight}", "江宁": f"江宁把笔递过去。{sight}", "周叙": sight, "沈宜": "沈宜守着门。"})
+    assert told == {"林舟": f"林舟把笔推过去。{sight}", "江宁": "江宁把笔递过去。", "周叙": "周叙也搭了把手。", "沈宜": "沈宜守着门。"}
