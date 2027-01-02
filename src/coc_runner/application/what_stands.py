@@ -87,6 +87,11 @@ def speeches(text: str, cast: Sequence[Somebody], players: Sequence[str] = ()) -
         so_far += sentence
 
 
+def _takes_himself_for_another(words: str, who: str, called: Iterable[str]) -> bool:
+    """“I have been with Mr Crane for three years”, says Mr Crane: the model has put his servant's words in his mouth."""
+    return any(len(name) > 1 and re.search(f"我[^，。！？]{{0,4}}(?:跟|陪|替|给|帮|问|找|伺候|服侍|保护|认识)[^，。！？]{{0,3}}{re.escape(name)}", words) for name in {who, *who.split("·"), *(name for name in called if who.endswith(name))})
+
+
 def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Sequence[str] = (), *, keep: str = "") -> str:
     """The answer of the one who was asked, without the bystanders who were quicker. Nothing at all if only they have answered.
 
@@ -96,16 +101,17 @@ def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Seq
     if _NOBODY_YET.match(text) and next(speeches(text, cast, players)).who in {"", who}:
         text = f"{next(each.called for each in cast if each.name == who)[0]}{'说：' if text.startswith('“') else ''}{text}"  # “Without looking up: ‘Seven years.’” Who was it?
     kept: list[str] = []
-    dropped, answered, needed = False, False, runs(keep, size=2)
+    dropped, answered, needed, called = False, False, runs(keep, size=2), next(each.called for each in cast if each.name == who)
     for one in speeches(text, cast, players):
-        if one.words and one.who and one.who != who and one.who not in players and len(runs(one.words, size=2) & needed) < 4:
+        somebody_else = one.who and one.who != who and one.who not in players or _takes_himself_for_another(one.words, who, called)
+        if one.words and somebody_else and len(runs(one.words, size=2) & needed) < 4:
             dropped = True
             continue
         if dropped and not one.words and _PRONOUN.match(one.sentence.strip()):
             continue  # “He taps his foot”: that goes with him.
         dropped, answered = False, answered or bool(one.words and one.who in {who, ""})
         kept.append(one.sentence)
-    left, called = "".join(kept).strip(), next(each.called for each in cast if each.name == who)
+    left = "".join(kept).strip()
     if left == text.strip():
         return by_his_name(text, called[0])
     return by_his_name(left, called[0]) if answered or any(word in left for word in called) else ""
@@ -252,12 +258,13 @@ def as_he_told_it(before: Sequence[tuple[str, str]], who: str, heard: Iterable[s
     return insists(line, who, line, heard) if line and who else ""
 
 
-_SO_MANY = re.compile("([零一两二三四五六七八九十百千\\d]+) ?(个?[年天月]|个?晚上?|夜|点|[个位人口]|岁|次|枚|块|里|条|只|间|层|件)")
+_YEARS_AGO = re.compile("([一两二三四五六七八九十百\\d]+) ?年(?:以|之)?前|([去前])年")
+_SO_MANY = re.compile("([零一两二三四五六七八九十百千\\d]+) ?(个?[年天月](?!前|以前|之前)|个?晚上?|夜|点|[个位人口]|岁|次|枚|块|里|条|只|间|层|件)")
 _WEEKDAY = re.compile("(?:礼拜|星期|周)([一二三四五六日天])")
 
 
 def _counted(text: str) -> dict[str, set[str]]:
-    found: dict[str, set[str]] = {"礼拜": set(_WEEKDAY.findall(text))}
+    found: dict[str, set[str]] = {"礼拜": set(_WEEKDAY.findall(text)), "年前": {(many or {"去": "一", "前": "二"}[last]).replace("两", "二") for many, last in _YEARS_AGO.findall(text)}}
     for many, unit in _SO_MANY.findall(text):
         found.setdefault({"晚": "夜", "晚上": "夜", "位": "人", "口": "人"}.get(unit.removeprefix("个") or unit, unit.removeprefix("个") or unit), set()).add(many.replace("两", "二"))
     return found

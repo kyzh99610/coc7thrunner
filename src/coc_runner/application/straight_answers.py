@@ -160,7 +160,7 @@ _ROUGHLY = re.compile("[零两二三四五六七八九十百千半几\\d]|一[�
 
 def beside_the_point(asked: str, text: str) -> bool:
     """“Since when has he been with you?”, and the answer is what a reliable man he is. Whoever asks for a number or a day wants one, or hears that there is none."""
-    words = "".join(re.findall("[“「]([^“”「」]*)[”」]?", text))
+    words = re.sub("[一两二三四五六七八九十几\\d]+([道遍句趟声番根])", lambda found: found[0] if found[1] in asked else "", "".join(re.findall("[“「]([^“”「」]*)[”」]?", text)))
     return bool(words) and bool(_WANTS_A_FIGURE.search(asked.partition("：")[2] or asked)) and not (_ROUGHLY.search(words) or _A_TIME.search(words))
 
 

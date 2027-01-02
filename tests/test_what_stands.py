@@ -214,7 +214,8 @@ def test_nobody_rides_off_because_of_a_question(tables) -> None:  # noqa: F811
 
 @pytest.mark.parametrize(("asked", "told", "beside"), [
     ("马洛伊跟了您几年了？", "他是我的保镖，办事很靠得住。", True), ("煤几点送到的？", "夜里，走后院。", False), ("一共几个人？", "我可没数过。", False), ("钥匙在哪儿？", "在我这儿。", False),
-    ("你开店几年了？", "打小就在这儿。", False), ("你今年多大？", "四十二，手还稳着呢。", False), ("他是什么时候走的？", "他这人向来话少。", True)])
+    ("你开店几年了？", "打小就在这儿。", False), ("你今年多大？", "四十二，手还稳着呢。", False), ("他是什么时候走的？", "他这人向来话少。", True),
+    ("门坏了几天了？", "就是绳子松了，我重新拴了三道。", True), ("你敲了几遍门？", "敲了三遍，没人应。", False)])
 def test_who_asks_for_a_number_wants_a_number(asked: str, told: str, beside: bool) -> None:
     assert beside_the_point(f"我问秦老板：{asked}", f"秦老板说：“{told}”") is beside
 
@@ -350,6 +351,17 @@ def test_only_what_he_said_himself_is_said_again() -> None:
     ("张嫂说：「信都是礼拜三到的，没有寄信人。」", True), ("张嫂说：「信都是礼拜一到的，没有寄信人。」", False), ("后院有三只鸡。", False), ("张嫂说：「谁知道信是谁寄的。」", False)])
 def test_another_day_for_the_same_letters_is_noticed(line: str, found: bool) -> None:
     assert bool(another_figure("秦老板说：“礼拜一到，当场就分。”", "我问秦老板：信都是礼拜几到的？", ["煤在后院。", line])) is found
+
+
+def test_nobody_has_been_with_himself_for_three_years() -> None:
+    assert in_his_own_words("秦老板说：“三年了。我就跟着秦老板，哪儿也没去。”", "秦老板", _PEOPLE) == ""
+    assert in_his_own_words("张嫂说：“三年了。我就跟着秦老板，哪儿也没去。”", "张嫂", _PEOPLE) and in_his_own_words("秦老板说：“我就是秦老板，你找我？”", "秦老板", _PEOPLE)
+
+
+def test_last_year_is_not_three_years_ago() -> None:
+    line = "张嫂说：「老太太是去年冬天去世的。」"
+    assert another_figure("秦老板说：“老太太三年前去世的，葬礼办过了。”", "我问秦老板：老太太是什么时候去世的？", [line]) == line
+    assert another_figure("秦老板说：“老太太一年前去世的。”", "我问秦老板：老太太是什么时候去世的？", [line]) == "" == another_figure("秦老板说：“我在这儿三年了。”", "我问秦老板：老太太来过几年？", [line])
 
 
 def test_a_checker_that_sees_nothing_is_asked_about_the_two_numbers() -> None:
