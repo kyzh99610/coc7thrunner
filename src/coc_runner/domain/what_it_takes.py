@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 # Only deeds of the hand. For talking somebody round, handing over or bringing home there are too many words.
 _BY_HAND = tuple(map(re.compile, (
@@ -27,10 +28,39 @@ def brings_about(text: str, title: str) -> bool:
                             and not (_ONLY_LOOKED_AT.search(clause) and not re.search("[拉扳拔扯推按砸关剪切断]", clause)) for clause in re.split("[，。；！？：“”\n]", text) for kind in kinds)
 
 
+MAX_FIRST_STEPS = 800
+
+
+class Step(NamedTuple):
+    what: str
+    words: list[str]
+    then: str = ""  # Read out as soon as it is done, so that the players see that something has moved.
+
+
+def first_steps(text: str) -> list[Step]:
+    """“让他想起等的是谁：小满、红头绳。他朝家里喊了一声。”, a line each: what has to happen first, the words of which one shows that
+    somebody has done it, and behind the full stop what comes of it."""
+    found = []
+    for line in filter(None, map(str.strip, text.splitlines())):
+        what, _, rest = re.sub("^[-·•]\\s*", "", line).replace(":", "：", 1).partition("：")
+        words, _, then = rest.partition("。")
+        found.append(Step(what.strip().rstrip("。，"), [word for part in re.split("[、，,；;/ ]", words) if (word := part.strip("“” "))], then.strip()))
+    return found
+
+
+def check_first_steps(text: str) -> None:
+    steps = first_steps(text)
+    if len(steps) > 4:
+        raise ValueError("“先要做到的事”最多写四行。")
+    for what, words, _ in steps:
+        if not 2 <= len(what) <= 40 or not words or any(len(word) < 2 for word in words):
+            raise ValueError("“先要做到的事”一行一件，写成“让他想起等的是谁：小满、红头绳”。冒号前面说要做到什么，后面列几个词，每个至少两个字。")
+
+
 def _the_same_thing(clause: str, title: str) -> bool:
     """“I pull open the door of the cold store” has not pulled the switch of the cold store."""
     switch = "闸|开关|电|铁丝|牌子"
     return not re.search("[闸电]|开关", title) or bool(re.search(switch, clause))
 
 
-__all__ = ["brings_about"]
+__all__ = ["MAX_FIRST_STEPS", "Step", "brings_about", "check_first_steps", "first_steps"]

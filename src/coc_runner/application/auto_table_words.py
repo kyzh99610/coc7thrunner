@@ -18,7 +18,8 @@ from coc_runner.application.straight_answers import LEAD, answers_to, everyday, 
 from coc_runner.application.who_has_it import beaten, kept, spelt_out, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, turned_to, whoever_it_was
 from coc_runner.domain import auto_table
-from coc_runner.domain.belongings import burnt_with_it, only_grabs, out_of_reach_now, taken, undoes, wrests
+from coc_runner.domain.what_it_takes import brings_about, first_steps
+from coc_runner.domain.belongings import burnt_with_it, is_about, only_grabs, out_of_reach_now, taken, undoes, wrests
 from coc_runner.domain.blows import Blow, in_hand, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
@@ -28,7 +29,7 @@ from coc_runner.domain.going_by import first_name, goes_by, other_names
 from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
-    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionParticipant, SessionState,
+    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioBeat, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionParticipant, SessionState,
 )
 from coc_runner.domain.marks import not_on_him
 from coc_runner.domain.own_aims import aim_of, stands_against
@@ -101,6 +102,7 @@ class Ruling(BaseModel):
     stays: str = ""  # Why nobody goes there after all. Never the model's to say.
     together: str = ""  # Somebody wants to split up, and everybody goes this way first.
     decision: str = ""
+    lacking: str = ""  # What has to happen before that, and has not. Never the model's to say.
     enters: str = ""
     fright: str = "不用"
     wraps_up: str = "否"
@@ -444,7 +446,7 @@ def snatches(session: SessionState, source: AuthoritativeAction) -> tuple[Sessio
 def against_himself(session: SessionState, actor_id: str, text: str) -> str:
     """The big thing he is about to do with his own hands, and has come here to prevent."""
     aim = aim_of(session, actor_id)
-    return next((beat.title for beat in auto_table.decisions_here(session, text) if stands_against(aim, beat.title) and settles_it(text, [beat.title])), "") if aim and auto_table.rounds_without_a_find(session) < 7 else ""
+    return next((beat.title for beat in auto_table.decisions_here(session, text) if stands_against(aim, beat.title) and (settles_it(text, [beat.title]) or made_an_end(session, text, beat.title))), "") if aim and auto_table.rounds_without_a_find(session) < 7 else ""
 
 
 def not_his_to_take(session: SessionState, actor_id: str, text: str) -> str:
@@ -552,7 +554,7 @@ def player_context(
         **({"for_yourself": now} if len(actors) == 1 and (now := _for_yourself(session, actors[0], first)) else {}),
         **({"stuck": (IN_THE_WAY.format(title) if (title := to_be_done(session)) and len(actors) == 1 and stands_against(aim_of(session, actors[0]), title) else
                       FOR_HIMSELF if len(actors) == 1 and aim_of(session, actors[0]) and not title else
-                      ENOUGH_KNOWN + (f"眼下就差这一件，这一轮由一个人去做成它，别人在旁边搭把手，做点别的：{title}" if title else ""))} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
+                      ENOUGH_KNOWN + (f"眼下就差这一件，这一轮由一个人去做成它，别人在旁边搭把手，做点别的：{title}{_and_first(session, title, actors)}" if title else ""))} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
            if (waited := auto_table.rounds_without_a_find(session)) >= 2 else {}),
     }
     secretly = {"hidden": _one_of(["否", "是"])} if any("only_you_know" in one for one in playing) else {}
@@ -570,6 +572,11 @@ def to_be_done(session: SessionState) -> str:
     """With nobody at the table who would like to find out for himself, the players are told what it all hangs on."""
     best, here = auto_table.next_decision(session), {beat.beat_id for beat in auto_table.decisions_here(session)}
     return f"{best.title}。" if best and best.beat_id in here and all_ai(session) else ""
+
+
+def _and_first(session: SessionState, title: str, actors: Sequence[str]) -> str:
+    step, answer = first_he_needs(session, title, actors)
+    return f"可是还差一步：{step}。" + (f"答案你们早就知道了：{answer}把它当面说出来。" if answer else "去打听，问人，或者回头翻你们找到的东西。") if step else ""
 
 
 def one_side(temper: Mapping[str, str], turn: int) -> str:
@@ -710,7 +717,10 @@ def same_again(text: str, before: Iterable[str]) -> bool:
 def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> str:
     """Something sensible to do when the model has nothing usable to offer."""
     before = [*(one for person in session.participants if person.actor_id != actor_id for one in _own_words(session, person.actor_id, 12)), *_own_words(session, actor_id, 12), *taken]
-    if title := to_be_done(session):  # Nobody is sent to do the very thing he has come to prevent, unless the story stands still for good.
+    if (title := to_be_done(session)) and (answer := first_he_needs(session, title, [actor_id])[1]) and not any(answer[:20] in old for old in before):
+        who = next((npc.name for npc in voices_here(session, actor_id) if any(name in title for name in names_for(session, npc.name))), "")
+        return f"我{f'对{who}' if who else '当众'}说：“{answer.replace('“', '').replace('”', '')}”"
+    if title and not first_he_needs(session, title, [actor_id])[0]:  # Nobody is sent to do the very thing he has come to prevent, unless the story stands still for good.
         if not any(title.removesuffix("。") in old for old in before) and (not stands_against(aim_of(session, actor_id), title) or auto_table.rounds_without_a_find(session) >= 7):
             return f"我这就去办：{title}"
     place = investigator_scene(session, actor_id)
@@ -803,6 +813,8 @@ def _person(session: SessionState, npc: ScenarioNPC, says: Mapping[str, Any] = M
     runtime = session.canonical_state.npc_runtime.get(npc.npc_id) if session.canonical_state else None
     if how := lost(session).get(npc.name):
         return {"name": npc.name, "role": npc.role or "", "state": f"已经不在了，不会再说话和走动：{how}"}
+    if became := what_became(session).get(npc.name):
+        return {"name": npc.name, "role": npc.role or "", "state": f"故事到头了，他刚刚成了这样，照这个样子接着写，别让他回到从前：{became}"}
     return {"name": npc.name, "role": npc.role or "", "attitude": runtime.stance if runtime else npc.initial_attitude,
             **({"hurt_by": f"{hit[0]}冲他动过手：{cut(hit[1], 80)}"} if (hit := beaten(session).get(npc.name)) else {}),
             **({"walks_with_them": "是"} if session.auto_table and npc.npc_id in session.auto_table.along else {}),
@@ -904,7 +916,7 @@ def offers(
         clues=clues,
         ways={scene.title: scene for scene in [*auto_table.exits(session), *(
             scene for scene in auto_table.shut(session) if easily_found(spoken, scene.title) or serves_as(spoken, scene) or heard_of(session, spoken, scene.title))]} if public else {},
-        decisions={beat.title: beat.beat_id for beat in auto_table.decisions_here(session, honest) if beat.beat_id not in refused},
+        decisions={beat.title: beat.beat_id for beat in auto_table.decisions_here(session, honest) if beat.beat_id not in refused and not far_from_him(session, beat)},
         entering={npc.name: npc for npc in auto_table.may_enter(session)} if public else {},
         rolls={called[source.actor_id]: {} if source.action_id in done else roll_choices(session, source, searching=bool(clues)) for source in sources},
         frights=tuple(frights), claims=claims,
@@ -983,6 +995,15 @@ def how_it_goes(session: SessionState, decision: str) -> str:
     beat = next((beat for beat in session.scenario.beats if decision and beat.title == decision), None)
     notes = [part for part in re.split("\\n+", beat.keeper_outcome.keeper_note) if part.strip()] if beat and beat.keeper_outcome else []
     return cut(by_their_names(session, "".join(notes[-2:]) if len("".join(notes[-2:])) <= 260 else notes[-1]), 260) if notes else ""
+
+
+def what_became(session: SessionState) -> dict[str, str]:
+    """When it is all over: what the module says has just happened to people. In the last round nobody goes back to what he always used to say."""
+    last = auto_table.finale(session)
+    if last is None or not last.satisfying:
+        return {}
+    seen = [how_it_goes(session, title) for title in auto_table.settled(session)]
+    return {npc.name: text for npc in session.scenario.npcs for text in seen if any(name in text for name in names_for(session, npc.name))}
 
 
 def telling_context(
@@ -1282,7 +1303,7 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
 
     def sought(npc: ScenarioNPC) -> str:
         word = re.escape(called_by(npc, told))
-        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着住]|约上?|走到|走向|凑[到近]|靠近|看着|盯着|拍拍|(?<=^我)看|挡在|抓起|拽[住过着起]?|揪[住着]?|扯[住过着]|按[住倒着]?|拖[住过着]?|抱[起住着]|扶[起住着]|砸|打|踢|砍|割|捅|推[开倒]?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸|房|家|书|桌))|^{word}(?:小姐|先生|太太|夫人|女士|医生|警官|老板|老师|教授|神父)?[，,：:]", told) else ""
+        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着住]|约上?|走到|走向|凑[到近]|靠近|看着|盯着|拍拍|(?<=^我)看|挡在|抓起|拽[住过着起]?|揪[住着]?|扯[住过着]|按[住倒着]?|拖[住过着]?|抱[起住着]|扶[起住着]|砸|打|踢|砍|割|捅|剁|劈|刺|扎|捶|踹|掐|勒|绑|捆|推[开倒]?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸|房|家|书|桌))|(?:剁|砍|割|劈|打|砸|扯)(?:下|断|掉|烂|碎|开)了?{word}的?[^，。]{{0,3}}(?:手|脚|头|腿|胳膊|脖|指|耳|舌|眼|脸|肚)|^{word}(?:小姐|先生|太太|夫人|女士|医生|警官|老板|老师|教授|神父)?[，,：:]", told) else ""
     wanted = [(npc, word) for npc in session.scenario.npcs if (word := sought(npc))]
     return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
 
@@ -1336,7 +1357,7 @@ def meets_them(session: SessionState, text: str, goes_to: str) -> str:
     there = next((scene.scene_id for scene in session.scenario.scenes if scene.title == goes_to), "")
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
     who = [word for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id == there and there for word in names_for(session, npc.name)]
-    return mended(part for part in sentences(text) if not (who and re.search(f"(?:{'|'.join(map(re.escape, who))})[^，。“”]{{0,6}}不在", _unquoted(part)))) if who else text
+    return mended(part for part in sentences(text) if not (who and re.search(f"(?:{'|'.join(map(re.escape, who))})[^，。“”]{{0,6}}不在|(?:没有?|不见)[^，。“”]{{0,4}}(?:{'|'.join(map(re.escape, who))})", _unquoted(part)))) if who else text
 
 
 def standing_by(session: SessionState, actor_id: str) -> list[str]:
@@ -1442,13 +1463,33 @@ _ONLY_TALK = re.compile("[吗？?]|如果|要是|要不要|能不能|可不可�
 def may_be_settled(session: SessionState, sources: Iterable[AuthoritativeAction], refused: Iterable[str] = ()) -> dict[str, str]:
     """What could be settled by these deeds, here and now."""
     refused = set(refused)
-    return {beat.title: beat.beat_id for beat in auto_table.decisions_here(session, "".join(source.text for source in sources)) if beat.beat_id not in refused}
+    return {beat.title: beat.beat_id for beat in auto_table.decisions_here(session, "".join(source.text for source in sources)) if beat.beat_id not in refused and not far_from_him(session, beat)}
+
+
+def has_to_be_won(note: str) -> str:
+    """“He has it under his arm, get it off him first: 格斗 or 妙手”: that sentence of the module, or nothing."""
+    note = note.split("做成以后")[0]
+    return next((part for part in re.split("[。！？\n]", note) if re.search("格斗|妙手|力量|敏捷", part) and re.search("抢|夺|弄到手|拿到手|夹|攥|不放|拦", note)), "")
+
+
+def far_from_him(session: SessionState, beat: ScenarioBeat) -> bool:
+    """Nobody smashes the bell in the office while an old man has it under his arm down in the yard. Once one of the players has it, he may be wherever he likes."""
+    note = beat.keeper_outcome.keeper_note if beat.keeper_outcome else ""
+    if not has_to_be_won(note):
+        return False
+    here = {npc.npc_id for npc in voices_here(session, str(session.participants[0].actor_id))}
+    holders = [npc for npc in session.scenario.npcs if any(name in has_to_be_won(note) for name in names_for(session, npc.name))]
+    return bool(holders) and not any(npc.npc_id in here for npc in holders) and not any(is_about(beat.title, one.thing) and not one.gone for one in kept(session))
 
 
 def undone_by(session: SessionState, text: str, decisions: Mapping[str, str]) -> str:
     """The big thing that has happened because this deed has made an end of something."""
     notes = {beat.beat_id: beat.keeper_outcome.keeper_note for beat in session.scenario.beats if beat.keeper_outcome}
     return next((title for title, beat_id in decisions.items() if undoes(text, title, notes.get(beat_id, ""), names(session).values())), "")
+
+
+def made_an_end(session: SessionState, text: str, decision: str) -> bool:
+    return bool(decision) and bool(undone_by(session, text, {beat.title: beat.beat_id for beat in session.scenario.beats if beat.title == decision}))
 
 
 def falls_short(session: SessionState, decision: str, deeds: Iterable[str]) -> bool:
@@ -1463,7 +1504,8 @@ def falls_short(session: SessionState, decision: str, deeds: Iterable[str]) -> b
 def settles_it(text: str, titles: Iterable[str]) -> str:
     """“I cut the old tank open and bring him out” is the very thing the ending hangs on, also when the model has not noticed."""
     done = "，".join(part for part in re.split("[，。！；\n“”]", text) if not _ONLY_TALK.search(part))
-    common = {title: len(runs(title, size=2) & runs(done, size=2)) for title in titles}
+    # “I hold his hand and make him strike the bell” has most of the words of “cutting off his hand to strike the bell”, and no knife in it.
+    common = {title: len(runs(title, size=2) & runs(done, size=2)) for title in titles if brings_about(done, title)}
     best = max(common, key=lambda title: common[title], default="")
     return best if best and common[best] >= max(3, .5 * len(runs(best, size=2))) else ""
 
@@ -1488,6 +1530,19 @@ def could_turn_up(text: str, clue: ScenarioClue) -> bool:
     if re.search("听", told) and not re.search("[看翻查搜找照摸]", told):
         return bool(re.search("听|声|说|喊|响|叫|问", ways + clue.text))
     return bool(_LOOKS_ABOUT.search(told) or any(not set(pair) & set("的了着是在有我你他她它这那一不里上下") for pair in runs(told, size=2) & runs(clue.title, ways, clue.text, size=2)))
+
+
+def what_it_was(session: SessionState, text: str, picked: str, offered: Offers) -> str:
+    """He pulls the booklet out of the drawer, and the model hands him what lies at the bottom of the rice bin: then it is the clue this booklet leads to, or nothing new."""
+    told = {pair for pair in runs(_unquoted(text), size=2) if not set(pair) & set("的了着是在有我你他她它这那一不里上下把")}
+
+    def fits(clue: ScenarioClue) -> int:
+        return max((len(told & runs(way, size=2)) for way in (clue.title, *clue.alternate_paths)), default=0)
+    mine = fits(offered.clues[picked])
+    better = max((clue for clue in session.scenario.clues if clue.title != picked), key=fits, default=None)
+    if better is None or fits(better) < max(4, 3 * mine):
+        return picked
+    return better.title if better.title in offered.clues else ""
 
 
 def nearest(offered: Offers, titles: Iterable[str], said: str) -> str:
@@ -1669,7 +1724,7 @@ def in_nobodys_mouth(others: Iterable[str], text: str, name: str, *, learns: str
     ``others``: everybody in the story who may open their mouth."""
     people = "|".join(map(re.escape, {called for other in others for called in (other, first_name(other))} | {"对方"}))
     name = next((one for one in (name, first_name(name)) if one in text), name)
-    speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:(?<![跟对向朝冲和与])(?:{people})|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
+    speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:(?<![跟对向朝冲和与])(?:{people})|他|她|人|[个的]声音|传来|写|刻|(?<![脚手指])印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
     goes_on = re.compile("^([他她])([^“”。！？]{0,40})[：:，]“(.+)”。?$")  # “林舟凑近照片。她指着照片道：“……””
     kept: list[str] = []
     for part in sentences(text):
@@ -1748,6 +1803,56 @@ def undone(text: str, decision: str) -> bool:
         return True
     return bool(decision) and (any(found[1] in deed for found in re.finditer("(?:没有?|没能|不肯|不愿意?|拒绝|无法|不再?)(?:再|去|把)?([一-鿿]{2})", _unquoted(text)))
                                or any(_FAILS.search(part) and runs(part, size=2) & deed for part in sentences(_unquoted(text))))  # The handle will not budge, and the switch is off.
+
+
+def first_he_needs(session: SessionState, title: str, actors: Iterable[str]) -> tuple[str, str]:
+    """(what has to happen before the big thing, the sentence in a clue all of them know that does it)."""
+    beat = next((beat for beat in session.scenario.beats if beat.keeper_outcome and beat.title == title.removesuffix("。")), None)
+    if not beat or not (left := auto_table.still_to_do(session, beat)):
+        return "", ""
+    actors, wanted = list(actors), next(step.words for step in first_steps(beat.keeper_outcome.first_steps) if step.what == left[0])
+    known = [clue for clue in session.scenario.clues if actors and all(is_clue_known_to_investigator(clue, actor_id=actor) for actor in actors)]
+    return left[0], next((cut(part.strip(), 80) for clue in known for part in sentences(clue.text) if any(word in part for word in wanted)), "")
+
+
+def taken_by_dice(session: SessionState, source: AuthoritativeAction, decision: str) -> tuple[str, str] | None:
+    """The bell is under somebody's arm, and the module says what it takes to get it: whichever of those he is best at."""
+    beat = next((beat for beat in session.scenario.beats if beat.keeper_outcome and beat.title == decision), None)
+    if not beat or not made_an_end(session, source.text, decision):
+        return None
+    note, asked = beat.keeper_outcome.keeper_note.split("做成以后")[0], has_to_be_won(beat.keeper_outcome.keeper_note)
+    if not asked or not any(name in note for npc in voices_here(session, str(source.actor_id)) for name in names_for(session, npc.name)):
+        return None
+    own, named = scores(session, source.actor_id), re.findall("格斗|妙手|力量|敏捷", asked)
+    able = [(key, _ATTRIBUTES.get(name, name)) for key in own for name in (key.partition(":")[2],)]
+    best = max(((own[key], label, key) for key, label in able if any(label.startswith("斗殴" if skill == "格斗" else skill) or label.startswith(skill) for skill in named)), default=None)
+    return (best[1], best[2]) if best else None
+
+
+NOT_YET = "“{}”这一轮没有做成，还差一步：{}。讲卡在哪里，让人看得出缺的是这一步；别写已经做成了。"
+ONE_MORE_STEP = "还差一步：{}。"
+JUST_DONE = "“{}”，这一轮做到了。写出那个人身上当场看得见的变化；别写他没反应、想不起来。"
+AND_THEN = "接着会念给大家听：{}这几句别抢先讲，也别讲得和它对不上。"
+_NOTHING_MOVED = re.compile("想不起来|又没了|记不[得起清]|没(?:有)?(?:反应|接话|理会|抬头|听见)|咽(?:了)?回去|答不上来|还是没(?:动|说|喊)|没说话|没出声")
+_COMES = "[^，。；]{0,10}(?:[走跑爬冲][到进出过上下回来]|走了[来过进出]|[上下进出过回]来|赶来|赶到|出现|站在)"
+
+
+def nothing_moved(text: str) -> bool:
+    """“He says nothing and swallows it again”, and he has just been given the very thing he has waited for."""
+    return bool(_NOTHING_MOVED.search(text))
+
+
+def who_comes(session: SessionState, then: str) -> str:
+    """“小满从楼上走下来”: from now on he is here, and not at home any more."""
+    here = {npc.npc_id for npc in voices_here(session, str(session.participants[0].actor_id))}
+    return next((npc.name for npc in session.scenario.npcs if npc.npc_id not in here and npc.name not in lost(session)
+                 and any(re.search(re.escape(name) + _COMES, then) for name in names_for(session, npc.name))), "")
+
+
+def before_its_time(text: str, seen: str, *, most: float = .5) -> str:
+    """He is not ready to strike the bell, and the telling lets him strike it all the same. ``most``: how much of a sentence may be found in there."""
+    his = runs(seen, size=3)
+    return mended(part for part in sentences(text) if "还差一步" not in part and not (len(own := runs(part, size=3)) >= 4 and len(own & his) >= most * len(own)))
 
 
 def without_undoing(text: str, decision: str) -> str:

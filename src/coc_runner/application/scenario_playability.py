@@ -19,6 +19,7 @@ _SILENT = re.compile("尸|画像|照片|遗像|塑像|雕像|去世|已故|死�
 _EMPTY_WORDS = set("仔细 检查 查看 观察 搜查 搜索 寻找 询问 打听 通过 进行 现场 发现 看看 翻看 翻找 比对 对照 核对 辨认 里面 上面 下面 旁边 后面 前面 一下 地方 东西 什么 时候 有没 没有 之后 以后".split())
 _KIN = re.compile("[兄弟哥姐妹父母爸妈爷奶儿女孙叔伯姑舅侄夫妻]")
 _VERDICT = re.compile("成功|失败|完成|达成|结局|真相大白")
+_ONLY_AFTER = re.compile("先[让要得把叫给告]|才[肯会能答]|以前[，不]|之前[，不]|得先|要先")
 _YEAR = re.compile(r"(?<!\d)(?:1[5-9]|20)\d\d ?年|[一二][零〇一二三四五六七八九]{3}年|[一二三四五六七八九十]+年代|民国|\d\d ?年代")
 
 
@@ -154,6 +155,8 @@ def _endings(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
     for outcome in draft.keeper_outcomes:
         if _VERDICT.search(outcome.title) or not 4 <= len(outcome.title) <= 16:
             yield Advice(outcome.title, "重大结果写成玩家会说出口的一件事，动词开头，十来个字，例如“当面撕毁假账”。太长、太虚，AI 主持认不出来有人做了它。")
+        elif not outcome.first_steps and re.match("劝|说服|[请求让叫]", outcome.title) and _ONLY_AFTER.search(outcome.keeper_note.split("做成以后")[0]):
+            yield Advice(outcome.title, "备注里写了他先要怎样才肯，AI 主持却常常一劝就成。把那几步写进“先要做到的事”，一行一件，例如“让他想起等的是谁：小满、红头绳”。")
         elif not outcome.personal_ending_group and not shown_when_done(outcome.keeper_note):
             yield Advice(outcome.title, "没写做成以后是什么样子。在备注最后另起一段，用“做成以后：”开头，写两三句玩家眼前看到的。没有这段，主持人只好现编，常常编得前后对不上。")
     good = [ending for ending in draft.endings if ending.outcome == "resolved"]

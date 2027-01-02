@@ -10,6 +10,7 @@ from coc_runner.domain.dice import InvestigationRule
 from coc_runner.domain.companion_care import CompanionRestRule
 from coc_runner.domain.scenario_authoring import normalize_clue_handout
 from coc_runner.domain.travel_timing import MAX_TRAVEL_ESTIMATES_TEXT
+from coc_runner.domain.what_it_takes import MAX_FIRST_STEPS
 from coc_runner.domain.scenario_authoring_limits import (
     INSERT_FIELDS, MAX_AFTERWORDS_TEXT, MAX_MOMENT_LINES,
     MAX_ADDITIONAL_CLUE_SOURCES_TEXT, MAX_CLUE_HANDOUT_LENGTH, MAX_CONTENT_BYTES, MAX_ENDING_OUTCOME_ROUTES_TEXT, MAX_OUTCOME_REFERENCES_TEXT, MAX_PERSONAL_ENDING_GROUP,
@@ -45,7 +46,7 @@ ROW_FIELDS = {
                "guarded_reply", "ready_reply", "midway_message", "approach_line", "approach_wait_minutes",
                "approach_personal_stance", "approach_requires_kept_pledge", "previous_search", "after_result",
                "earliest_day", "earliest_time", "latest_day", "latest_time", "reply_delay_minutes"),
-    "result": ("title", "scene", "keeper_note", "reporter_npc", "deadline_timed_event", "required_clues", "ruled_out_by", "anywhere", "requires_player_declaration",
+    "result": ("title", "scene", "keeper_note", "first_steps", "reporter_npc", "deadline_timed_event", "required_clues", "ruled_out_by", "anywhere", "requires_player_declaration",
                "requires_all_player_declarations", "requires_scene_player_declarations", "personal_ending_group"),
     "ending": ("title", "outcome", "recommendation_priority", "epilogue", "personal_afterwords",
                "follow_up", "keeper_notes", "required_clues", "required_timed_events",
@@ -80,7 +81,7 @@ def workcopy_field_limits() -> dict[str, int]:
                     "personal_afterwords": MAX_AFTERWORDS_TEXT,
                     "joint_outcome": len(str(ROW_LIMITS["result"])),
                     "joint_successes": MAX_OUTCOME_REFERENCES_TEXT, "joint_failures": MAX_OUTCOME_REFERENCES_TEXT,
-                    "excluded_outcomes": MAX_OUTCOME_REFERENCES_TEXT, "ruled_out_by": MAX_OUTCOME_REFERENCES_TEXT, "anywhere": 5,
+                    "excluded_outcomes": MAX_OUTCOME_REFERENCES_TEXT, "ruled_out_by": MAX_OUTCOME_REFERENCES_TEXT, "anywhere": 5, "first_steps": MAX_FIRST_STEPS,
                     "alternative_outcome_routes": MAX_ENDING_OUTCOME_ROUTES_TEXT,
                     "alternative_clue_routes": MAX_SCENE_CLUE_ROUTES_TEXT,
                     "npc": 2, "reporter_npc": 2, "requires_player_declaration": 5, "requires_all_player_declarations": 5,

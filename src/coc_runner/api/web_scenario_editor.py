@@ -315,6 +315,8 @@ def _result(row: _Fields, prefix: str) -> str:
         row.text("title", "发生了什么", example="例如：救出守夜人") + row.pick("scene", "在哪里")
         + row.tick("anywhere", "在别处做成也算", hint="例如烧掉一封信。大家当时在哪儿，就在哪儿算。")
         + row.text("keeper_note", "看到什么才算（只给主持人）", large=True)
+        + row.text("first_steps", "先要做到的事", large=True, rows=2, example="例如：让他想起等的是谁：小满、红头绳。他朝楼上喊了一声，小满从楼上走下来。",
+                   hint="一行一件，没有就空着。冒号前面的话玩家会看到；后面列几个词，有人在那里说出或用上其中一个，就算做到。句号后面可以再写一句，做到的时候当场念给大家听。没做到以前，这件大事办不成。")
         + row.refs("required_clues", "确认前，在场的人要知道哪些线索")
         + _pair(row.pick("deadline_timed_event", "要赶在哪件事之前", empty="不限时间"),
                 row.pick("reporter_npc", "谁能事后来报信", empty="只有亲眼看到才算"))

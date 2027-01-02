@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from coc_runner.domain.auto_table import known_as
 from coc_runner.domain.belongings import Kept, ledger
 from coc_runner.domain.blows import struck
 from coc_runner.domain.companion_check import task_resolution_payload
-from coc_runner.domain.going_by import with_names
+from coc_runner.domain.going_by import first_name, other_names, with_names
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.player_declaration import withdrawn_player_action_ids
 from coc_runner.application.player_turn_resolution import inspect_player_turn
@@ -49,7 +50,7 @@ def kept(session: SessionState) -> list[Kept]:
             continue  # On the sly, bad dice mean that he was seen, not that he did not get it.
         knows = None if not secret or worked is False else [called[one] for one in action.visible_to if one in called]
         deeds.append((called[action.actor_id], spelt_out(session, action.actor_id, action.text), knows))
-    return ledger(deeds, called.values())
+    return ledger(deeds, called.values(), {name for npc in session.scenario.npcs for name in (npc.name, first_name(npc.name), *other_names(npc.name)) if len(name) > 1} | set(known_as(session)))
 
 
 def spoken_of(held: Sequence[Kept], text: str, me: str) -> list[str]:

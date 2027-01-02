@@ -187,9 +187,9 @@ def test_the_stethoscope_is_put_away_after_two_rounds() -> None:
 
 
 def test_nobody_repeats_what_he_has_just_been_told() -> None:
-    heard = ["林细娘说：“这钉子插了十一年，和阿海一样。”"]
-    assert without_echo("我说：“这钉子插了十一年，和阿海一样。”", heard) == ""
-    assert without_echo("我蹲下来看那根钉子：“这钉子插了十一年，和阿海一样。”", heard) == "我蹲下来看那根钉子。"
+    heard = ["冯大娘说：“这钉子插了九年，和小满一样。”"]
+    assert without_echo("我说：“这钉子插了九年，和小满一样。”", heard) == ""
+    assert without_echo("我蹲下来看那根钉子：“这钉子插了九年，和小满一样。”", heard) == "我蹲下来看那根钉子。"
     assert without_echo("我看看钉子：“挺结实的，没松过。”", heard) == "我看看钉子：“挺结实的，没松过。”"
 
 

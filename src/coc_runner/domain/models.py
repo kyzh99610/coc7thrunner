@@ -130,6 +130,7 @@ from coc_runner.domain.npc_conversation import (
     conversation_text,
 )
 from coc_runner.domain.game_calendar import CalendarDate
+from coc_runner.domain.what_it_takes import MAX_FIRST_STEPS
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES, PendingClockPlan, RecordedWorldTime
 from coc_runner.domain.npc_schedule import (
     MAX_NPC_SCHEDULE_ENTRIES, NpcScheduleEntry, NpcScheduleTemplate, validate_npc_schedule_templates,
@@ -1107,6 +1108,7 @@ class KeeperOutcomeSpec(BaseModel):
     scene_id: str = Field(min_length=1, max_length=120)
     anywhere: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)  # A letter burns in any stove.
     keeper_note: str = Field(min_length=1, max_length=600)
+    first_steps: str = Field(default="", max_length=MAX_FIRST_STEPS, exclude_if=lambda value: not value)  # He lets go of the bell once he knows who he is waiting for.
     reporter_npc_id: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda value: value is None)
     deadline_timed_plot_id: str | None = Field(default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None)
     required_evidence_clue_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(

@@ -17,6 +17,7 @@ from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS
 from coc_runner.domain.models import ScenarioClue, ScenarioConclusion, ScenarioNPC, ScenarioScaffold, ScenarioScene
 from coc_runner.domain.scenario_handouts import authored_clue_handouts, authored_inserts
 from coc_runner.domain.scenario_resolution import unconditional_first_choice
+from coc_runner.domain.what_it_takes import first_steps
 
 
 OUTCOMES = {"resolved": "解决了", "partial": "解决了一部分", "failed": "失败了", "abandoned": "主动放弃"}
@@ -114,6 +115,7 @@ def _results(scenario: ScenarioScaffold, places: dict[str, str], clues: dict[str
             f'<article class="list-card"><h4>{escape(beat.title)}</h4><p class="keeper-only">{escape(outcome.keeper_note)}</p>'
             + _facts([
                 ("在哪里", f"在哪儿都算，多半是{places[outcome.scene_id]}" if outcome.anywhere else places[outcome.scene_id]), ("在场的人要知道", _names(outcome.required_evidence_clue_ids, clues)),
+                ("先要做到", "；".join(f"{step.what}（{'、'.join(step.words)}）{f'，{step.then}' if step.then else ''}".rstrip("。") for step in first_steps(outcome.first_steps))),
                 ("要赶在", f"“{deadline.title}”之前（第 {deadline.game_day} 天 {deadline.minute_of_day // 60:02d}:{deadline.minute_of_day % 60:02d}）" if deadline else ""),
                 ("谁说了算", consent),
                 ("这些做成了就办不成", "、".join(one.title for one in scenario.beats if shut and one.beat_id in shut)),

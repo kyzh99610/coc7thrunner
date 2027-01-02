@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 import re
@@ -14,8 +14,8 @@ from coc_runner.domain.investigator_location import investigator_scene, present_
 from coc_runner.domain.joint_resolution import assess_fronts
 from coc_runner.domain.loose_ends import Lead, leads
 from coc_runner.domain.models import (
-    AuthoritativeActionSource, ClueProgressState, ScenarioBeat, ScenarioConclusion, ScenarioConclusionOutcome, ScenarioNPC, ScenarioScene, SessionState,
-    VisibilityScope,
+    AuthoritativeAction, AuthoritativeActionSource, ClueProgressState, KeeperOutcomeSpec, ScenarioBeat, ScenarioConclusion, ScenarioConclusionOutcome,
+    ScenarioNPC, ScenarioScene, SessionState, VisibilityScope,
 )
 from coc_runner.domain.player_declaration import withdrawn_player_action_ids
 from coc_runner.domain.scenario_beat_outcome import (
@@ -23,6 +23,7 @@ from coc_runner.domain.scenario_beat_outcome import (
 )
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion, keeper_ending_options
 from coc_runner.domain.turn_evidence import KEEPER_SCENE_TRANSITION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE
+from coc_runner.domain.what_it_takes import Step, first_steps
 
 _UNSEEN = {ClueProgressState.UNDISCOVERED, ClueProgressState.PARTIALLY_UNDERSTOOD}
 _BEST_FIRST = (ScenarioConclusionOutcome.RESOLVED, ScenarioConclusionOutcome.PARTIAL, ScenarioConclusionOutcome.FAILED,
@@ -212,6 +213,46 @@ def decisions_here(session: SessionState, said: str = "") -> list[ScenarioBeat]:
             if (clear and _worth_hoping_for(session, beat) or _speaks_of(session, said, beat))
             and (not (outcome := beat.keeper_outcome) or (outcome_place(session, outcome) == here and witnesses and not (
                 set(outcome.required_evidence_clue_ids) - keeper_outcome_evidence_sources(session, outcome, witnesses).keys())))]
+
+
+def still_to_do(session: SessionState, beat: ScenarioBeat, said: str = "") -> list[str]:
+    """What has to happen before he gives in, and nobody in that place has said or done yet. A name called out at home has not reached him down in the yard."""
+    outcome = beat.keeper_outcome
+    if outcome is None or not (steps := first_steps(outcome.first_steps)):
+        return []
+    told = [said, *_said_there(session, outcome)]
+    return [step.what for step in steps if not _has_been_done(step, told)]
+
+
+def just_done(session: SessionState, deeds: Sequence[AuthoritativeAction]) -> list[tuple[ScenarioBeat, Step]]:
+    """The first steps these deeds have taken, and none before them."""
+    now, this_round = [deed.text for deed in deeds], {deed.action_id for deed in deeds}
+    found = []
+    for beat in _undecided(session):
+        outcome = beat.keeper_outcome
+        if outcome and (steps := first_steps(outcome.first_steps)) and (outcome.anywhere or outcome_place(session, outcome) == session.current_scene.scene_id):
+            before = _said_there(session, outcome, but=this_round)
+            found += [(beat, step) for step in steps if _has_been_done(step, now) and not _has_been_done(step, before)]
+    return found
+
+
+def _has_been_done(step: Step, told: Iterable[str]) -> bool:
+    return any(word in text for text in told for word in step.words)
+
+
+def _said_there(session: SessionState, outcome: KeeperOutcomeSpec, but: Collection[str] = ()) -> list[str]:
+    """What the players have said and done where the big thing happens."""
+    place = next((scene.title for scene in session.scenario.scenes if scene.scene_id == outcome.scene_id), "")
+    start = next((scene.title for scene in session.scenario.scenes if scene.scene_id == session.scenario.start_scene_id), session.scenario.starting_location)
+    moves = [(event.created_at, str(event.structured_payload.get("current_scene_title"))) for event in session.timeline
+             if event.structured_payload.get("type") == KEEPER_SCENE_TRANSITION_ACTION_TYPE and event.structured_payload.get("current_scene_title")]
+    withdrawn, told = {*withdrawn_player_action_ids(session), *but}, []
+    for action in session.authoritative_actions:
+        if (action.source_type == AuthoritativeActionSource.HUMAN_PLAYER and action.invalidated_by_rollback_version is None and action.action_id not in withdrawn
+                and action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE
+                and (outcome.anywhere or next((title for at, title in reversed(moves) if at <= action.created_at), start) == place)):
+            told.append(action.text)
+    return told
 
 
 def _worth_hoping_for(session: SessionState, beat: ScenarioBeat) -> bool:

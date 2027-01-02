@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from html import escape
 
 from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.auto_table import still_to_do
 from coc_runner.domain.investigator_location import (
     can_confirm_local_outcome_during_conflict, investigator_scene, present_investigators_at_scene,
 )
@@ -27,6 +28,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     scene_human_declaration_seats,
 )
 from coc_runner.domain.scenario_pressure import scenario_pressure
+from coc_runner.domain.what_it_takes import first_steps
 
 
 def render_joint_progress(
@@ -197,6 +199,10 @@ def render_keeper_beat_outcome_fields(session: SessionState) -> str:
                     disabled = " disabled"
                 label = escape("、".join(clue_titles[key] for key in outcome.required_evidence_clue_ids))
                 evidence_note = f"<p>要有证据：{label}。只有一点眉目的，或还没传过来的，不算。</p>"
+            if outcome.first_steps:
+                left = still_to_do(session, beat)
+                evidence_note += "<p>先要做到：" + "；".join(
+                    f"{escape(step.what)}{'（还没有）' if step.what in left else '（已经做到）'}" for step in first_steps(outcome.first_steps)) + "。</p>"
             if deadline_blocker:
                 status = deadline_blocker
                 disabled = " disabled"

@@ -15,7 +15,7 @@ _HOW = (("撕", "撕了"), ("剪", "剪碎了"), ("烧|点着|炉|火|灶", "烧
 _NO_THING = re.compile("^(?:他|她|它|你|我|人|手|门|东西|口袋|衣领|领子|头发|胳膊|手腕|袖子|这|那|一)?$|手腕$|衣领$|头发$|胳膊$|喉咙$|袖口$|[左右]?肩膀?$|胸口$|脑袋$|脸$|腿$|脚$|指头$|手指$|耳朵$|皮$|电话$|火柴$|烟$")
 
 
-_SINGLE = "信刀枪书账画笔表酒药钱票灯秤镜像骨印符琴鼓钟铃绳箱盒袋牌章册簿肉"
+_SINGLE = "信刀枪书账画笔表酒药钱票灯秤镜像骨印符琴鼓钟铃锣绳箱盒袋牌章册簿肉"
 _BUILT_IN = re.compile("(?:电闸|闸|开关|阀门?|炉子|炉灶|灶台|墙|窗户?|柜子?|桌子?|椅子?|床|车|船|井|压缩机|锅炉|地磅)$")  # Nobody walks off with the switch on the wall.
 _WITH = "(?:抄起|抓起|拿起|举起|抡起|挥起|拔出|攥着|拿着|挥着|抡着|举着)"
 
@@ -62,11 +62,53 @@ def undoes(said: str, title: str, note: str = "", people: Iterable[str] = ()) ->
     ``note``: where the module says what counts, and by what other names the thing goes."""
     if not _GONE.search(title):
         return False
+    if _smashes(said, title):
+        return True
     people = list(people)
     counts = title + "".join(part for part in re.split("[。！？\n]", note) if (_GONE.search(part) or "毁" in part) and not re.search("不算|不是", part))
-    return any(found.gone and (found.thing in counts or len(found.thing) > 2 and found.thing[-2:] in counts or (also := other_names(found.thing)) and re.search(also, counts)) for part in re.split("[。！？\n]", said) if (found := taken(part, people)))
+    return any(found.gone and (found.thing in counts or len(found.thing) > 2 and found.thing[-2:] in counts or (also := other_names(found.thing)) and re.search(also, counts)) for part in re.split("[。！？\n]", _WONT_HAVE_IT.sub("", said)) if (found := taken(part, people)))
 
 
+_BREAKS = "(?:砸|摔|劈|砍|捶|剁|撬|[敲踩撞踏压拧掰](?=[碎烂裂断坏扁]))"
+_HARD = "(?:石|桩|地上|地面|墙|岸|堤|礁|柱|[台门]阶|门槛|铁|码头|脚下|桌[角沿]|灶台|船帮)"
+_BROKEN = "(?:碎|烂|裂|断|坏|扁)(?:了|它|掉)*$"
+_MEANT = re.compile("别|不|没|谁|如果|要是|假装|(?:想|打算|准备)|[吗？?]|差点")
+
+
+def _to_be_smashed(title: str) -> str:
+    """“砸碎铜钟”: 钟. What the thing is called at its shortest, if the title is about smashing one."""
+    if not (found := re.search("(?:砸|敲|摔|劈|踩)(?:碎|烂|裂|毁|坏|扁)了?", title)):
+        return ""
+    before = re.split("把|将", title[:found.start()])
+    thing = re.split("[，。、]", before[-1] if len(before) > 1 else title[found.end():])[0]
+    return thing[-2:] if thing[-1:] in "子头儿" else thing[-1:]
+
+
+def is_about(title: str, thing: str) -> bool:
+    return bool(thing) and (thing in title or bool(head := _to_be_smashed(title)) and thing.endswith(head) or bool(also := other_names(thing)) and bool(re.search(also, title)))
+
+
+def _smashes(said: str, title: str) -> bool:
+    """“I snatch up the bell and bring it down on the stone post” is what the module calls “smashing the bell”. To beat a man with it, or to strike it, is not."""
+    if not (head := re.escape(_to_be_smashed(title))):
+        return False
+    if re.search(f"{head}[槌锤棒]", _SPOKEN.sub("", said)) and not re.search("碎|裂|烂|扁|斧|石|桩", said):
+        return False  # What a mallet does to its bell is ring it.
+    its, held = f"{head}(?![槌锤声柄面子头儿的]|上|背[后]|边)|{head}[面背](?:面)?", False
+    for clause in re.split("[，。；！\n]", _SPOKEN.sub("，", said)):
+        if _MEANT.search(clause):
+            held = False
+            continue
+        named = re.search(its, clause)
+        if named and re.search(f"{_BREAKS}[^，]{{0,5}}?(?:{its})|(?:对着|照着?|朝着?|冲着?)[^，]{{0,4}}?(?:{its})[^，]{{0,3}}{_BREAKS}|(?:把|将)[^，]{{0,8}}?(?:{its})(?:给|全|都|一下子?)?{_BREAKS}(?:$|了|掉|{_BROKEN})", clause):
+            return True
+        if (named or held) and re.search(f"{_BREAKS}(?:[在向到进往]?[^，]{{0,6}}{_HARD}|{_BROKEN})|[往朝向照在][^，]{{0,6}}{_HARD}[^，]{{0,3}}{_BREAKS}", clause):
+            return True
+        held = bool(named and re.search("抄|抓|拿|举|抡|夺|抢|抱|拎|提|搬|把|接过", clause))
+    return False
+
+
+_WONT_HAVE_IT = re.compile("[^，。！？“”\n]*(?:不让|不许|不准|不能|不肯)[^，。！？“”\n]*")  # “I stand in front of the desk and will not let him tear it up.”
 _ALSO_CALLED = tuple(map(re.compile, ("账[本册簿目]|台账|流水账", "合影|照片|相片", "名单|名册|花名册")))
 
 
@@ -103,10 +145,32 @@ class Kept:
         return f"{self.thing}被{who}{self.gone}" if self.gone else f"{self.thing}在{who}身上"
 
 
-def ledger(deeds: Iterable[tuple[str, str, Iterable[str] | None]], players: Iterable[str]) -> list[Kept]:
-    """``deeds``: who did what, in order, and who knows of it (``None``: everybody). Only what worked belongs in here."""
-    players, kept = list(players), dict[str, Kept]()
+def hands_over(text: str, others: Iterable[str]) -> tuple[str, str]:
+    """(to whom, what): “I push the bell back under the old man's arm” leaves nothing in one's own hands."""
+    told, whom = _SPOKEN.sub("", text), "|".join(map(re.escape, sorted(others, key=len, reverse=True)))
+    if not whom:
+        return "", ""
+    gives = f"(?:塞|放|递|交|还|按|推|夹|挂|扔|丢|抛)[^，。；]{{0,3}}?({whom})"
+    if found := re.search(f"(?<!一)(?:把|将)([^，。；]{{1,12}}?){gives}", told):
+        return ("", "") if _NO_THING.search(thing := _bare(found[1])) else (found[2], thing)
+    if (found := re.search(f"，[^，。；]{{0,3}}{gives}", told)) and (had := re.search(f"(?:{_TAKES}|接过|接下)([^，。；：]{{1,12}}?)，", told[:found.start() + 1])):
+        return found[1], _bare(had[1])
+    return "", ""
+
+
+def ledger(deeds: Iterable[tuple[str, str, Iterable[str] | None]], players: Iterable[str], others: Iterable[str] = ()) -> list[Kept]:
+    """``deeds``: who did what, in order, and who knows of it (``None``: everybody). Only what worked belongs in here.
+    ``others``: the people in the story, by all their names."""
+    players, kept, others = list(players), dict[str, Kept](), list(others)
     for who, text, knows in deeds:
+        to, given = hands_over(text, [*(name for name in players if name != who), *others])
+        if to and given:
+            had = next((old for old in kept if the_same(old, given)), "")
+            if to in players and (had and kept[had].by == who or taken(text, players)):
+                kept[had or given] = Kept(had or given, to, "", None if knows is None else frozenset({*knows, to}))
+            elif had and to not in players and not kept[had].gone:
+                del kept[had]
+            continue
         whom, thing = wrests(text, [name for name in players if name != who])
         found = taken(text, players) or (Taken(thing) if thing else None)
         if not found:

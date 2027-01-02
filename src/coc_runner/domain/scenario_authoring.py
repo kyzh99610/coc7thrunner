@@ -31,6 +31,7 @@ from coc_runner.domain.timed_plot import (
     TimedPlotPlan, TimedSharedBranch, TimedTrackBranch, validate_decision_groups, validate_memory_prompt,
 )
 from coc_runner.domain.travel_timing import AuthoredTravelEstimate, MAX_TRAVEL_ESTIMATES, validate_travel_estimates
+from coc_runner.domain.what_it_takes import MAX_FIRST_STEPS, check_first_steps
 
 if TYPE_CHECKING:
     from coc_runner.domain.models import ScenarioScaffold
@@ -321,6 +322,7 @@ class AuthoredKeeperOutcome(AuthoringFields):
     scene: int = Field(ge=1, le=ROW_LIMITS["scene"], strict=True)
     title: str = Field(min_length=1, max_length=120)
     keeper_note: str = Field(min_length=1, max_length=600)
+    first_steps: str = Field(default="", max_length=MAX_FIRST_STEPS, exclude_if=lambda value: not value)
     reporter_npc: int | None = Field(
         default=None, ge=1, le=ROW_LIMITS["npc"], strict=True, exclude_if=lambda value: value is None,
     )
@@ -359,6 +361,7 @@ class AuthoredKeeperOutcome(AuthoringFields):
         if self.anywhere and (self.reporter_npc is not None or self.requires_player_declaration or self.requires_all_player_declarations
                               or self.requires_scene_player_declarations):
             raise ValueError("勾了“在哪儿都算”，就不能再要求谁亲口决定，或由谁事后报信。")
+        check_first_steps(self.first_steps)
         return self
 
 
@@ -718,7 +721,7 @@ class ScenarioAuthoringDraft(AuthoringFields):
             if outcome.ruled_out_by else None,
             keeper_confirmation_required=True,
             keeper_outcome=KeeperOutcomeSpec(
-                scene_id=scene_id(outcome.scene), anywhere=outcome.anywhere, keeper_note=outcome.keeper_note,
+                scene_id=scene_id(outcome.scene), anywhere=outcome.anywhere, keeper_note=outcome.keeper_note, first_steps=outcome.first_steps,
                 reporter_npc_id=f"{prefix}.npc.{outcome.reporter_npc}" if outcome.reporter_npc is not None else None,
                 deadline_timed_plot_id=(f"{prefix}.timed.{outcome.deadline_timed_event}"
                                         if outcome.deadline_timed_event is not None else None),

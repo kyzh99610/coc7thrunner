@@ -44,6 +44,7 @@ def test_there_is_nothing_to_complain_about_in_our_own_stories(name: str) -> Non
     ("割开老水箱接他出来", "做成以后", {"keeper_outcomes__0__keeper_note": "有人动手停火、放水，割开检修口。"}),
     ("六十一张票", "亲口说的话", {"clues__0__title": "六十一张票", "clues__0__text": "邹玉梅说：“卖了六十一张，你们自己数。”"}),
     ("六十一张票", "没加引号", {"clues__0__title": "六十一张票", "clues__0__text": "邹玉梅说，卖了六十一张，你们自己数。"}),
+    ("劝常顺说出实话", "先要做到的事", {"keeper_outcomes__0__title": "劝常顺说出实话", "keeper_outcomes__0__keeper_note": "先让他看见那双拖鞋，他才肯说。\n做成以后：他全说了。"}),
     ("真相大白", "动词开头", {"keeper_outcomes__0__title": "真相大白"}),
     ("开场", "哪一年", {"hook": "县工人浴室的售票员托人找到你们：今晚卖了六十一张票，湿拖鞋却是六十二双。"}),
     ("开场", "焦顺", {"hook": "1984 年冬至，县工人浴室。给你们开门的是焦顺，他压低了嗓子说：“里头有人咳嗽。”"}),

@@ -131,6 +131,7 @@ GitHub 会自己打包、检查、发布（`.github/workflows/release.yml`），
 - `domain/belongings.py` 和 `application/who_has_it.py`：东西在谁身上、怎么没的。全从玩家写过的行动里读出来，不另存一份（`ledger`、`kept`）；只有本人和看见的人知道是谁拿的（`Kept.as_known_to`）。`undoes` 认得出“把名册塞进炉子”就是剧本里的“把名册烧掉”。
 - 大事做成的那一刻，要是还有人的行动没得到回答，先讲出来，等都答完再记进存档（`AutoTableService._owed`、`_pay_up`）。背着大家做的事先单独回答，再回答公开的。
 - `KeeperOutcomeSpec.anywhere`：不管在哪里做成都算，地点一律问 `outcome_place`。`ruled_out_by` 编译成这个节点的 `block_conditions`，问 `is_ruled_out`。
+- `KeeperOutcomeSpec.first_steps`：先要做到的事，一行一件。还差哪几件问 `auto_table.still_to_do`，这一轮刚做到哪几件问 `just_done`（句号后面的话当场念，`who_comes` 让走来的人真的到场），只认玩家在那个地点说过、做过的话；自动桌在 `_ready` 里拦。真人主持自己定，页面只提示。实测（4B 主持、4B 玩家、同一个剧本各三局）：不填这一栏，三局都是没人说出关键的时刻就办成了；填了，三局都是说了才办成。全是 AI 的桌子卡住两轮会得到答案提示，所以这只说明关卡拦得住，不说明玩家自己想得到。
 - 秘密来历：`only_his_own` 取出只有这个人知道的事（开场关系、私下的笔记），只在单独问他的那次请求里给，别的玩家和 AI 主持都看不到。他可以选 `hidden`，这条行动就只有主持人看得见；说出口的话和打人瞒不住，照样公开。
 - 残酷的内容不拦。`always_system_prompt.txt` 要求照实写，`alive` 只删模型凭空编出来的死人：剧本写了的、玩家自己动手做成的，都留着。`straight_answers` 删重复的烛光和眼神时，带血肉的句子不动（`_FLESH`）。
 - `domain/going_by.py`：一个人有几种叫法。埃德温·韦布可以叫埃德温，也可以叫韦布；剧本里有两个韦布时，单说“韦布”就谁也不算，在场的只有一个才算他。`with_names` 把行动里的“他”换成刚说到的那个人，再拿去判断打的是谁、抢的是谁。
