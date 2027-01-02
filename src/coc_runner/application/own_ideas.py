@@ -97,6 +97,13 @@ def without_echo(text: str, heard: Iterable[str]) -> str:
     return f"{deed}。" if len(deed) >= 6 and not deed.endswith(("喊", "说", "道", "问")) else ""
 
 
+def without_staring(text: str, before: Iterable[str]) -> str:
+    """“I fix my eyes on him and ask”, all three of them, every round. He may just ask."""
+    if not any("盯着" in old or "盯住" in old for old in before):
+        return text
+    return re.sub("^我(?:死死|紧紧)?盯[着住]([^，。：“”]{1,8}?)(?:的(?:眼睛|脸))?，?(?:问道?|追问|逼问)(?:他|她|它)?(?=[^，。：“”])", r"我问\1，", text)
+
+
 def asked_in_vain(text: str, earlier: Iterable[str]) -> str:
     """The question the whole table has been running after for three rounds, if this is it again."""
     return question_in(text).strip("，,：: ")[:30] if sum(bool(asks_the_same(text, [one])) for one in earlier) >= 3 else ""

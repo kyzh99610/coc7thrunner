@@ -27,7 +27,7 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
 from coc_runner.application.opposed_check_workflow import pending_opposed_check_prompts
-from coc_runner.application.own_ideas import own_part, same_prop, things_in, to_nobody, why_not, will_do, without_echo, worn_out_thing
+from coc_runner.application.own_ideas import own_part, same_prop, things_in, to_nobody, why_not, will_do, without_echo, without_staring, worn_out_thing
 from coc_runner.application.player_turn_resolution import PlayerTurnBatch, inspect_player_turn
 from coc_runner.application.push_check_workflow import (
     pending_push_check_authorizations, pending_push_check_requests, push_allowed_for_result,
@@ -199,7 +199,8 @@ def next_step(session: SessionState, rulings: Mapping[tuple[str, ...], Ruling] |
     if roll := rolls_for(session, seats):
         return roll
     turn = inspect_player_turn(session)
-    able = [actor for actor in turn.waiting_actor_ids if active_action_block_reason(session, actor) is None]
+    had_his_turn = _had_their_turn(session, turn)
+    able = [actor for actor in turn.waiting_actor_ids if active_action_block_reason(session, actor) is None and actor not in had_his_turn]
     if table.keeper:
         if len(_chores(session)) + len(wounds(session)) < len(scenario_resolution_blocking_prompts(session)):
             return Next(Kind.KEEPER, why="有人伤得不轻，或者精神撑不住了，要由人来处理。处理完它就接着来。")
@@ -242,6 +243,18 @@ def next_step(session: SessionState, rulings: Mapping[tuple[str, ...], Ruling] |
     batch = _batches(turn)[0]
     decided = (rulings or {}).get(tuple(source.action_id for source in batch))
     return Next(Kind.RULE if decided is None else Kind.TELL, tuple(source.actor_id for source in batch), batch, item=decided)
+
+
+def _had_their_turn(session: SessionState, turn: PlayerTurnBatch) -> set[str]:
+    """What is done in secret is told on its own. Whoever has had his answer waits till the others have theirs."""
+    if not turn.source_actions:
+        return set()
+    oldest, withdrawn = min(source.created_at for source in turn.source_actions), auto_table.withdrawn_player_action_ids(session)
+    # The round began when the Keeper had last said something before that.
+    began = max((event.created_at for event in session.timeline if event.actor_type == ActorType.KEEPER and event.created_at < oldest), default=None)
+    return {str(action.actor_id) for action in session.authoritative_actions
+            if (began is None or action.created_at > began) and action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE
+            and action.invalidated_by_rollback_version is None and action.action_id not in withdrawn}
 
 
 def _untold(session: SessionState) -> bool:
@@ -443,7 +456,7 @@ class AutoTableService:
                 for actor in thinking:
                     turn = turns.root.get(called[actor]) if turns else None
                     text = own_part(words.as_a_proposal(words.as_declaration(turn, words._own_words(session, actor, 8), asks=asks) if turn else "", ways, taken), taken)
-                    text = without_echo(text, heard)
+                    text = without_staring(without_echo(text, heard), [*lately, *taken])
                     text = text if somebody_here or words.mate_asked(text, called.values(), called[actor]) else to_nobody(text)
                     objection = why_not(words.by_their_names(session, text), me=called[actor], taken=taken, players=called.values(), here=investigator_scene(session, actor).title,
                                         places=[scene.title for scene in session.scenario.scenes], too_early=words.ahead_of_its_time(session, text),
@@ -638,6 +651,8 @@ class AutoTableService:
                 taken.add(finds)
                 if _tried_before(session, offered.clues[finds]):
                     roll = words.NO_ROLL  # A second look always pays off: no clue is lost to bad dice for good.
+            if words.who_might_see(session, source) and (quick := words.skill_for(session, str(source.actor_id), "妙手", "潜行")[0]):
+                roll, offered.rolls[name][quick] = quick, f"skill:{quick}"  # Behind their backs, but in the same room.
             if words.looks_after(session, source) and "急救" in offered.rolls[name]:
                 roll, finds = "急救", ""  # A life hangs on it, so the dice come out.
             hard = one.difficulty == "困难" and offered.rolls[name].get(roll) != "attribute:luck"
@@ -732,7 +747,8 @@ class AutoTableService:
                                               "成功" if passed else "失败") if passed or passed is None
                     else "大失败" if (payload.get("roll") or {}).get("outcome") == RollOutcome.FUMBLE else "失败"} if receipt else None
             blow = what_came_of_it(session, source, receipt, hit_points)
-            told.append(Told(source, name, roll, learns, missed=passed is False, blow=blow))
+            seen = next(iter(words.who_might_see(session, source)), "") if passed is False else ""
+            told.append(Told(source, name, roll, learns, missed=passed is False, blow=blow, caught=seen))
         then = {key: value for key, value in (("how_it_goes", words.how_it_goes(session, ruling.decision)), ("goes_to", ruling.goes_to), ("stays", ruling.stays), ("together", ruling.together), ("decision", ruling.decision),
                                               ("fright", ruling.fright if words.FRIGHTS[ruling.fright] else "")) if value}
         if ruling.goes_to and any(words.works_on(one.action.text, [ruling.goes_to]) for one in told):
@@ -869,6 +885,8 @@ class AutoTableService:
         after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
         self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
         for one in told:
+            if one.caught:
+                self._narrate(session_id, words.seen_doing(one.caught, one.name, one.action.text), [])
             if one.blow and one.blow.hurt and one.blow.damage:
                 self._quietly(lambda blow=one.blow: draw_blood(self.sessions, self._load(session_id), blow))
             elif one.roll and not one.missed and (mate := words.looks_after(now := self._load(session_id), one.action)):

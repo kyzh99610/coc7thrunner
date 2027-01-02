@@ -23,6 +23,7 @@ from coc_runner.domain.character_creation import effective_investigator_skill_sc
 from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
 from coc_runner.domain.going_by import first_name, goes_by, other_names
+from coc_runner.domain.investigator_activity import active_action_block_reason
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionParticipant, SessionState,
@@ -122,6 +123,7 @@ class Told:
     learns: str = ""
     missed: bool = False
     blow: Blow | None = None  # One of the players went for another.
+    caught: str = ""  # Who has seen what nobody was meant to see.
 
 
 def _object(properties: dict[str, Any]) -> dict[str, Any]:
@@ -302,6 +304,38 @@ def only_his_own(view: InvestigatorView) -> list[str]:
         *((*private.personal_goals, *private.private_notes, *private.personal_clues, *private.hidden_flags) if private else ()))))][-8:]
 
 
+def his_aim(view: InvestigatorView) -> str:
+    """What he wants for himself, in his own brief's words."""
+    private, tie = view.own_private_state, view.own_case_tie
+    return cut(tie.motivation if tie else next(iter([*private.personal_goals, *private.private_notes]), "") if private else "", 200)
+
+
+CAUGHT = "{}一转头，正看见{}{}"
+FOR_YOURSELF = "这一轮先为自己走一步，别管查案。你真正要的是：{}眼前谁、哪样东西跟这件事有关，就冲着去：藏起来、抢过来、骗过去；队友碍事，就对队友动手。"
+_SLY = re.compile("藏|塞|揣|撕|烧|偷|拿走|抽走|顺走|换掉|调包|毁|割|剪|拆|抢|摸走|扔|丢[进到]|涂|改掉|锁上|下药|下毒|投毒|溜")
+
+
+def _for_yourself(session: SessionState, actor: str, view: InvestigatorView) -> str:
+    """A small model takes a secret for scenery unless it is told that now is the time: every third round, and when somebody has been caught."""
+    aim, rounds = his_aim(view), len(_own_words(session, actor, 99))
+    caught = any("一转头，正看见" in event.text for event in session.timeline[-8:] if event.actor_type == ActorType.KEEPER and event.visibility_scope == "public")
+    return FOR_YOURSELF.format(aim if aim.endswith(("。", "！", "？")) else f"{aim}。") if aim and (rounds % 3 == 2 or caught) else ""
+
+
+def who_might_see(session: SessionState, source: AuthoritativeAction) -> list[str]:
+    """The mates beside somebody who does something with his hands that they are not meant to notice."""
+    if source.visibility_scope != "investigator_private" or not _SLY.search(_unquoted(source.text)):
+        return []
+    here = investigator_scene(session, str(source.actor_id)).scene_id
+    return [person.display_name for person in session.participants if person.actor_id != source.actor_id
+            and investigator_scene(session, person.actor_id).scene_id == here and active_action_block_reason(session, person.actor_id) is None]
+
+
+def seen_doing(who: str, name: str, text: str) -> str:
+    deed = re.sub("[：:，,]?“[^”]*”?", "", text).strip("，。 ")
+    return CAUGHT.format(who, name, f"{re.sub('^我', '', deed).replace('我', '自己')}。")
+
+
 def goes_for(session: SessionState, source: AuthoritativeAction) -> SessionParticipant | None:
     """The investigator this deed is meant to hurt, if they stand within reach."""
     others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
@@ -401,6 +435,7 @@ def player_context(
         "teammates_now": list(said_now),
         **({"teammates_hurt": hurt} if (hurt := {called[person.actor_id]: how for person in session.participants if person.actor_id not in actors and (how := condition(session, person.actor_id))}) else {}),
         **({"settled": done} if (done := heard_settled(session, [event.text for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.KEEPER])) else {}),
+        **({"for_yourself": now} if len(actors) == 1 and (now := _for_yourself(session, actors[0], first)) else {}),
         **({"stuck": ENOUGH_KNOWN + (f"眼下就差这一件，这一轮由一个人去做成它，别人在旁边搭把手，做点别的：{title}" if (title := to_be_done(session)) else "")} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
            if (waited := auto_table.rounds_without_a_find(session)) >= 2 else {}),
     }
@@ -817,7 +852,7 @@ def telling_context(
         "known": [clue.title for clue in _known(session, sources)][-8:],
         "recently": plain_facts(told_lately(session, sources, 5)),
         "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
-                     "learns": cut(one.learns, 300), **({"blow": one.blow.told()} if one.blow else {}), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
+                     "learns": cut(one.learns, 300), **({"blow": one.blow.told()} if one.blow else {}), **({"caught": f"{one.caught}看见了"} if one.caught else {}), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
                      **({"not_here": gone} if one.name not in hears and (gone := missing_here(session, one.action.text, then.get("goes_to", ""))[1] or out_of_reach(session, one.action.text, then.get("goes_to", ""))) else {})} for one in told],
         **_on_record(session, sources), **_settled(session), **({"then": dict(then)} if then else {}),
     }

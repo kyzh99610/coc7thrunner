@@ -9,6 +9,7 @@ from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import AutoTableService, Kind, next_step
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
+from coc_runner.application.own_ideas import without_staring
 from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
 from coc_runner.domain.case_ties import CaseTieBrief
@@ -174,12 +175,13 @@ def test_only_he_knows_why_he_has_really_come(app, monkeypatch) -> None:  # noqa
         shown = plain(session_id, viewer_id=viewer_id, viewer_role=viewer_role, **more)
         return shown.model_copy(update={"own_case_tie": CaseTieBrief(title="烧账本的人", motivation=secret)}) if viewer_id == jiang else shown
     monkeypatch.setattr(service, "get_session_view", view)
-    _play(table, session_id, model, steps=12)
+    _play(table, session_id, model, steps=40)
     thought = [context for who, context in model.asked if who == "玩家"]
     his = [context for context in thought if [one["name"] for one in context["you_play"]] == ["江宁"]]
     assert his and all(secret in context["you_play"][0]["only_you_know"] for context in his)
     assert len(his) < len(thought) and not any(secret in str(context) for context in thought if context not in his)
     assert not any(secret in str(context) for who, context in model.asked if who == "主持")
+    assert "for_yourself" not in his[0] and [context for context in his if secret in context.get("for_yourself", "")], "now and then it is his turn to look after himself"
 
 
 def test_what_is_done_behind_their_backs_stays_there_but_a_blow_does_not(app) -> None:  # noqa: F811
@@ -213,3 +215,22 @@ def test_what_lies_at_hand_hits_as_hard_as_it_should(app) -> None:  # noqa: F811
     knife = Weapon("刀", "1d4+db", impaling=True)
     once = damage_done(knife, sheet, RollOutcome.SUCCESS, throw="a-deed")
     assert once == damage_done(knife, sheet, RollOutcome.SUCCESS, throw="a-deed") and 0 <= once <= damage_done(knife, sheet, RollOutcome.EXTREME_SUCCESS, throw="a-deed")
+
+
+def test_what_is_done_on_the_sly_may_be_seen(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    _dice(app, 99)
+    now = _round(table, app, session_id, llm, {"江宁": "我把登记联撕碎，塞进我的内袋。"}, hidden=True)
+    public = "".join(event.text for event in now.timeline if event.visibility_scope == "public")
+    assert "林舟一转头，正看见江宁把登记联撕碎，塞进自己的内袋。" in public
+    _dice(app, 2)
+    now = _round(table, app, session_id, llm, {"江宁": "我把名册丢进炉子。", "周叙": "我在心里数人数。"}, hidden=True)
+    public = "".join(event.text for event in now.timeline if event.visibility_scope == "public")
+    assert "名册丢进炉子" not in public and "数人数" not in public
+
+
+def test_nobody_stares_for_three_rounds() -> None:
+    assert without_staring("我盯着罗平，问北二站侧梯通向哪里。", ["我盯着周磬，逼他念稿。"]) == "我问罗平，北二站侧梯通向哪里。"
+    assert without_staring("我盯着陶岚的眼睛问登记联在哪。", ["我盯着周磬。"]) == "我问陶岚，登记联在哪。"
+    assert without_staring("我盯着罗平，问侧梯通向哪里。", ["我翻抽屉。"]) == "我盯着罗平，问侧梯通向哪里。"
+    assert without_staring("我盯着墙上的钟。", ["我盯着周磬。"]) == "我盯着墙上的钟。"
