@@ -27,7 +27,7 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
 from coc_runner.application.opposed_check_workflow import pending_opposed_check_prompts
-from coc_runner.application.own_ideas import own_part, same_prop, things_in, to_nobody, why_not, will_do, without_echo, without_staring, worn_out_thing
+from coc_runner.application.own_ideas import looks_for, own_part, same_prop, things_in, to_nobody, why_not, will_do, without_echo, without_staring, worn_out_thing
 from coc_runner.application.player_turn_resolution import PlayerTurnBatch, inspect_player_turn
 from coc_runner.application.push_check_workflow import (
     pending_push_check_authorizations, pending_push_check_requests, push_allowed_for_result,
@@ -465,6 +465,7 @@ class AutoTableService:
                                         away="" if words.where_to([text], [scene.title for scene in auto_table.exits(session)]) else (words.not_here(session, text) or ("", ""))[1],
                                         again=words.same_again(text, [*words._own_words(session, actor, 3), *taken]), earlier=earlier,
                                         lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), not_there=words.not_his_to_take(session, actor, text),
+                                        right_here=looks_for(text, [called[one] for one in words.standing_by(session, actor)]),
                                         wronged=words.lets_it_pass(session, actor, text, turn.goes_to if turn else ""), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
                     if objection and turns and not last_try:
                         objections[actor] = objection
@@ -861,7 +862,7 @@ class AutoTableService:
 
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
-            text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, text)
+            text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, words.nobody_is_missing(session, text))
             text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=heard[one.name])
             # Somebody else has answered in his name, or nobody says that he is not there.
             return "" if who and not one.learns and "不在" not in text or evasive({one.name: text}) else text
@@ -878,7 +879,7 @@ class AutoTableService:
         if not ruling.stays:
             after = words.without_wishes(after)
         if not ruling.goes_to and not ruling.decision:
-            after = words.stays_put(session, words.nothing_settled(after))
+            after = words.stays_put(session, words.nobody_is_missing(session, words.nothing_settled(after)))
         painted = lately([*before, *said.values()])
         after = words.cut(without_old_pictures(no_shrugs(safe(after)), used=painted | (AMBIENCE if painted & AMBIENCE else set()), names=everybody, keep=ruling.stays + ruling.decision, told=before), 200)
         if not then:

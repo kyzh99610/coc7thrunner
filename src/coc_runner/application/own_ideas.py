@@ -23,6 +23,7 @@ NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的�
 NOT_THERE = "{}，这样拿不到。要么找有它的人要、跟他抢，要么做别的。"
 ONLY_GRABS = "已经连着伸手抢了两轮。换个法子：套话、骗、拿东西换、掉包、叫人作证，或者先放一放，去查案子。"
 NO_MORE = "{}，再也没有了。别再提它，做别的。"
+RIGHT_HERE = "{}就在你旁边，不用去别处找。有话当面说，或者做别的。"
 LETS_IT_PASS = "刚才有这么一件事，「{}」，你像没看见一样。这一轮先冲这个人来：还手、夺回来、当面质问、躲开、告诉别人，挑一样。"
 NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
 
@@ -141,6 +142,12 @@ def things_in(summary: str) -> list[str]:
     return [word for word in dict.fromkeys(found) if 2 <= len(word) <= 6 and not re.search("^(?:人|小时|分钟|年|天|声|步|次|手)|[人们]$", word)]
 
 
+def looks_for(text: str, mates: Iterable[str]) -> str:
+    """“I run to the newspaper office to find him”, and he is standing next to her. ``mates``: whoever does."""
+    told = re.sub("[“「][^”」]*[”」]?", "", text)
+    return next((name for name in mates if re.search(f"(?:去|到|往|回|进)[^，。；]{{0,12}}(?:找|寻|问){re.escape(name)}(?!的|要的|说的|手里|身上)|(?:跑去|出去|四处|到处)?找{re.escape(name)}(?:在哪|去了哪)", told)), "")
+
+
 def will_do(objection: str) -> bool:
     return objection.endswith(_NO_GREAT_HARM)
 
@@ -152,17 +159,19 @@ def own_part(text: str, others: Iterable[str]) -> str:
 
 
 def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str], here: str = "", places: Iterable[str] = (),
-            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "", not_there: str = "", wronged: str = "") -> str:
+            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "", not_there: str = "", wronged: str = "", right_here: str = "") -> str:
     """What is wrong with this idea, for the one who had it, or nothing. ``again``: he or somebody else has done the same already.
     ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before, and ``lately`` in the last.
     ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out.
-    ``not_there``: who has the thing he is after, or what became of it. ``wronged``: what a mate has just done to him, and he says nothing about it."""
+    ``not_there``: who has the thing he is after, or what became of it. ``wronged``: what a mate has just done to him, and he says nothing about it. ``right_here``: the mate he sets out to find, who is next to him."""
     if not text:
         return NOT_CLEAR
     if too_early:
         return NOT_INVENTED.format(too_early)
     if wronged:
         return LETS_IT_PASS.format(wronged)
+    if right_here:
+        return RIGHT_HERE.format(right_here)
     if not_there:
         return not_there if not_there == ONLY_GRABS else NO_MORE.format(not_there) if not not_there.endswith(("身上", "动过")) else NOT_THERE.format(not_there)
     if asked := asks_the_same(text, taken):

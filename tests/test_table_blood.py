@@ -9,7 +9,7 @@ from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import AutoTableService, Kind, next_step
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
-from coc_runner.application.own_ideas import ONLY_GRABS, why_not, will_do, without_staring
+from coc_runner.application.own_ideas import ONLY_GRABS, looks_for, why_not, will_do, without_staring
 from coc_runner.application.what_stands import mate_asked
 from coc_runner.application.who_has_it import kept
 from coc_runner.domain.belongings import ledger, only_grabs, out_of_reach_now, taken, wrests
@@ -360,3 +360,17 @@ def test_a_list_torn_up_in_a_friends_hands_is_gone_for_good(app) -> None:  # noq
         _dice(app, total)
         now = _round(table, app, session_id, llm, {"江宁": "我抢过周叙手里的假账，撕碎。"})
         assert [beat.title for beat in now.scenario.beats if beat.beat_id in now.progress_state.completed_beats] == done
+
+
+def test_the_mate_at_his_elbow_is_not_looked_for(app) -> None:  # noqa: F811
+    table, session_id, _, _ = _table(app)
+    now = _saved(app, session_id)
+    assert looks_for("我举着回执去校样室找周叙，把原件递给他。", ["周叙"]) == "周叙" and not looks_for("我去报修厅找陶岚。", ["周叙"]) and not looks_for("我去找周叙的帽子。", ["周叙"])
+    assert words.standing_by(now, _who(now, "林舟").actor_id) == [_who(now, name).actor_id for name in MATES[1:]]
+    assert words.nobody_is_missing(now, "周叙不在校样室，多半在报修厅。雨还在下。") == "雨还在下。"
+    assert words.nobody_is_missing(now, "门里的人说：“周叙在里头，你去找他。”雨还在下。") == "雨还在下。"
+    assert words.nobody_is_missing(now, "周叙不在乎，把门推开。") == "周叙不在乎，把门推开。"
+
+
+def test_what_the_program_tells_the_model_is_not_read_out() -> None:
+    assert words.whole("林舟推开门。江宁的结果跟前面讲过的对不上。那句算数。屋里没人。") == "林舟推开门。屋里没人。"

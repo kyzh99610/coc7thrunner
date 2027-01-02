@@ -59,6 +59,7 @@ _HANGS = re.compile("(?:写着|刻着|印着|听见|听到|看见|看到|像是|
 # Large models slip into Vietnamese, Thai, Arabic or plain English for a single word now and then.
 _STRAY = re.compile(r"\s*[A-Za-z\u00c0-\u024f]*[\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff][A-Za-z\u00c0-\u024f\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff]*\s*"
                     r"|(?<=[\u4e00-\u9fff])\s*[a-z]{4,}\s*(?=[\u4e00-\u9fff])")
+_STAGE_NOTE = re.compile("(?:结果|写的)跟(?:前面|上一遍)[^。]{0,6}对不上|前面讲的是：|那句算数|照着它重讲|上一遍(?:写|却|没写|那个人)|这次(?:照做成|照 ?blow|只让|让他写出)|can_say|how_it_goes|where_it_is")  # What the program tells the model, read out to the players.
 NO_CHANGE = ("照着做了，眼前暂时没有别的变化。", "忙了一阵，这边还是老样子。", "试了试，没有引出什么动静。", "留神看着，暂时没有新的发现。")
 _TELLTALE = 6  # So many characters in a row are no coincidence.
 FRIGHTS = {"不用": None, "吓一跳": ("0", "1"), "毛骨悚然": ("1", "1d3")}  # Kept small: madness is the Keeper's own business.
@@ -541,6 +542,8 @@ def tidy(text: str) -> str:
 def whole(text: str) -> str:
     """What a game master says ends with a full stop. Where it does not, the last sentence broke off: “背面用钢笔写着” and nothing after it."""
     text = _STRAY.sub("", tidy(text))
+    if _STAGE_NOTE.search(text):
+        text = mended(part for part in sentences(text) if not _STAGE_NOTE.search(part))
     if re.search(r"“[^”]*[。！？!?…]$", text):
         return f"{text}”"
     if not text or re.search(r"[。！？!?…”）)~—]$", text):
@@ -1248,6 +1251,19 @@ def meets_them(session: SessionState, text: str, goes_to: str) -> str:
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
     who = [word for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id == there and there for word in names_for(session, npc.name)]
     return mended(part for part in sentences(text) if not (who and re.search(f"(?:{'|'.join(map(re.escape, who))})[^，。“”]{{0,6}}不在", _unquoted(part)))) if who else text
+
+
+def standing_by(session: SessionState, actor_id: str) -> list[str]:
+    """Who else of the players is in the same place."""
+    here = investigator_scene(session, actor_id).scene_id
+    return [person.actor_id for person in session.participants if person.actor_id != actor_id and investigator_scene(session, person.actor_id).scene_id == here]
+
+
+def nobody_is_missing(session: SessionState, text: str) -> str:
+    """“He is not here, he will be at the harbour”, of a player who stands next to them."""
+    here = [person.display_name for person in session.participants if len(standing_by(session, person.actor_id)) == len(session.participants) - 1]
+    who = "|".join(map(re.escape, here))
+    return mended(part for part in sentences(text) if not re.search(f"(?:{who})(?:不在(?![乎意])|多半在|(?:就|正|还)?在里[头面](?:，|。|$))", part)) if here and re.search(who, text) else text
 
 
 def stays_put(session: SessionState, text: str) -> str:
