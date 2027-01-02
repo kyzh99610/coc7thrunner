@@ -55,6 +55,18 @@ def answers_to(asked: str, log: Iterable[tuple[str, str, bool]], names: Iterable
     return found
 
 
+_DULL = frozenset("的了着过是在有和他她它你我们这那一个只不也都就很到把被给说里上下中人来去会能要想还没，。！？：；、“”「」…—（）()《》 \n")
+
+
+def lets_slip(part: str, secrets: Iterable[str], fair: Sequence[str]) -> bool:
+    """“There is a shoe under those needles, the one he picked up”: nothing in it is copied, and still it is what he has been hiding.
+
+    Nearly every word of the secret is there, and nothing the players know of accounts for that."""
+    said = frozenset(part) - _DULL
+    slips = [said & words for one in secrets for each in re.split("(?<=[。！？；])|\n", one.removeprefix("瞒着：")) if len(words := frozenset(each) - _DULL) >= 5 and len(said & words) >= .8 * len(words)]
+    return any(not any(len(one - frozenset(line)) <= 1 for line in fair) for one in slips)
+
+
 def not_twice(text: str, said: Iterable[str]) -> str:
     """“The office is not here”, and then, for everybody, “his office is not in this place”. Once is enough."""
     told = [runs(one, size=2) for one in said]

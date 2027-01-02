@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
-from coc_runner.application.straight_answers import answers_to, beside_the_point, not_twice, offers_to_all, same_matter, says_again
+from coc_runner.application.straight_answers import answers_to, beside_the_point, lets_slip, not_twice, offers_to_all, same_matter, says_again
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
@@ -290,6 +290,13 @@ def test_the_key_is_looked_up_and_not_everybody_who_is_mentioned() -> None:
     said, does, new = statements(told, _PEOPLE), "我问张嫂：收藏室的钥匙有几把？", "张嫂说：“只有一把，在我这儿。罗伯特先生让我转告你们，钥匙就在我手里。”"
     assert any("钥匙在我这儿" in line for line in bearing_on(what_about(does, new, "张嫂", _PEOPLE), said, who="张嫂", cast=_PEOPLE, most=3))
     assert "罗伯特" in what_about("我问张嫂：罗伯特先生在哪儿？", new, "张嫂", _PEOPLE) and what_about(does, new, "", _PEOPLE) == does + new
+
+
+def test_a_secret_told_in_other_words_is_still_a_secret() -> None:
+    secret = ["瞒着：他捡到一只木鞋，藏在筐底。", "急着收工回家。"]
+    assert lets_slip("莫琳说：“那筐针线里藏着只木鞋，是你捡到的。”", secret, ["老渡口的木鞋"])
+    assert not lets_slip("莫琳说：“那筐针线里藏着只木鞋，是你捡到的。”", secret, ["托比从筐底摸出他捡到的木鞋，原来藏在那儿。"]), "they know it by now"
+    assert not lets_slip("托比说：“我这筐里有针线、纽扣和两瓶蜂蜜。”", secret, []) and not lets_slip("一只木鞋漂在水上。", secret, [])
 
 
 def test_as_i_said_is_for_somebody_who_has_said_it() -> None:

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
-from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, offer, offers_to_all, plain_facts, spoken_of, straight
+from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, lets_slip, offer, offers_to_all, plain_facts, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
@@ -549,10 +549,11 @@ def withhold(table: Table, text: str, *, allowed: Iterable[str]) -> str:
     hidden = [story.notes, *(scene.notes for scene in story.scenes), *(scene.fight_note for scene in story.scenes), *(one.about for one in story.people),
               *(scene.read_aloud for scene in story.scenes if scene.scene_id not in table.visited), *(one.text for one in story.endings),
               *(part for scene in story.scenes for one in scene.checks if one.check_id not in table.done_checks for part in (one.passed, one.failed))]
+    kept_back = [line for one in story.people for line in one.about.split("\n")[1:]]
     secret, spoilers = runs(*hidden, size=_TELLTALE) - runs(*fair, size=_TELLTALE), _spoilers(table, "\n".join(hidden), "\n".join(fair))
 
     def tells(part: str) -> bool:
-        return bool(runs(part, size=_TELLTALE) & secret or spoilers & set(_SPOILS.findall(part)))
+        return bool(runs(part, size=_TELLTALE) & secret or spoilers & set(_SPOILS.findall(part))) or lets_slip(part, kept_back, fair)
     return mended(one for part in sentences(without_slips(text)) if not tells(one := spoken_without(part, tells)))
 
 
