@@ -18,8 +18,9 @@ from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck, wound
 from coc_runner.domain.case_ties import CaseTieBrief
 from coc_runner.domain.dice import D100Roll, OpposedCheckResolution, RollOutcome, evaluate_d100_roll, evaluate_opposed_rolls, roll_d100
+from coc_runner.domain.going_by import with_names
 from coc_runner.domain.marks import not_on_him
-from coc_runner.domain.models import SessionState, SessionStatus, ViewerRole
+from coc_runner.domain.models import ActorType, SessionState, SessionStatus, ViewerRole
 from coc_runner.domain.own_aims import stands_against
 from tests.test_auto_table import StandIn, _open_table, _own_module, _play, _saved, _seat, app  # noqa: F401
 
@@ -473,3 +474,58 @@ def test_he_is_cut_loose_before_the_switch_kills_them_both(app) -> None:  # noqa
         {"key": 1, "title": "两件都成了", "outcome": "resolved", "epilogue": "人出来了。", "required_outcomes": [1, 2], "required_clues": []}]), 2)
     now = _saved(app, session_id)
     assert auto_table.next_decision(now).title == "把人割下来"
+
+
+PEOPLE = ("江宁", "周叙", "冯守田", "罗世安")
+
+
+@pytest.mark.parametrize("text, mate, other", [
+    ("我趁江宁揪着冯守田，从背后一刀捅进他后腰。", "江宁", ""), ("我骑到江宁身上，刀尖对准他胸口捅下去。", "江宁", ""),
+    ("我推开江宁，扑向冯守田，掐住他脖子。", "", "冯守田"), ("我扶起江宁，给他包扎伤口。", "", ""), ("我问冯守田：“他是谁杀的？”", "", ""), ("我看着他，一刀捅过去。", "", "")])
+def test_him_is_the_one_who_was_just_spoken_of(text: str, mate: str, other: str) -> None:
+    plain = with_names(text, PEOPLE)
+    assert struck(plain, "林舟", PEOPLE[:2]) == mate and struck(plain, "林舟", PEOPLE[2:]) == other
+
+
+def test_what_he_snatched_at_is_not_his_before_the_dice_say_so(app) -> None:  # noqa: F811
+    """“I go for 林舟 and snatch the knife out of his hand” was on record as his, without anybody having rolled."""
+    _, session_id = _open_table(app, _own_module(app), 3)
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    now = _round(_seat(app, session_id, names=MATES), app, session_id, llm, {"江宁": "我冲周叙去，抢他手里的剪刀。", "周叙": "我把桌上那几把刀全收进挎包。"})
+    assert any("对抗" in event.text for event in now.timeline)
+    assert {one.thing: one.by for one in kept(now)}["刀"] == "周叙"
+
+
+def test_nobody_pockets_the_switch_on_the_wall() -> None:
+    assert taken("我一把扯下墙上的电闸，塞进自己兜里。") is None and taken("我想抢那把钳子。") is None
+    assert taken("我把案子上那几把刀全收进挎包。").thing == "刀" and taken("我把那本账也烧了。").gone == "烧了"
+    has = ledger([("林舟", "我把案子上那几把刀全收进挎包。", ["林舟"])], MATES)
+    assert out_of_reach_now("我抄起剔骨刀，捅冯守田。", "江宁", has, ["林舟", "周叙"]).as_known_to("江宁") == "刀不在原来的地方了，不知道谁动过"
+    assert out_of_reach_now("我抄起剔骨刀，捅冯守田。", "林舟", has, ["江宁", "周叙"]) is None
+    assert out_of_reach_now("我拔出军刀，捅冯守田。", "江宁", has, ["林舟", "周叙"], ["一把军刀"]) is None, "he has brought his own"
+
+
+WIRE = {"key": 1, "scene": 1, "title": "拉下磨坊的电闸", "keeper_note": "有人绞断铁丝，把电闸拉了下来。只是商量或者绞断了铁丝，都不算。"}
+TRUCK = {"key": 2, "scene": 1, "title": "装满卡车，放它开走", "keeper_note": "仓里的面粉装上了车，司机把车开出了大门。只是答应他，不算。\n做成以后：六千斤，地磅的指针晃了半天才停。"}
+
+
+def test_half_of_it_is_not_the_whole_and_other_words_are_as_good(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, _own_module(app, keeper_outcomes=[WIRE, TRUCK], endings=[
+        {"key": 1, "title": "停了", "outcome": "resolved", "epilogue": "磨停了。", "required_outcomes": [1], "required_clues": []},
+        {"key": 2, "title": "运走了", "outcome": "failed", "epilogue": "车走了。", "required_outcomes": [2], "required_clues": []}]), 2)
+    now = _saved(app, session_id)
+    for text, short in (("我扯下墙上缠死电闸的铁丝，扔给顾三。", True), ("我绞断铁丝，把闸拉下来。", False), ("我拉下电闸。", False)):
+        assert words.falls_short(now, WIRE["title"], [text]) is short, text
+    offered = lambda text: [beat.title for beat in auto_table.decisions_here(now, text)]  # noqa: E731
+    assert TRUCK["title"] in offered("我把面粉一袋一袋扛上卡车，装满六千斤，给他打开大门。")
+    assert TRUCK["title"] not in offered("我拍拍卡车的大门。") and TRUCK["title"] not in offered("要是卡车装满了开出大门，能卖六千斤吗？")
+
+
+def test_one_look_for_the_mole_is_enough(app, monkeypatch) -> None:  # noqa: F811
+    _, session_id = _open_table(app, _own_module(app), 2)
+    now = _saved(app, session_id)
+    monkeypatch.setattr(words, "not_on_him", lambda text, people, story: ("顾三", "痣") if "痣" in text else None)
+    assert not words.looked_for_it(now, "我看顾三左肩那颗痣。")
+    now.timeline[-1].actor_type, now.timeline[-1].text = ActorType.KEEPER, "江宁，崔账房身上没有这样的痣。"
+    assert words.looked_for_it(now, "我看顾三左肩那颗痣。") == "痣" and not words.looked_for_it(now, "我看顾三的手。")
+    assert "痣" in why_not("我看顾三左肩那颗痣。", me="江宁", taken=[], players=MATES, mark="痣")

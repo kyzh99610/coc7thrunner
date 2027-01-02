@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, RootModel
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.own_ideas import ONLY_GRABS, far_away, things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
-from coc_runner.application.who_has_it import beaten, kept, spoken_of as where_they_are
+from coc_runner.application.who_has_it import beaten, kept, spelt_out, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
 from coc_runner.domain.belongings import only_grabs, out_of_reach_now, undoes, wrests
@@ -213,6 +213,12 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
     return found
 
 
+def looked_for_it(session: SessionState, text: str) -> str:
+    """The mole they have already looked for on somebody who has none, and now it is the next one's turn to take his shirt off."""
+    found = not_on_him(text, [npc.name for npc in session.scenario.npcs], _about_people(session))
+    return found[1] if found and any(f"身上没有这样的{found[1]}" in event.text for event in session.timeline if event.actor_type == ActorType.KEEPER) else ""
+
+
 def _about_people(session: SessionState) -> list[str]:
     """Everything the module says about anybody, a sentence at a time, and what somebody says of himself with his name to it."""
     story = session.scenario
@@ -363,7 +369,7 @@ def done_to(session: SessionState, actor_id: str) -> list[tuple[str, str]]:
             break
         if who == me:
             mine += action.text
-        elif who not in mine and action.visibility_scope == "public" and (struck(action.text, who, [me]) or wrests(action.text, [me])[0]):
+        elif who not in mine and action.visibility_scope == "public" and (struck(plain := spelt_out(session, str(action.actor_id), action.text), who, [me]) or wrests(plain, [me])[0]):
             found.append((who, f"{who}：{cut(action.text, 90)}"))
     for event in session.timeline:
         if event.actor_type == ActorType.KEEPER and event.text.startswith(f"{me}一转头，正看见") and auto_table.rounds_since(session, event.created_at) <= 1:
@@ -395,20 +401,20 @@ def seen_doing(who: str, name: str, text: str) -> str:
 def goes_for(session: SessionState, source: AuthoritativeAction) -> SessionParticipant | None:
     """The investigator this deed is meant to hurt, if they stand within reach."""
     others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
-    mate = others.get(struck(source.text, names(session).get(str(source.actor_id), ""), others))
+    mate = others.get(struck(spelt_out(session, str(source.actor_id), source.text), names(session).get(str(source.actor_id), ""), others))
     return mate if mate and _within_reach(session, source, mate) else None
 
 
 def strikes(session: SessionState, source: AuthoritativeAction) -> str:
     """Whom of the people in the story this deed hits. He does not stand there and wait for it, so it is rolled."""
     here = [npc.name for npc in voices_here(session, str(source.actor_id)) if npc.name not in lost(session)]
-    return struck(source.text, names(session).get(str(source.actor_id), ""), here) if here else ""
+    return struck(spelt_out(session, str(source.actor_id), source.text), names(session).get(str(source.actor_id), ""), here) if here else ""
 
 
 def snatches(session: SessionState, source: AuthoritativeAction) -> tuple[SessionParticipant | None, str]:
     """(from whom, what): two hands on the same piece of paper."""
     others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
-    whom, thing = wrests(source.text, others)
+    whom, thing = wrests(spelt_out(session, str(source.actor_id), source.text), others)
     return (others[whom], thing) if whom and thing and _within_reach(session, source, others[whom]) else (None, "")
 
 
@@ -421,14 +427,14 @@ def against_himself(session: SessionState, actor_id: str, text: str) -> str:
 def not_his_to_take(session: SessionState, actor_id: str, text: str) -> str:
     """Why he cannot pocket or tear up this thing any more, as far as he may know, or why he had better not try it that way a third time."""
     called = names(session)
-    me = called[actor_id]
-    there = out_of_reach_now(text, me, kept(session), [name for name in called.values() if name != me])
+    me, state = called[actor_id], session.character_states.get(actor_id)
+    there = out_of_reach_now(spelt_out(session, actor_id, text), me, kept(session), [name for name in called.values() if name != me], state.inventory if state else ())
     return there.as_known_to(me) if there else ONLY_GRABS if only_grabs(text, _own_words(session, actor_id, 2)) else ""
 
 
 def noticed(session: SessionState, actor_id: str, text: str) -> bool:
     """What cannot be kept from the others: a blow at one of them, or a word said aloud."""
-    called = names(session)
+    called, text = names(session), spelt_out(session, actor_id, text)
     return bool("“" in text or struck(text, called[actor_id], called.values()) or wrests(text, [name for name in called.values() if name != called[actor_id]])[0] or mate_asked(text, called.values(), called[actor_id]))
 
 
@@ -1406,6 +1412,15 @@ def undone_by(session: SessionState, text: str, decisions: Mapping[str, str]) ->
     """The big thing that has happened because this deed has made an end of something."""
     notes = {beat.beat_id: beat.keeper_outcome.keeper_note for beat in session.scenario.beats if beat.keeper_outcome}
     return next((title for title, beat_id in decisions.items() if undoes(text, title, notes.get(beat_id, ""), names(session).values())), "")
+
+
+def falls_short(session: SessionState, decision: str, deeds: Iterable[str]) -> bool:
+    """“Only to cut the wire does not count”, says the module, and to cut the wire is all anybody has done."""
+    note = next((beat.keeper_outcome.keeper_note for beat in session.scenario.beats if beat.title == decision and beat.keeper_outcome), "")
+    short = "".join(part for part in re.split("[。！？\n]", note) if re.search("不算|不是", part))
+    told = _unquoted("，".join(deeds))
+    done = [clause[-2:] for part in re.split("[，。；！？\n]", told) if len(clause := re.sub("(?:下来|起来|[了掉吧着])+$", "", part.strip())) > 2]
+    return bool(short) and any(each in short and each not in decision for each in done) and not re.search(re.escape(decision[-1]) + "(?![的上旁边])", told)
 
 
 def settles_it(text: str, titles: Iterable[str]) -> str:

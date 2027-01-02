@@ -15,6 +15,10 @@ _HOW = (("撕", "撕了"), ("剪", "剪碎了"), ("烧|点着|炉|火|灶", "烧
 _NO_THING = re.compile("^(?:他|她|它|你|我|人|手|门|东西|口袋|衣领|领子|头发|胳膊|手腕|袖子|这|那|一)?$|手腕$|衣领$|头发$|胳膊$|喉咙$|袖口$|电话$|火柴$|烟$")
 
 
+_BUILT_IN = re.compile("(?:电闸|闸|开关|阀门?|炉子|炉灶|灶台|墙|窗户?|柜子?|桌子?|椅子?|床|车|船|井|压缩机|锅炉|地磅)$")  # Nobody walks off with the switch on the wall.
+_WITH = "(?:抄起|抓起|拿起|举起|抡起|挥起|拔出|攥着|拿着|挥着|抡着|举着)"
+
+
 @dataclass(frozen=True, slots=True)
 class Taken:
     thing: str
@@ -26,13 +30,13 @@ def _bare(thing: str) -> str:
     """“桌上那张写着乘客姓名的登记联” is the 登记联."""
     thing = re.split("的|手里|手中|怀里|身上|桌上|地上|墙上|口袋里", thing)[-1]
     thing = re.split("[那这](?:[一两几半])?[张页本份封捆叠串把块根枚只个件条卷沓副盒盏支](?=.{2})", thing)[-1]
-    return re.sub("^(?:了|过|下|来|整|半|最后|剩下)*(?:[那这一两几半]+)?(?:[张页本份封捆叠串把块根枚只个件条卷沓副盒盏支]+(?=.{2}))?", "", thing).strip()
+    return re.sub("(?<=.)(?:全部?|都|也|一起|统统|通通)$", "", re.sub("^(?:了|过|下|来|整|半|最后|剩下)*(?:[那这一两几半]+)?(?:[张页本份封捆叠串把块根枚只个件条卷沓副盒盏支]+(?=.{2}))?", "", thing).strip())
 
 
 def taken(text: str, people: Iterable[str] = ()) -> Taken | None:
     """What somebody makes off with or makes away with. To pick a thing up and look at it is neither."""
     told = _SPOKEN.sub("", text)
-    if re.search("如果|要是|别|想不想|能不能|要不要|[?？]|假装", told):
+    if re.search("如果|要是|别|想不想|能不能|要不要|[?？]|假装|(?:想|打算|准备)(?:去|要|把|将)?(?:抢|夺|偷|拿|撕|烧|毁)", told):
         return None
     found = re.search(f"(?<!一)(?:把|将)(?!他|她|你|手)([^，。；]{{1,24}}?)(?={_ON_ME.pattern}|{_GONE.pattern}|(?:{_TAKES}))", told) or re.search(
         f"(?:{_TAKES})([^，。；：]{{2,24}}?)(?=[，。；：]|$|{_ON_ME.pattern}|{_GONE.pattern})", told)
@@ -40,11 +44,13 @@ def taken(text: str, people: Iterable[str] = ()) -> Taken | None:
         return None
     thing, near = _bare(found[1]), found[1]
     holder = next((name for name in people if name in near), "")
-    if len(thing) < 2 and thing not in "信刀枪书画笔表酒药钱票灯秤镜像骨印符琴鼓钟铃绳箱盒袋牌章册簿" or not thing or len(thing) > 8 or _NO_THING.search(thing):
+    if len(thing) < 2 and thing not in "信刀枪书账画笔表酒药钱票灯秤镜像骨印符琴鼓钟铃绳箱盒袋牌章册簿" or not thing or len(thing) > 8 or _NO_THING.search(thing):
         return None
     rest = told[found.start():]
     if (how := _GONE.search(rest)) and not re.search("撕下", told[:found.end()]):
         return Taken(thing, next(word for sign, word in _HOW if re.search(sign, how[0])), holder)
+    if _BUILT_IN.search(thing):
+        return None
     return Taken(thing, "", holder) if _ON_ME.search(rest) or re.search("抢|夺|偷|顺走|拿走|抽走|摸走|取走|撕下|扯[下过走]|拽过", found[0]) else None
 
 
@@ -89,16 +95,20 @@ def ledger(deeds: Iterable[tuple[str, str, Iterable[str] | None]], players: Iter
         if not found:
             continue
         # A page out of the same pile is the same pile: one name for it.
-        name = next((old for old in kept if the_same(old, found.thing)), found.thing)
+        name = next((old for old in kept if old == found.thing or min(len(old), len(found.thing)) > 1 and the_same(old, found.thing)), found.thing)
         if whom and name in kept and not kept[name].gone and kept[name].by != whom:
             continue  # Somebody else had been quicker.
         kept[name] = Kept(name, who, found.gone, None if knows is None else frozenset(knows))
     return list(kept.values())
 
 
-def out_of_reach_now(text: str, me: str, kept: Iterable[Kept], others: Iterable[str]) -> Kept | None:
-    """He wants to take, tear or hide what he cannot, because somebody has it or nobody ever will again."""
-    others = list(others)
+def out_of_reach_now(text: str, me: str, kept: Iterable[Kept], others: Iterable[str], own: Iterable[str] = ()) -> Kept | None:
+    """He wants to take, tear, hide or swing what he cannot, because somebody has it or nobody ever will again. ``own``: what he has brought along."""
+    others, kept, brought = list(others), list(kept), "".join(own)
+    told = _SPOKEN.sub("", text)
+    if swung := next((one for one in kept if (one.by != me or one.gone) and one.thing[-1] not in brought
+                       and not any(mine.by == me and not mine.gone and the_same(mine.thing, one.thing) for mine in kept) and re.search(f"{_WITH}[^，。；]{{0,8}}{re.escape(one.thing)}", told)), None):
+        return swung
     found, (whom, _) = taken(text, others), wrests(text, others)
     if not found:
         return None

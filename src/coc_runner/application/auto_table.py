@@ -466,7 +466,7 @@ class AutoTableService:
                                         again=words.same_again(text, [*words._own_words(session, actor, 3), *taken]), earlier=earlier,
                                         lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), not_there=words.not_his_to_take(session, actor, text),
                                         right_here=looks_for(text, [called[one] for one in words.standing_by(session, actor)]),
-                                        against=words.against_himself(session, actor, text), wronged=words.lets_it_pass(session, actor, text, turn.goes_to if turn else ""), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
+                                        against=words.against_himself(session, actor, text), mark=words.looked_for_it(session, text), wronged=words.lets_it_pass(session, actor, text, turn.goes_to if turn else ""), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
                     if objection and turns and not last_try:
                         objections[actor] = objection
                         continue
@@ -633,7 +633,7 @@ class AutoTableService:
         honest = [source for source in sources if called[source.actor_id] not in offered.claims and source not in fighting]
         if not honest:
             return Ruling(rulings={called[source.actor_id]: ActionRuling() for source in sources}, claims=dict(offered.claims))
-        decision = next(filter(None, (words.undone_by(session, source.text, offered.decisions) for source in honest)), "") or (ruling.decision if ruling.decision in offered.decisions else next(filter(None, (words.settles_it(source.text, offered.decisions) or words.talks_into_it(session, source.text, offered.decisions) for source in honest)), ""))
+        decision = next(filter(None, (words.undone_by(session, source.text, offered.decisions) for source in honest)), "") or (ruling.decision if ruling.decision in offered.decisions and not words.falls_short(session, ruling.decision, [source.text for source in honest]) else next(filter(None, (words.settles_it(source.text, offered.decisions) or words.talks_into_it(session, source.text, offered.decisions) for source in honest)), ""))
         rulings |= {name: ActionRuling() for name in [*offered.claims, *(called[source.actor_id] for source in fighting)]}
         for source in honest:
             name = called[source.actor_id]

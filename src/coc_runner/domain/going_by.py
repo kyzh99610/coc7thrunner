@@ -20,6 +20,27 @@ def other_names(name: str) -> list[str]:
     return [word for word in (last, last[-2:] if re.fullmatch("[一-鿿]{3,5}", last) and last == name else "") if len(word) >= 2]
 
 
+_HE = re.compile("“[^”]*”?|「[^」]*」?|[他她](?!们)")
+
+
+def with_names(text: str, everybody: Iterable[str]) -> str:
+    """“I go for 江宁 and snatch the knife out of his hand”: whose hand, for whoever reads only half of the sentence.
+
+    He is the one named last, except that in “while 江宁 has the porter by the collar, I stab him” it is the one who is busy."""
+    people = list(everybody)
+    called = {word: name for name in people for word in goes_by(name, people)}
+    if not called or not re.search("[他她]", text):
+        return text
+    somebody = "|".join(map(re.escape, sorted(called, key=len, reverse=True)))
+
+    def whose(found: re.Match[str]) -> str:
+        before = re.sub("“[^”]*”?|「[^」]*」?", "", text[:found.start()])
+        busy = re.search(f"(?:^|[，。；！])[我就便又]*(?:趁|等|见|看见|看到)(?:着|到)?({somebody})[^，。；！]*[，][^，。；！]*$", before)
+        last = re.findall(somebody, before)
+        return found[0] if found[0][0] in "“「" or not last else called[busy[1] if busy else last[-1]]
+    return _HE.sub(whose, text)
+
+
 def goes_by(name: str, everybody: Iterable[str] = ()) -> tuple[str, ...]:
     """Every name that means this person and nobody else: with two 韦布 in the story, 韦布 alone is neither of them."""
     others = {word for other in everybody if other != name for word in (other, first_name(other), *other_names(other))}

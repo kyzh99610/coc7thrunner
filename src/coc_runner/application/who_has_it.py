@@ -6,10 +6,16 @@ from collections.abc import Sequence
 from coc_runner.domain.belongings import Kept, ledger
 from coc_runner.domain.blows import struck
 from coc_runner.domain.companion_check import task_resolution_payload
+from coc_runner.domain.going_by import with_names
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.player_declaration import withdrawn_player_action_ids
 from coc_runner.application.player_turn_resolution import inspect_player_turn
 from coc_runner.domain.turn_evidence import PLAYER_DECLARATION_ACTION_TYPE, effective_rule_check_receipt
+
+
+def spelt_out(session: SessionState, actor_id: str, text: str) -> str:
+    """The deed with names where the player has written “his”: for reading only, never to be shown."""
+    return with_names(text, [*(person.display_name for person in session.participants if person.actor_id != actor_id), *(npc.name for npc in session.scenario.npcs)])
 
 
 def rolled(session: SessionState, action_id: str) -> bool | None:
@@ -25,7 +31,7 @@ def beaten(session: SessionState) -> dict[str, tuple[str, str]]:
     people, withdrawn = [npc.name for npc in session.scenario.npcs], withdrawn_player_action_ids(session)
     return {whom: (called[action.actor_id], action.text) for action in session.authoritative_actions
             if action.actor_id in called and action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE and action.action_id not in withdrawn
-            and action.invalidated_by_rollback_version is None and (whom := struck(action.text, called[action.actor_id], people)) and rolled(session, action.action_id)}
+            and action.invalidated_by_rollback_version is None and (whom := struck(spelt_out(session, str(action.actor_id), action.text), called[action.actor_id], people)) and rolled(session, action.action_id)}
 
 
 def kept(session: SessionState) -> list[Kept]:
@@ -42,7 +48,7 @@ def kept(session: SessionState) -> list[Kept]:
         if worked is False and not secret:
             continue  # On the sly, bad dice mean that he was seen, not that he did not get it.
         knows = None if not secret or worked is False else [called[one] for one in action.visible_to if one in called]
-        deeds.append((called[action.actor_id], action.text, knows))
+        deeds.append((called[action.actor_id], spelt_out(session, action.actor_id, action.text), knows))
     return ledger(deeds, called.values())
 
 

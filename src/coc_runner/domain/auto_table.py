@@ -173,6 +173,7 @@ def _pairs(text: str) -> set[str]:
     return {plain[index:index + 2] for index in range(len(plain) - 1)}
 
 
+_ONLY_SAID = re.compile("[吗？?]|如果|要是|要不要|能不能|商量|建议|打听|别|不|没")
 _LEFT_UNDONE = re.compile("未能|未|没能|没有|没|无法|不能")  # “没能拦住他” is nothing anybody sets out to do, and the words are those of trying to.
 
 
@@ -188,6 +189,11 @@ def _speaks_of(session: SessionState, said: str, beat: ScenarioBeat) -> bool:
     deed = {pair for pair in _pairs(beat.title) - names if "的" not in pair}
     if _worth_hoping_for(session, beat):
         return len(deed & _pairs(said)) >= 2
+    # “We load up all six thousand pounds and open the gate for him”: in other words than the title, and in those of the module all the same.
+    done = "，".join(part for part in re.split("[，。！；\n“”]", said) if not _ONLY_SAID.search(part))
+    spelt = {pair for pair in _pairs(beat.keeper_outcome.keeper_note if beat.keeper_outcome else "") - names if "的" not in pair and "了" not in pair}
+    if not _LEFT_UNDONE.match(beat.title) and len(deed & _pairs(done)) >= 2 and len((deed | spelt) & _pairs(done)) >= 5:
+        return True
     return not _LEFT_UNDONE.match(beat.title) and len(deed & _pairs(said)) >= max(2, round(.4 * len(deed)))
 
 
