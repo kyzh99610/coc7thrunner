@@ -11,6 +11,7 @@ from tests.test_midnight_archive_playable_module import KEEPER, _reveal, _snapsh
 
 NPC = "npc.archive_restorer"
 NAME = "陶简"
+IN_SIGHT = "修复师陶简正在找"  # Whoever comes down here sees him at work, introduced or not.
 NOTE = "陶简在阅览室回应面前这组调查员，说明铜筒只是烘干设备。"
 
 
@@ -57,13 +58,13 @@ def test_unpositioned_builtin_npc_is_introduced_only_to_current_group(
     for actor in actors:
         page = client.get(f"/app/sessions/{sid}/investigator/{actor}")
         assert page.status_code == 200
-        assert (NAME in page.text) == (actor in actors[away:])
+        assert (NAME in page.text.replace(IN_SIGHT, "")) == (actor in actors[away:])
         recap = client.get(f"/app/sessions/{sid}/investigator/{actor}/recap/export?format=json")
         assert (NOTE in recap.text) == (actor in actors[away:])
     assert NOTE not in client.get(f"/app/sessions/{sid}/recap/export?format=json").text
     with TestClient(create_app(client.app.state.settings.model_copy(deep=True))) as restarted:
         assert _snapshot(restarted, sid) == after
-        assert NAME not in restarted.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text
+        assert NAME not in restarted.get(f"/app/sessions/{sid}/investigator/{actors[0]}").text.replace(IN_SIGHT, "")
 
 
 def test_an_empty_keeper_focus_cannot_introduce_an_unknown_builtin_npc(client: TestClient) -> None:
