@@ -466,7 +466,7 @@ class AutoTableService:
                                         again=words.same_again(text, [*words._own_words(session, actor, 3), *taken]), earlier=earlier,
                                         lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), not_there=words.not_his_to_take(session, actor, text),
                                         right_here=looks_for(text, [called[one] for one in words.standing_by(session, actor)]),
-                                        wronged=words.lets_it_pass(session, actor, text, turn.goes_to if turn else ""), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
+                                        against=words.against_himself(session, actor, text), wronged=words.lets_it_pass(session, actor, text, turn.goes_to if turn else ""), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
                     if objection and turns and not last_try:
                         objections[actor] = objection
                         continue
@@ -865,6 +865,7 @@ class AutoTableService:
         def kept(one: words.Told) -> str:
             text, (who, where) = safe(texts.get(one.name, "")), gone[one.name]
             text = text if any(one.blow for one in told) else words.without_old_wounds(session, text)
+            text = "" if text and words.only_his_own_deed(text, one.action.text, one.name) else text
             text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, words.nobody_is_missing(session, text))
             text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=heard[one.name])
             # Somebody else has answered in his name, or nobody says that he is not there.
@@ -998,20 +999,18 @@ class AutoTableService:
         session_id = session.session_id
         beat = next(beat for beat in session.scenario.beats if beat.title == decision)
         outcome = beat.keeper_outcome
+        waiting = {source.action_id for source in inspect_player_turn(self._load(session_id)).source_actions} - {source.action_id for source, _ in left}
+        later = bool(waiting) and not (outcome and outcome.requires_player_declaration)
         mine, others = list(left), []
         if outcome and outcome.requires_player_declaration:
             mine, others = mine[:1], mine[1:]
-        if len(words.runs(decision, size=2) & words.runs(after, *(text for _, text in mine), size=2)) < .6 * len(words.runs(decision, size=2)):
-            seen = words.seen_when_done(session, decision)  # The whole ending hangs on it, so somebody has to say it happened.
-            shown = words.runs(seen, size=2) & words.runs(after, *(text for _, text in mine), size=2)
-            after = "\n".join(filter(None, (after, seen if len(shown) < .4 * len(words.runs(seen, size=2)) else "")))
-            settled = words.SO_IT_IS.format(decision)
-        else:
-            settled = ""
-        body = "\n".join([*words.together([text for _, text in mine], words.names(session).values()), *([after] if after else [])])
+        # The whole ending hangs on it, so somebody has to say it happened.
+        named = len(words.runs(decision, size=2) & words.runs(after, *(text for _, text in mine), size=2)) >= .6 * len(words.runs(decision, size=2))
+        texts, after, whole = words.with_all_of_it("" if later else words.seen_when_done(session, decision), [text for _, text in mine], after)
+        settled = "" if named and not whole else words.SO_IT_IS.format(decision)
+        body = "\n".join([*words.together(texts, words.names(session).values()), *([after] if after else [])])
         ids = [source.action_id for source, _ in mine]
-        waiting = {source.action_id for source in inspect_player_turn(self._load(session_id)).source_actions} - {source.action_id for source, _ in left}
-        if waiting and not (outcome and outcome.requires_player_declaration):
+        if later:
             self._owed.setdefault(session_id, []).append((beat.beat_id, scope))
             self._narrate(session_id, body, ids, **scope)
         elif not self._quietly(lambda: self._narrate(session_id, "\n".join(filter(None, (body, settled))), ids, confirmed_beat_id=beat.beat_id, beat_outcome_confirmed=True, **scope)):
@@ -1024,9 +1023,10 @@ class AutoTableService:
         """What was settled while somebody was still waiting for an answer goes on record now that nobody is."""
         if not self._owed.get(session_id) or inspect_player_turn(now := self._load(session_id)).source_actions:
             return
-        called = {beat.beat_id: beat.title for beat in now.scenario.beats}
+        called, told = {beat.beat_id: beat.title for beat in now.scenario.beats}, [event.text for event in now.timeline[-12:] if event.actor_type == ActorType.KEEPER]
         for beat_id, scope in self._owed.pop(session_id):
-            self._quietly(lambda: self._narrate(session_id, words.SO_IT_IS.format(called[beat_id]), [], confirmed_beat_id=beat_id, beat_outcome_confirmed=True, **scope))
+            _, shown, whole = words.with_all_of_it(words.seen_when_done(now, called[beat_id]), told, "")
+            self._quietly(lambda: self._narrate(session_id, "\n".join([*([shown] if whole else []), words.SO_IT_IS.format(called[beat_id])]), [], confirmed_beat_id=beat_id, beat_outcome_confirmed=True, **scope))
 
     def _walk_with(self, session: SessionState, along: list[str]) -> None:
         if session.auto_table and session.auto_table.along != along:

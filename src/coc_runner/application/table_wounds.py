@@ -9,7 +9,7 @@ from coc_runner.application.scenario_resolution import scenario_resolution_block
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain import auto_table
 from coc_runner.domain.belongings import the_same
-from coc_runner.domain.blows import Blow, damage_done, how_bad, in_hand
+from coc_runner.domain.blows import Blow, damage_done, how_bad, in_hand, wound
 from coc_runner.domain.companion_check import task_resolution_payload
 from coc_runner.domain.dice import RollOutcome
 from coc_runner.domain.dying import DYING_ROLL_RECEIPT
@@ -21,6 +21,7 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 
+_DEEP = {RollOutcome.HARD_SUCCESS, RollOutcome.EXTREME_SUCCESS, RollOutcome.CRITICAL_SUCCESS}
 HITS_BACK, DODGES, HOLDS_ON = "还手", "闪避", "攥着不放"
 
 
@@ -52,6 +53,10 @@ def what_came_of_it(session: SessionState, source: AuthoritativeAction, receipt:
     mate, thing = words.goes_for(session, source), ""
     if mate is None:
         mate, thing = words.snatches(session, source)
+    if mate is None and receipt is not None and (on := words.strikes(session, source)):
+        by, payload = _person(session, str(source.actor_id)), task_resolution_payload(receipt)
+        weapon, deep = in_hand(source.text, by.character), str(payload.get("effective_outcome") or (payload.get("roll") or {}).get("outcome")) in _DEEP
+        return Blow(by=by.display_name, on=on, weapon=weapon, lands=bool(payload.get("success")), how_bad=wound(source.text, on, weapon, deep=deep), marks=True)
     if mate is None or receipt is None:
         return None
     by, payload = _person(session, str(source.actor_id)), task_resolution_payload(receipt)

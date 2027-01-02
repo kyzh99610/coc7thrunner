@@ -30,6 +30,8 @@ from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionParticipant, SessionState,
 )
+from coc_runner.domain.marks import not_on_him
+from coc_runner.domain.own_aims import aim_of, stands_against
 from coc_runner.domain.scenario_beat_outcome import shown_when_done
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
@@ -202,11 +204,20 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
             found[called[source.actor_id]] = f"这个年代还没有{thing}。"
         elif claim := unfounded(source.text, carries=carries, record=told, magic=False) or out_of_the_book(source.text, hidden, record=[*carries, *told, session.current_scene.summary]):
             found[called[source.actor_id]] = claim.answer
+        elif mark := not_on_him(source.text, [npc.name for npc in session.scenario.npcs], _about_people(session)):
+            found[called[source.actor_id]] = "{}身上没有这样的{}。".format(*mark)
         elif thing := not_at_hand(source.text, here=[session.current_scene.title, session.current_scene.summary, *carries, *told[-10:]],
                                   elsewhere=[scene.summary for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id],
                                   places=[scene.title for scene in session.scenario.scenes if scene.scene_id != session.current_scene.scene_id]):
             found[called[source.actor_id]] = f"这里没看见{thing}。要去别处的话，先说去哪。"
     return found
+
+
+def _about_people(session: SessionState) -> list[str]:
+    """Everything the module says about anybody, a sentence at a time, and what somebody says of himself with his name to it."""
+    story = session.scenario
+    told = [story.hook, *(scene.summary for scene in story.scenes), *(line for scene in story.scenes for line in scene.keeper_notes), *(clue.text for clue in story.clues)]
+    return [*(part for text in told for part in sentences(text)), *(f"{npc.name}：{line}" for npc in story.npcs for line in (npc.role or "", *npc.keeper_notes, *npc.tells))]
 
 
 def era_of(session: SessionState) -> str:
@@ -401,6 +412,12 @@ def snatches(session: SessionState, source: AuthoritativeAction) -> tuple[Sessio
     return (others[whom], thing) if whom and thing and _within_reach(session, source, others[whom]) else (None, "")
 
 
+def against_himself(session: SessionState, actor_id: str, text: str) -> str:
+    """The big thing he is about to do with his own hands, and has come here to prevent."""
+    aim = aim_of(session, actor_id)
+    return next((beat.title for beat in auto_table.decisions_here(session, text) if stands_against(aim, beat.title) and settles_it(text, [beat.title])), "") if aim and auto_table.rounds_without_a_find(session) < 7 else ""
+
+
 def not_his_to_take(session: SessionState, actor_id: str, text: str) -> str:
     """Why he cannot pocket or tear up this thing any more, as far as he may know, or why he had better not try it that way a third time."""
     called = names(session)
@@ -504,7 +521,9 @@ def player_context(
         **({"teammates_hurt": hurt} if (hurt := {called[person.actor_id]: how for person in session.participants if person.actor_id not in actors and (how := condition(session, person.actor_id))}) else {}),
         **({"settled": done} if (done := heard_settled(session, [event.text for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.KEEPER])) else {}),
         **({"for_yourself": now} if len(actors) == 1 and (now := _for_yourself(session, actors[0], first)) else {}),
-        **({"stuck": ENOUGH_KNOWN + (f"眼下就差这一件，这一轮由一个人去做成它，别人在旁边搭把手，做点别的：{title}" if (title := to_be_done(session)) else "")} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
+        **({"stuck": (IN_THE_WAY.format(title) if (title := to_be_done(session)) and len(actors) == 1 and stands_against(aim_of(session, actors[0]), title) else
+                      FOR_HIMSELF if len(actors) == 1 and aim_of(session, actors[0]) and not title else
+                      ENOUGH_KNOWN + (f"眼下就差这一件，这一轮由一个人去做成它，别人在旁边搭把手，做点别的：{title}" if title else ""))} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
            if (waited := auto_table.rounds_without_a_find(session)) >= 2 else {}),
     }
     secretly = {"hidden": _one_of(["否", "是"])} if any("only_you_know" in one for one in playing) else {}
@@ -578,6 +597,8 @@ def _finished(text: str) -> str:
 
 
 _NOT_HIS_FATHER = re.compile("(?:^|(?<=[“「]))(?:阿?爹|爸爸?|阿?娘|妈妈?|公公|儿子|媳妇)[，,！!]")  # Overheard from somebody whose father he is.
+FOR_HIMSELF = "要紧的都打听到了，别再查零碎东西，也别再问。去办 only_you_know 里写的那件事：该去哪里就去，该拿的拿，该毁的毁，谁碍事就对谁动手。"
+IN_THE_WAY = "队友这就要去办这件事：{}only_you_know 里写着你为什么不能让它成。这一轮就拦：挡在前面、夺他手里的东西，或者动手。你要办的那件事已经办成了，就不用再拦。"
 ENOUGH_KNOWN = "要紧的都打听到了，别再查零碎东西。想想 why_you_came：那件事谁能办，就当面跟他说，或者自己动手办了它。"
 
 
@@ -659,8 +680,8 @@ def same_again(text: str, before: Iterable[str]) -> bool:
 def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> str:
     """Something sensible to do when the model has nothing usable to offer."""
     before = [*(one for person in session.participants if person.actor_id != actor_id for one in _own_words(session, person.actor_id, 12)), *_own_words(session, actor_id, 12), *taken]
-    if title := to_be_done(session):
-        if not any(title.removesuffix("。") in old for old in before):
+    if title := to_be_done(session):  # Nobody is sent to do the very thing he has come to prevent, unless the story stands still for good.
+        if not any(title.removesuffix("。") in old for old in before) and (not stands_against(aim_of(session, actor_id), title) or auto_table.rounds_without_a_find(session) >= 7):
             return f"我这就去办：{title}"
     place = investigator_scene(session, actor_id)
     here, gone = place.title, lost(session)
@@ -900,6 +921,21 @@ def ruling_context(
 def seen_when_done(session: SessionState, decision: str) -> str:
     """Only what the module marks as meant for everybody's eyes: the rest of that note are the Keeper's conditions."""
     return next((shown_when_done(beat.keeper_outcome.keeper_note) for beat in session.scenario.beats if decision and beat.title == decision and beat.keeper_outcome), "")
+
+
+def with_all_of_it(seen: str, texts: Sequence[str], after: str) -> tuple[list[str], str, bool]:
+    """(what each of them hears, what everybody sees, whether the module's own words had to be added). A model tells the first line of how it looks,
+    and the worst of it never reaches the table."""
+    missing = [part for part in sentences(seen) if len(own := runs(part, size=2)) >= 4 and len(own & runs(after, *texts, size=2)) < .5 * len(own)]
+    if not missing:
+        return list(texts), after, False
+    kept = without_half_of_it(after, seen)
+    return [text for text in texts if not any(line in text for line in NO_CHANGE)], "\n".join(filter(None, (kept, seen))), True
+
+
+def only_his_own_deed(text: str, does: str, name: str) -> bool:
+    """“林舟照着罗世安的左肩。” One sentence, and it is what he has just said he does."""
+    return "“" not in text and len(sentences(text)) == 1 and not set(re.sub(r"\W", "", text.removeprefix(name))) - set(f"{_unquoted(does)}的了着过在上下他她")
 
 
 def how_it_goes(session: SessionState, decision: str) -> str:
@@ -1647,7 +1683,8 @@ def undone(text: str, decision: str) -> bool:
     deed = runs(decision, size=2)
     if re.match("劝|说服|[请求让叫]", decision) and _STILL_NO.search(text):
         return True
-    return bool(decision) and any(found[1] in deed for found in re.finditer("(?:没有?|没能|不肯|不愿意?|拒绝|无法|不再?)(?:再|去|把)?([一-鿿]{2})", _unquoted(text)))
+    return bool(decision) and (any(found[1] in deed for found in re.finditer("(?:没有?|没能|不肯|不愿意?|拒绝|无法|不再?)(?:再|去|把)?([一-鿿]{2})", _unquoted(text)))
+                               or any(_FAILS.search(part) and runs(part, size=2) & deed for part in sentences(_unquoted(text))))  # The handle will not budge, and the switch is off.
 
 
 def without_undoing(text: str, decision: str) -> str:

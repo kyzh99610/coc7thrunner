@@ -219,7 +219,14 @@ def next_decision(session: SessionState) -> ScenarioBeat | None:
         return min(_BEST_FIRST.index(ending.outcome) for ending in session.scenario.conclusions if beat.beat_id in _beats_of(ending) and _reachable(session, ending))
     ready = [beat for beat in _undecided(session) if (outcome := beat.keeper_outcome) and _worth_hoping_for(session, beat)
              and not set(outcome.required_evidence_clue_ids) - keeper_outcome_evidence_sources(session, outcome, people).keys()]
-    return min(ready, key=promise, default=None)
+    # Cutting him loose comes before the switch that kills everything that has grown together with it.
+    return min(ready, key=lambda beat: (promise(beat), not any(_shuts(one, beat) for one in ready)), default=None)
+
+
+def _shuts(one: ScenarioBeat, other: ScenarioBeat) -> bool:
+    """Once the one is done, the other cannot be done any more."""
+    shut = other.block_conditions or other.block_when
+    return bool(shut) and any(each.beat_status_is and each.beat_status_is.beat_id == one.beat_id for each in [shut, *shut.any_of])
 
 
 _GONE = re.compile("失踪|下落不明|困|遇害|遇难|死去|去世")

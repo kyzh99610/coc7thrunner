@@ -12,12 +12,15 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import ONLY_GRABS, looks_for, why_not, will_do, without_staring
 from coc_runner.application.what_stands import mate_asked
 from coc_runner.application.who_has_it import beaten, kept
+from coc_runner.domain import auto_table
 from coc_runner.domain.belongings import ledger, only_grabs, out_of_reach_now, taken, wrests
 from coc_runner.application.straight_answers import without_old_pictures
-from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
+from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck, wound
 from coc_runner.domain.case_ties import CaseTieBrief
 from coc_runner.domain.dice import D100Roll, OpposedCheckResolution, RollOutcome, evaluate_d100_roll, evaluate_opposed_rolls, roll_d100
+from coc_runner.domain.marks import not_on_him
 from coc_runner.domain.models import SessionState, SessionStatus, ViewerRole
+from coc_runner.domain.own_aims import stands_against
 from tests.test_auto_table import StandIn, _open_table, _own_module, _play, _saved, _seat, app  # noqa: F401
 
 MATES = ("林舟", "江宁", "周叙")
@@ -330,12 +333,12 @@ def test_the_big_thing_is_on_record_whoever_else_was_waiting(app, deeds: dict[st
     """Told that it had happened while a mate had no answer yet, it was never written down, and no ending came."""
     _, session_id = _open_table(app, _own_module(app, keeper_outcomes=[
         {"key": 1, "scene": 1, "title": "放任磨坊主逃走", "keeper_note": "真的放了。"},
-        {"key": 2, "scene": 3, "title": "把假账烧掉", "keeper_note": "纸卷起来，一行一行黑掉。", "anywhere": True}]), 3)
+        {"key": 2, "scene": 3, "title": "把假账烧掉", "keeper_note": "真的烧了。\n做成以后：纸卷起来，一行一行黑掉，闻着像炼猪油。", "anywhere": True}]), 3)
     _dice(app, 2)
     now = _round(_seat(app, session_id, names=MATES), app, session_id,
                  LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True), deeds, hidden=True)
     assert [beat.title for beat in now.scenario.beats if beat.beat_id in now.progress_state.completed_beats] == ["把假账烧掉"]
-    assert sum(event.text.count("这件事就这样定了：把假账烧掉。") for event in now.timeline) == 1
+    assert all(sum(event.text.count(line) for event in now.timeline) == 1 for line in ("这件事就这样定了：把假账烧掉。", "一行一行黑掉，闻着像炼猪油。"))
 
 
 def test_a_hand_that_only_snatches() -> None:
@@ -397,3 +400,76 @@ def test_whoever_has_been_struck_remembers_by_whom(app) -> None:  # noqa: F811
         assert beaten(now) == hit
     gu = next(npc for npc in now.scenario.npcs if npc.name == "顾三")
     assert words._person(now, gu)["hurt_by"] == "江宁冲他动过手：我抄起扳手，对着顾三的腿敲。"
+
+
+def test_a_blow_at_somebody_in_the_story_leaves_a_mark(app) -> None:  # noqa: F811
+    """“He shrinks back a little”: that was the axe in his leg. What the dice allow is told, and told as it looks."""
+    _, session_id = _open_table(app, _own_module(app), 3)
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    table = _seat(app, session_id, names=MATES)
+    _dice(app, 1)
+    now = _round(table, app, session_id, llm, {"江宁": "我抄起柴刀，砍在顾三的大腿上。"})
+    told = "\n".join(event.text for event in now.timeline)
+    assert "顾三的大腿上豁开一道口子，深得看得见骨头" in told
+    assert all(state.current_hit_points == person.character.max_hit_points for person in now.participants if (state := now.character_states[person.actor_id]))
+    hit = Blow(by="江宁", on="顾三", weapon=Weapon("砍刀", "1d8+db", impaling=True), lands=True, how_bad="的腿上开了一道口子", marks=True)
+    assert at_odds("顾三缩了一下，棉帽子歪到一边。", hit) and not at_odds("刀砍进顾三的小腿，血一下子涌出来。", hit)
+    assert at_odds("刀砍进顾三的小腿，血一下子涌出来。", Blow(by="江宁", on="顾三", weapon=hit.weapon, lands=False, marks=True))
+
+
+@pytest.mark.parametrize("text, seen", [
+    ("我一拳打在顾三鼻子上。", "的鼻子肿了起来"), ("我抡起铁管砸顾三的膝盖。", "的膝盖上皮开肉绽"), ("我朝顾三开枪。", "的肩膀上炸开一个血洞"), ("我拿刀捅顾三。", "的肩膀上开了一道口子")])
+def test_what_it_looks_like_where_it_lands(app, text: str, seen: str) -> None:  # noqa: F811
+    sheet = _saved(app, _open_table(app, _own_module(app), 1)[1]).participants[0].character
+    assert wound(text, "顾三", in_hand(text, sheet), deep=False).startswith(seen)
+
+
+def test_who_has_come_to_prevent_it_is_not_the_one_to_do_it() -> None:
+    aim = "从那以后别的东西你咽不下去。今晚你要让它活着。谁去拉电闸，你就剁了谁的手。"
+    assert stands_against(aim, "拉下三号库的电闸") and not stands_against(aim, "把钱立冬割下来")
+    assert stands_against("谁想毁掉它，就是又杀了她一次。", "把乘客名册烧掉或撕碎") and not stands_against("把名册烧掉，越快越好。", "把乘客名册烧掉或撕碎")
+
+
+def test_the_worst_of_it_reaches_the_table() -> None:
+    """The model tells the first line of how it looks, and that the handle does not budge. The module has more to show."""
+    seen = "管子上的霜一块一块往下掉。整张皮从当中裂开，里头全是人：胳膊缠着胳膊，十几张脸挤在一起。眼珠子一颗一颗掉在地上，还在转。"
+    texts, after, added = words.with_all_of_it(seen, ["林舟照着做了，眼前暂时没有别的变化。", "江宁按住了冯守田。"], "机房里的霜一块一块往下掉。冯守田捂住了耳朵。")
+    assert texts == ["江宁按住了冯守田。"] and added and after == f"冯守田捂住了耳朵。\n{seen}"
+    assert words.with_all_of_it(seen, [], seen) == ([], seen, False) and words.with_all_of_it("", ["他走了。"], "") == (["他走了。"], "", False)
+    assert words.undone("林舟伸手去拉三号库的电闸，电闸纹丝不动。", "拉下三号库的电闸") and not words.undone("门纹丝不动。", "拉下三号库的电闸")
+    assert words.only_his_own_deed("林舟照着罗世安的左肩。", "我照罗世安左肩，问他缺指时谁给的。", "林舟")
+    assert not words.only_his_own_deed("罗世安的左肩上有一道旧疤。", "我照罗世安左肩。", "林舟")
+
+
+def test_the_mole_that_proves_who_he_is_is_on_nobody_else(app) -> None:  # noqa: F811
+    """“Is that the mole on your left shoulder?”, put to everybody in turn, and every one of them had grown one."""
+    story = ["肉皮上慢慢显出一颗痣，和钱立冬左肩上的那颗一模一样。", "罗世安：左手缺两根指头。"]
+    people = ["钱立冬", "罗世安", "冯守田"]
+    assert not_on_him("我揪住罗世安，看他左肩那颗痣。", people, story) == ("罗世安", "痣")
+    for text in ("我掀开钱立冬的棉袄，看那颗痣。", "我问罗世安，钱立冬的痣在哪边。", "我看看他左肩那颗痣。", "我看罗世安的手。", "我问冯守田手背上的疤哪来的。"):
+        assert not_on_him(text, people, story) is None, text
+    assert not_on_him("我看罗世安左肩那颗痣。", people, [*story, "罗世安的肩上也有一颗痣，他就是那个人。"]) is None, "the Keeper's notes know more, and are not given away"
+    _, session_id = _open_table(app, _own_module(app, hook="失踪的账房先生左手背上有一块胎记。", npcs=[
+        {"key": 1, "name": "顾三", "role": "磨坊主", "motive": "想知道真相。", "boundary": "没有。", "initial_scene": 1},
+        {"key": 2, "name": "崔账房", "role": "账房先生，手背上有胎记", "motive": "躲着。", "boundary": "没有。", "initial_scene": 3}]), 3)
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    now = _round(_seat(app, session_id, names=MATES), app, session_id, llm, {"江宁": "我抓住顾三的手，看那块胎记。"})
+    assert "江宁，顾三身上没有这样的胎记。" in "\n".join(event.text for event in now.timeline)
+
+
+def test_nobody_does_what_he_has_come_to_prevent(app, monkeypatch) -> None:  # noqa: F811
+    _, session_id = _open_table(app, _own_module(app), 2)
+    now = _saved(app, session_id)
+    first, second = (person.actor_id for person in now.participants)
+    monkeypatch.setattr(words, "aim_of", lambda session, actor: "账是你写的。谁要撕毁假账，你就打断谁的手。" if actor == first else "把假账当面撕毁，让磨坊主难堪。")
+    assert words.against_himself(now, first, "我当面撕毁假账。") == "当面撕毁假账" and not words.against_himself(now, second, "我当面撕毁假账。")
+    assert not words.against_himself(now, first, "我拦在桌前，不让他撕毁假账。")
+
+
+def test_he_is_cut_loose_before_the_switch_kills_them_both(app) -> None:  # noqa: F811
+    both = [{"key": 1, "scene": 1, "title": "拉下电闸", "keeper_note": "真的拉了。"},
+            {"key": 2, "scene": 1, "title": "把人割下来", "keeper_note": "真的割了。", "ruled_out_by": [1]}]
+    _, session_id = _open_table(app, _own_module(app, keeper_outcomes=both, endings=[
+        {"key": 1, "title": "两件都成了", "outcome": "resolved", "epilogue": "人出来了。", "required_outcomes": [1, 2], "required_clues": []}]), 2)
+    now = _saved(app, session_id)
+    assert auto_table.next_decision(now).title == "把人割下来"

@@ -126,6 +126,7 @@ class Blow:
     how_bad: str = ""
     grabs: str = ""  # He is after something the other one holds, and nobody bleeds.
     late: str = ""  # Who has snatched it a moment before.
+    marks: bool = False  # Somebody in the story, whose hit points nobody counts. What it did to him has to be seen all the same.
 
     @property
     def hurt(self) -> str:
@@ -140,8 +141,23 @@ class Blow:
         if self.turned:
             return f"{self.by}冲{self.on}动了手，反倒先挨了{self.on}一下。{self.by}{self.how_bad}。"
         if self.lands:
-            return f"{self.by}用{self.weapon.label}伤到了{self.on}。{self.on}{self.how_bad}。"
+            return f"{self.by}{'这一下' if self.weapon.label == '拳脚' else f'用{self.weapon.label}'}{'打中' if self.marks else '伤到'}了{self.on}。{self.on}{self.how_bad}。"
         return f"{self.by}冲{self.on}动了手，{self.on}{'没被打中' if self.weapon.gun else '躲开了'}。"
+
+
+_MARKS = re.compile("血|伤口|口子|窟窿|骨|断|裂|肿|淤|青紫|豁|翻开|皮开|牙|晕|昏|倒(?:在|下|地)")
+
+
+def wound(text: str, on: str, weapon: Weapon, *, deep: bool) -> str:
+    """What is to be seen where it landed."""
+    where = found[0] if (found := _WHERE.search(_SPOKEN.sub("", text).partition(on)[2])) else "肩膀" if weapon.impaling or weapon.gun else "脸"
+    if weapon.gun:
+        return f"的{where}上多了一个窟窿，血从后面喷出来，溅了一片" if deep else f"的{where}上炸开一个血洞，人往后一仰"
+    if weapon.impaling:
+        return f"的{where}上豁开一道口子，深得看得见骨头，血一股一股往外冒" if deep else f"的{where}上开了一道口子，肉往两边翻着，血顺着往下淌"
+    if weapon.label in {"拳脚", "牙"}:
+        return f"的{where}上闷响了一声，人弯下腰去，吐出来半颗牙" if deep else f"的{where}肿了起来，吐出来的唾沫里带着血"
+    return f"的{where}里咔的一声，骨头断了，断茬把皮顶起来一块" if deep else f"的{where}上皮开肉绽，血糊了一片"
 
 
 def how_bad(damage: int, *, before: int, most: int) -> str:
@@ -163,7 +179,9 @@ def at_odds(told: str, blow: Blow) -> bool:
         has_it = re.search("(?:抢|夺|拽|扯|掏|拿)(?:走|过来?|到手?|下来?|出来?|了)|到(?:了)?手|(?:掉|落|塞|揣)进", told)
         if not told:
             return False
-        return bool(kept_it) or not has_it if blow.lands else not (kept_it or blow.on in told and re.search("攥|护住|抽回|躲开|按住", told)) or bool(blow.late) and blow.late not in told
+        return bool(kept_it) or not has_it if blow.lands else bool(re.search("脱了?手|掉[在到了]", told)) or not (kept_it or blow.on in told and re.search("攥|护住|抽回|躲开|按住", told)) or bool(blow.late) and blow.late not in told
+    if blow.marks and blow.lands and told and not _MARKS.search(told):
+        return True  # An axe in his leg, and he only “shrinks back a little”.
     away = re.search("(?:躲|闪|避)(?:开|过|了过去)|没(?:有)?(?:打|捅|刺|砍|射|踢|砸)中|落空|扑了?个?空|擦着|(?:打|砸|撞|落|扎|钉)[在到进][^，。]{0,6}(?:墙|地|门|桌|柜|空|椅|柱)|打偏|打在墙上|挡(?:住|开|下)", told)
     if told and not (blow.lands or blow.turned) and not away:
         return True  # He swings, and nobody hears what came of it.
