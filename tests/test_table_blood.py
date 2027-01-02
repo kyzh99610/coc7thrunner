@@ -10,7 +10,7 @@ from coc_runner.application.auto_table import AutoTableService, Kind, next_step
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import ONLY_GRABS, looks_for, why_not, will_do, without_staring
-from coc_runner.application.what_stands import mate_asked
+from coc_runner.application.what_stands import mate_asked, opens_his_mouth, turned_to
 from coc_runner.application.who_has_it import beaten, kept
 from coc_runner.domain import auto_table
 from coc_runner.domain.belongings import burnt_with_it, ledger, only_grabs, out_of_reach_now, taken, undoes, wrests
@@ -437,6 +437,8 @@ def test_the_worst_of_it_reaches_the_table() -> None:
     seen = "管子上的霜一块一块往下掉。整张皮从当中裂开，里头全是人：胳膊缠着胳膊，十几张脸挤在一起。眼珠子一颗一颗掉在地上，还在转。"
     texts, after, added = words.with_all_of_it(seen, ["林舟照着做了，眼前暂时没有别的变化。", "江宁按住了冯守田。"], "机房里的霜一块一块往下掉。冯守田捂住了耳朵。")
     assert texts == ["江宁按住了冯守田。"] and added and after == f"冯守田捂住了耳朵。\n{seen}"
+    mostly = "管子上的霜往下掉，皮从当中裂开，里头全是人，胳膊缠着胳膊。江宁问：“这是谁？”"
+    assert words.with_all_of_it(seen, [mostly], "") == (["江宁问：“这是谁？”"], seen, True), "the same thing is not seen twice in one round"
     assert words.with_all_of_it(seen, [], seen) == ([], seen, False) and words.with_all_of_it("", ["他走了。"], "") == (["他走了。"], "", False)
     assert words.undone("林舟伸手去拉三号库的电闸，电闸纹丝不动。", "拉下三号库的电闸") and not words.undone("门纹丝不动。", "拉下三号库的电闸")
     assert words.only_his_own_deed("林舟照着罗世安的左肩。", "我照罗世安左肩，问他缺指时谁给的。", "林舟")
@@ -537,6 +539,8 @@ def test_nobody_has_been_cut_loose_while_no_blade_has_moved() -> None:
         assert brings_about(deed, "把人割下来") is done, deed
     assert brings_about("我抓起扳手，对着水箱检修口砸去。", "割开老水箱接他出来") and brings_about("我在警长面前坐下。", "把真相告诉警长")
     assert brings_about("我剪断铁丝，扳下总闸。", "拉下三号库的电闸") and not brings_about("我拉开三号库的门，照着他的背。", "拉下三号库的电闸") and not brings_about("我一扳手砸在他手背上。", "拉下三号库的电闸")
+    for idle in ("我翻日志，看停电记录：“停电那晚谁在值班？”", "谁动闸谁就是跟厂子过不去。", "我抄起电闸杆，照着他腿上一顿。"):
+        assert not brings_about(idle, "拉下三号库的电闸"), idle
     assert not brings_about("我翻开那本名册。", "把乘客名册烧掉或撕碎") and brings_about("我把名册塞进炉子。", "把乘客名册烧掉或撕碎")
 
 
@@ -637,6 +641,9 @@ def test_what_is_down_as_found_has_been_told() -> None:
     told = lambda text, does: words.with_what_they_learn(text, paper, does=does, name="林舟")  # noqa: E731
     assert told("林舟按住周叙的手，周叙没挣开。", "我按住周叙的手。") == f"林舟按住周叙的手，周叙没挣开。\n就在这时，林舟又留意到一件事。{paper}"
     assert told("林舟翻开人事夹，里面有张离职单。", "我翻离职单。") == f"林舟翻开人事夹，里面有张离职单。\n{paper}"
+    log = "那年冬天停过三个钟头的电。肉从房顶缩到拳头大，叫得全厂都听见。当时的主任又把电闸合上，拿铁丝缠死，挂了牌子。"
+    half = "顾三说：“那年冬天停过三个钟头的电，肉缩到拳头大，叫得全厂都听见。”"
+    assert words.with_what_they_learn(half, log, does="我翻日志。", name="林舟") == f"{half}\n当时的主任又把电闸合上，拿铁丝缠死，挂了牌子。"
     whole = f"林舟翻开人事夹。{paper}"
     assert told(whole, "我翻离职单。") == whole
 
@@ -666,3 +673,22 @@ def test_nobody_is_grabbed_by_the_collar_from_another_room_and_hacking_is_no_fir
     deed = lambda text: type("Deed", (), {"text": text, "actor_id": now.participants[0].actor_id})()  # noqa: E731
     offered = {"急救": "skill:急救", "力量": "attribute:str", words.NO_ROLL: ""}
     assert words.what_fits(now, deed("我抢过刀，往那只手上的肉砍。"), offered, "急救") != "急救" and words.what_fits(now, deed("我拿听诊器贴在胸口上听心跳。"), offered, "急救") == "急救"
+
+
+def test_the_switch_stays_on_the_wall() -> None:
+    refused = why_not("我抢过周叙手里的电闸，往那扇肉上砸。", me="江宁", taken=[], players=["江宁", "周叙"])
+    assert "电闸" in refused and not will_do(refused)
+    for fine in ("我去把电闸拉下来。", "我抄起扳手砸向墙上的电闸。", "我抓起炉子上的水壶泼过去。", "我拿起闸箱里的钳子。"):
+        assert why_not(fine, me="江宁", taken=[], players=["江宁", "周叙"]) == "", fine
+
+
+def test_what_he_asks_about_is_nobody() -> None:
+    known = ["邱大海", "何秀珍"]
+    assert turned_to("我问更夫老葛：邱大海几点睡的？", known) == "更夫老葛"
+    assert turned_to("我拍邱大海肩膀，问省城运的货：“省城运的货？”", known) == "" == turned_to("我拍邱大海肩膀，问省里查啥：“说。”", known)
+    assert turned_to("我盯着何秀珍，问看门的老头：“谁来过？”", known) == "看门的老头" and turned_to("我问邱大海谁让他来的：“说。”", known) == "邱大海谁让他来的"
+
+
+def test_who_does_not_answer_says_nothing() -> None:
+    assert opens_his_mouth("顾三没答话，只是盯着周叙，声音发颤：“长进肉里了。”") == "顾三盯着周叙，声音发颤：“长进肉里了。”"
+    assert opens_his_mouth("顾三没答话，只是盯着周叙。") == "顾三没答话，只是盯着周叙。"

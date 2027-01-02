@@ -176,6 +176,8 @@ def test_people_without_a_name_are_asked_as_well_and_somebody_absent_is_not(app)
 def test_nobody_turns_back_on_the_way_there() -> None:
     text = "林舟推开门，走进雨里。林舟转念一想，决定先去码头，暂不去仓库。“别去仓库！”老板娘在身后喊。"
     assert words.on_the_way(text, "仓库") == "林舟推开门，走进雨里。“别去仓库！”老板娘在身后喊。"
+    # The next thing they see is the shed, so it is the shed they walk to, whatever they had in mind before.
+    assert words.on_the_way("三人朝码头走去。“去码头！”江宁喊。", "仓库", ["码头", "仓库"]) == "三人朝仓库走去。“去码头！”江宁喊。"
 
 
 # --- what the built-in stories let people say ----------------------------------------------------------------------------

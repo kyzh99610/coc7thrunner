@@ -13,7 +13,7 @@ from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, m
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.own_ideas import things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, lets_slip, offer, offers_to_all, plain_facts, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
+from coc_runner.application.what_stands import Somebody, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, turned_to, whoever_it_was
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -284,7 +284,7 @@ def asks_somebody(table: Table, text: str) -> str:
     """Whom a question is for, or whoever is being talked round: somebody by name, or “the people in the inn”."""
     if lays_hands_on(text) or not speaks_up(text):
         return ""
-    here, to = [one for one in table.adventure.people if _is_here(table, one)], addressed(text)
+    here, to = [one for one in table.adventure.people if _is_here(table, one)], turned_to(text, [one.name for one in table.adventure.people])
     if to and (mine := next((one.name for one in here if one.name.split("·")[0] in to), "")):
         return mine
     if to and (mine := next((one.name for one in here if re.match(f"{re.escape(to)}(?!的)", one.about)), "") or next((
@@ -345,7 +345,7 @@ def cast(table: Table) -> list[Somebody]:
 
 def talks_to(table: Table, text: str) -> str:
     """Whom these words are for, even somebody the adventure has no entry for. Nobody else answers them."""
-    return asks_somebody(table, text) or (addressed(text) if speaks_up(text) and not mate_asked(text, [hero.name for hero in table.heroes], "") else "")
+    return asks_somebody(table, text) or (turned_to(text, [one.name for one in table.adventure.people]) if speaks_up(text) and not mate_asked(text, [hero.name for hero in table.heroes], "") else "")
 
 
 def here(table: Table) -> list[str]:

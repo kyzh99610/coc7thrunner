@@ -9,6 +9,7 @@ import re
 
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.what_stands import mate_asked
+from coc_runner.domain.belongings import part_of_the_house
 
 NOT_CLEAR = "上一次没说清楚要做什么。盯住眼前一样具体的东西，或者一个人。"
 DONE_BEFORE = "这件事已经做过了，再做也是一样。换一件别的事。"
@@ -29,6 +30,7 @@ NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
 
 # Better said twice than a stock phrase: with these the second idea is good enough.
 NOT_ON_ANYBODY = "别再挨个看谁身上有没有{}了，已经有人看过，没有。做一件别的事。"
+BUILT_IN = "{}是装死在这里的，拿不到手里，也抡不起来。要动它就在原地动，不然换一件事做。"
 AGAINST_HIMSELF = "only_you_know 里写着你不能让“{}”这件事成，怎么自己动手去办？换一件：拦住别人，或者抢先办你自己的事。"
 _NO_GREAT_HARM = tuple(line.partition("{}")[2] or line for line in (LETS_IT_PASS, NOT_THERE, ASKED_BEFORE, NOTHING_MORE, PUT_IT_AWAY, IN_VAIN, ONLY_GRABS))
 
@@ -176,6 +178,8 @@ def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str],
         return AGAINST_HIMSELF.format(against)
     if mark:
         return NOT_ON_ANYBODY.format(mark)
+    if fixed := part_of_the_house(text):
+        return BUILT_IN.format(fixed)
     if right_here:
         return RIGHT_HERE.format(right_here)
     if not_there:

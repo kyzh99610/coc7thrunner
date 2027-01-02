@@ -150,6 +150,18 @@ def addressed(text: str) -> str:
     return before[1] if before and not re.search("[边口前旁后里上下门窗桌墙炉]$", before[1]) and not _NO_NAME.match(before[1]) else ""
 
 
+_LIKE_A_PERSON = re.compile(f"{TRADE.pattern}|[人客头孩婆嫂婶娘爷奶叔伯舅哥姐弟妹们手兵员工徒]$|先生|小姐|太太|师傅|姑娘|小伙|[老小阿][一-鿿]$|夫(?=[老小阿])|[^，。]长$")  # “更夫老葛”
+_A_QUESTION = re.compile("什么|啥|哪|谁|怎么|怎样|咋|多少|[几吗呢]|为何|是不是|有没有|能不能|会不会|[是认记]不")
+
+
+def turned_to(text: str, known: Iterable[str]) -> str:
+    """“I pat the driver on the shoulder and ask about the load for the city”: nobody is called “the load for the city”."""
+    who, known = addressed(text), list(known)
+    if not who or any(word in who for word in known):
+        return who
+    return "" if _A_QUESTION.search(who) or not _LIKE_A_PERSON.search(who) and any(word in text for word in known) else who
+
+
 def mate_asked(text: str, players: Iterable[str], asker: str) -> str:
     """“I ask Lin: who has the key?” is for whoever plays Lin, not for the Keeper."""
     for name in players:
@@ -161,6 +173,11 @@ def mate_asked(text: str, players: Iterable[str], asker: str) -> str:
     if said and not re.search("(?:问|对|向|跟|朝|冲)", said[1]):
         return next((name for name in players if name != asker and name in said[1]), "")
     return ""
+
+
+def opens_his_mouth(text: str) -> str:
+    """“He does not answer, he only looks at her, his voice shaking: ‘It has grown into it.’” Then he does answer."""
+    return re.sub("(?:没有?|不)(?:答话|说话|回答|吭声|出声|接话|应声|开口|作声|言语)，(?:只是|只)?(?=[^。！？“”]{0,24}[：:]“)", "", text)
 
 
 def left_to_him(text: str, mate: str) -> str:

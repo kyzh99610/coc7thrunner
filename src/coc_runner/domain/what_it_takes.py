@@ -15,10 +15,16 @@ _BY_HAND = tuple(map(re.compile, (
 )))
 
 
+# “I look up the night of the power cut”, “whoever touches the switch”, “I swing the lever of the switch at his legs”: none of that is a hand on the switch.
+_NOT_DONE = re.compile("停电(?:那|的|记录|时|之?前|之?后|夜|过)|闸(?:刀)?杆|谁(?!也|都)|别(?!人)|不[许准能要]")
+_ONLY_LOOKED_AT = re.compile("[看照查翻找问盯][^，]{0,8}(?:闸|开关|停电)")
+
+
 def brings_about(text: str, title: str) -> bool:
     """Whether this deed could be how it came to the thing in the ``title``. Where that is not a thing done by hand, anything could."""
     kinds = [kind for kind in _BY_HAND if kind.search(title)]
-    return not kinds or any(kind.search(clause) and _the_same_thing(clause, title) for clause in re.split("[，。；！？：“”\n]", text) for kind in kinds)
+    return not kinds or any(kind.search(clause) and _the_same_thing(clause, title) and not _NOT_DONE.search(clause)
+                            and not (_ONLY_LOOKED_AT.search(clause) and not re.search("[拉扳拔扯推按砸关剪切断]", clause)) for clause in re.split("[，。；！？：“”\n]", text) for kind in kinds)
 
 
 def _the_same_thing(clause: str, title: str) -> bool:

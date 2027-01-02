@@ -20,7 +20,7 @@ from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, L
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.own_ideas import own_part, same_prop, why_not, will_do
 from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, KEPT_BACK, beside_the_point, dodges, keeps_it_back, lately, no_shrugs, not_twice, says_again, without_old_pictures
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, told_this_round, what_about, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, opens_his_mouth, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -636,7 +636,7 @@ def _news(table: Table, one: Told, results: Mapping[str, str], *, again: bool = 
     if who and not is_crowd(who) and all(each.name != who for each in people):
         people.append(somebody(who, ""))
     players = [hero.name for hero in table.heroes]
-    text = in_his_own_words(_heard(table, one, results, again=again), who, people, players, keep=f"{one.learns}{one.missed or ''}")
+    text = opens_his_mouth(in_his_own_words(_heard(table, one, results, again=again), who, people, players, keep=f"{one.learns}{one.missed or ''}"))
     mate = "" if who else mate_asked(one.does, players, one.name)
     return left_to_him(text, mate) or ("" if one.learns or one.missed else UP_TO_HIM.format(mate)) if mate else text
 

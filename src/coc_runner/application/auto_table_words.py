@@ -16,7 +16,7 @@ from coc_runner.application.npc_voice import plain_text, runs, sentences, voices
 from coc_runner.application.own_ideas import ONLY_GRABS, far_away, things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.who_has_it import beaten, kept, spelt_out, spoken_of as where_they_are
-from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, turned_to, whoever_it_was
 from coc_runner.domain import auto_table
 from coc_runner.domain.belongings import burnt_with_it, only_grabs, out_of_reach_now, taken, undoes, wrests
 from coc_runner.domain.blows import Blow, in_hand, nurses, struck
@@ -821,7 +821,7 @@ def cast(session: SessionState) -> list[Somebody]:
 
 def talks_to(session: SessionState, text: str) -> str:
     """Whom these words are for, even somebody the module has no entry for. Nobody else answers them."""
-    return asks_somebody(session, text) or ("" if not speaks_up(text) or not_here(session, text) or mate_asked(text, names(session).values(), "") else addressed(text))
+    return asks_somebody(session, text) or ("" if not speaks_up(text) or not_here(session, text) or mate_asked(text, names(session).values(), "") else turned_to(text, all_names(session)))
 
 
 def stands(session: SessionState, sources: Sequence[AuthoritativeAction], text: str, who: str = "") -> list[str]:
@@ -967,7 +967,7 @@ def with_all_of_it(seen: str, texts: Sequence[str], after: str) -> tuple[list[st
     if not missing:
         return list(texts), after, False
     kept = without_half_of_it(after, seen)
-    return [text for text in texts if not any(line in text for line in NO_CHANGE)], "\n".join(filter(None, (kept, seen))), True
+    return [left for text in texts if (left := without_half_of_it(text, seen, most=.4)) and not any(line in text for line in NO_CHANGE)], "\n".join(filter(None, (kept, seen))), True
 
 
 def only_his_own_deed(text: str, does: str, name: str) -> bool:
@@ -1210,7 +1210,7 @@ def listener(session: SessionState, text: str) -> str:
     """Whom somebody is speaking to: a person they have met, who is standing right here."""
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
     there = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.active_scene_id == session.current_scene.scene_id]
-    here, to = [npc for npc in there if runtimes[npc.npc_id].known_to_investigators], addressed(text)
+    here, to = [npc for npc in there if runtimes[npc.npc_id].known_to_investigators], turned_to(text, all_names(session))
     if by_name := next((npc.name for everybody in (session.scenario.npcs, there) for npc in there if any(word in to for word in goes_by(npc.name, [one.name for one in everybody]))), ""):
         return by_name  # Even if nobody has pointed him out yet.
     if mate_asked(text, names(session).values(), ""):
@@ -1276,7 +1276,7 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
     """“I ask the constable”, and the constable is down at the harbour. Nobody else plays him meanwhile."""
     here = {npc.npc_id for npc in voices_here(session, session.participants[0].actor_id)}
     told = _unquoted(text)
-    if (to := addressed(text)) and any(npc.npc_id in here and called_by(npc, to) for npc in session.scenario.npcs):
+    if (to := turned_to(text, all_names(session))) and any(npc.npc_id in here and called_by(npc, to) for npc in session.scenario.npcs):
         return None
 
     def sought(npc: ScenarioNPC) -> str:
@@ -1761,9 +1761,20 @@ def takes_it_back(one: Told, text: str) -> bool:
     return bool(one.roll and not one.missed and (_FAILS.search(_unquoted(text)) or talked and _REFUSES.search("".join(re.findall("“[^”]*”", text)))))
 
 
-def on_the_way(text: str, goes_to: str) -> str:
-    """They are going there, and the next thing they see is the place. “He thinks better of it” cannot stand before that."""
+def turns_round(session: SessionState, deeds: Iterable[str], goes_to: str) -> str:
+    """All of them have said that they go back to the office, and the next thing they see is the shed: then somebody has to say why."""
+    ways = {scene.title: scene for scene in auto_table.exits(session)}
+    meant = list(filter(None, (heads_for(session, text, ways) for text in deeds)))
+    if not meant or goes_to in meant:
+        return ""
+    return f"{meant[0]}那边已经看过了，大家转去{goes_to}。" if auto_table.been_in(session, ways[meant[0]]) else f"走到半路，大家改了主意，先去{goes_to}。"
+
+
+def on_the_way(text: str, goes_to: str, others: Iterable[str] = ()) -> str:
+    """They are going there, and the next thing they see is the place. “He thinks better of it” cannot stand before that, and neither can any other place they walk to."""
     here = re.escape(goes_to)
+    if elsewhere := "|".join(re.escape(title) for title in others if title not in goes_to and goes_to not in title):
+        text = re.sub(f"“[^”]*”?|(?<=[往去朝到回了])(?:{elsewhere})", lambda found: found[0] if found[0][0] == "“" else goes_to, text)
     return mended(part for part in sentences(text) if not re.search(f"不(?:去|往|想去)[^，。]{{0,4}}{here}|(?:改变|打消)了?(?:主意|念头)|(?:决定|打算)(?:先|还是)?(?:留|待|[去往](?![^，。]{{0,4}}{here}))", _unquoted(part)))
 
 
@@ -1832,10 +1843,10 @@ def without_slips(text: str) -> str:
     return _WENT_UNSEEN.sub(unseen, _KEPT_QUIET.sub(kept, text))
 
 
-def without_half_of_it(text: str, learns: str) -> str:
+def without_half_of_it(text: str, learns: str, *, most: float = .6) -> str:
     """Before the module's own words follow, what the model has told of them already goes."""
     theirs = runs(learns, size=2)
-    return mended(part for part in sentences(text) if len(own := runs(part, size=2)) < 3 or len(own & theirs) < .6 * len(own)).strip()
+    return mended(part for part in sentences(text) if len(own := runs(part, size=2)) < 3 or len(own & theirs) < (.6 if "“" in part else most) * len(own)).strip()
 
 
 def with_what_they_learn(text: str, learns: str, *, does: str, name: str) -> str:
@@ -1845,6 +1856,10 @@ def with_what_they_learn(text: str, learns: str, *, does: str, name: str) -> str
     theirs = runs(learns, size=2)
     if len(theirs & runs(text, size=2)) >= .6 * len(theirs):
         return text
+    parts = [part for part in sentences(learns) if part.strip()]
+    untold = [len(own := runs(part, size=2)) >= 4 and len(own & runs(text, size=2)) < .5 * len(own) for part in parts]
+    if text and not all(untold) and any(untold) and not re.match("[他她它这那]", parts[untold.index(True)]):
+        return "\n".join((text, "".join(part for part, missing in zip(parts, untold, strict=True) if missing)))  # Half of it has been told well, and is not read out once more.
     kept = without_half_of_it(text, learns)
     by_the_way = "" if has_to_do(f"{does}{text}", learns) else f"就在这时，{name}又留意到一件事。"
     return "\n".join(filter(None, (kept, f"{by_the_way}{learns}")))

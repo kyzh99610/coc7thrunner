@@ -335,6 +335,22 @@ def test_to_the_bar_and_to_the_fortune_teller(app) -> None:
     assert words.heads_for(now, f"我去找{npc.name}问清楚", ways) == way.title and not words.heads_for(now, f"我想问{npc.name}的下落", ways)
 
 
+def test_what_is_asked_is_not_who_is_asked(app) -> None:
+    now = Two(app, module="cold_store_three").now
+    for npc in now.scenario.npcs:
+        now.canonical_state.npc_runtime[npc.npc_id].known_to_investigators = True
+    assert words.talks_to(now, "我拍邱大海肩膀，问省里查啥：“邱大海，省里查啥？”") == "邱大海" == words.talks_to(now, "我盯着何秀珍，问邱大海谁让他来的：“说。”")
+    assert words.talks_to(now, "我问看门的老头：“谁来过？”") == "看门的老头"
+
+
+def test_who_sets_out_for_one_place_and_arrives_at_another_hears_why(app) -> None:
+    table = Two(app, module="three_minute_tide")
+    now = table.now
+    first, other, *_ = auto_table.exits(now)
+    assert words.turns_round(now, [f"我去{first.title}。"], first.title) == "" and words.turns_round(now, ["我看看四周。"], other.title) == ""
+    assert words.turns_round(now, [f"我去{first.title}。"], other.title) == f"走到半路，大家改了主意，先去{other.title}。"
+
+
 def test_what_they_said_is_no_answer_with_the_pronouns_turned_round() -> None:
     said = "我说我是她哥哥的同事，让他把信件给我看"
     assert words.fresh("林舟说自己是她哥哥的同事，让他把信件给自己看。门房摇摇头。", does=said) == "门房摇摇头。"

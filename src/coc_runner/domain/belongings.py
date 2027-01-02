@@ -138,6 +138,15 @@ def out_of_reach_now(text: str, me: str, kept: Iterable[Kept], others: Iterable[
     return there
 
 
+_TAKES_UP = re.compile("(?:抢[过走]?|夺[过走]?|抄起|抓起|拿起|举起|抡起|拎起|操起|拿走|拽过|揣[着起]?|手里的?|手中的?)(?:了|着)?[^，。；手]{0,6}?(电闸|闸刀|闸|开关|阀门|炉子|炉灶|灶台|压缩机|锅炉|地磅)(?![的上里旁边箱盒房钩把])")
+
+
+def part_of_the_house(text: str) -> str:
+    """“I snatch the switch from him and swing it at the hook”: the switch is on the wall and stays there."""
+    found = _TAKES_UP.search(_SPOKEN.sub("", text))
+    return found[1] if found else ""
+
+
 _GRABS = re.compile("抢|夺|拽(?:过|走|下|出)|扯(?:过|走|下|出)")
 
 

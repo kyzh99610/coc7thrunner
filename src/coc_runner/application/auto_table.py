@@ -37,7 +37,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, told_this_round, what_about, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, opens_his_mouth, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.application.table_wounds import bandage, draw_blood, see_to, strike, to_see_to, what_came_of_it, wounds
 from coc_runner.domain import auto_table
@@ -792,7 +792,7 @@ class AutoTableService:
             found = {one.name: words.nobody_speaks_for([name for name in players if name != one.name], cast, words.in_nobodys_mouth(cast, words.fresh(
                 words.told_by_keeper(words.without_undoing(words.by_their_names(session, words.whole(answer.results.get(one.name, ""))), ruling.decision if again else ""), one.name, cast), does=one.action.text, before=[] if again else heard[one.name], learns=one.learns, theirs=theirs), one.name, learns=one.learns))
                      for one in told} if answer else {}
-            own = {one.name: words.headless(in_his_own_words(text, meant[one.name], people, players, keep=one.learns)) for one in told if (text := found.get(one.name)) is not None}
+            own = {one.name: opens_his_mouth(words.headless(in_his_own_words(text, meant[one.name], people, players, keep=one.learns))) for one in told if (text := found.get(one.name)) is not None}
             out_of_turn.clear()
             out_of_turn.update(name for name, text in own.items() if found[name] and not text)
             clues = {one.name: one.learns for one in told}
@@ -868,6 +868,7 @@ class AutoTableService:
             return words.only_who_is_here(session, words.withhold(session, audience, words.nothing_handed_over(text, has=has), allowed=allowed), allowed=facts, goes_to=ruling.goes_to, comes=ruling.enters, deeds=done)
         denied = [source.text for source in sources if called[source.actor_id] in ruling.claims]
         gone = {one.name: words.missing_here(session, one.action.text, ruling.goes_to) for one in told}
+        elsewhere = [scene.title for scene in auto_table.exits(session) if scene.title != ruling.goes_to]
         everybody, painted = [*players, *words.all_names(session)], lately(before)
 
         def kept(one: words.Told) -> str:
@@ -875,7 +876,7 @@ class AutoTableService:
             text = text if any(one.blow for one in told) else words.without_old_wounds(session, text)
             text = text if ruling.goes_to else words.stays_in_the_room(text, one.action.text, one.name, cast)
             text = "" if text and words.only_his_own_deed(text, one.action.text, one.name) else text
-            text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to) if ruling.goes_to else words.stays_put(session, words.nobody_is_missing(session, text))
+            text = words.on_the_way(words.meets_them(session, text, ruling.goes_to), ruling.goes_to, elsewhere) if ruling.goes_to else words.stays_put(session, words.nobody_is_missing(session, text))
             text = without_old_pictures(words.not_so(denied, text), used=painted, names=everybody, does=one.action.text, keep="".join([one.learns, *says.get(one.name, [])]), told=heard[one.name])
             # Somebody else has answered in his name, or nobody says that he is not there.
             return "" if who and not one.learns and "不在" not in text or evasive({one.name: text}) else text
@@ -908,7 +909,8 @@ class AutoTableService:
             after = without_bystanders(after, people, players)
         if after and self._clashes(llm, session, sources, after, "".join(one.action.text for one in told)):
             after = ""
-        after = "\n".join(filter(None, [after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
+        turned = words.turns_round(session, [one.action.text for one in told], ruling.goes_to) if ruling.goes_to else ""
+        after = "\n".join(filter(None, [turned, words.on_the_way(after, ruling.goes_to, elsewhere) if turned else after, words.no_way_yet(ruling.stays, "".join([after, *said.values()]))]))
         self._publish(session, sources, ruling, told=said, after=after, finds=finds, walking=walking)
         for one in told:
             if one.caught:
