@@ -11,7 +11,7 @@ from typing import Any
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences
 
-_ASIDE = re.compile("什么|怎么|怎样|为什么|哪[里儿个些]?|谁|多少|几[个年次天]|有没有|是不是|能不能|知不知道|知道|听说|最近|平时|这里|那里|这儿|这个|那个|你们?|您|我们?|他们?|她们?|问|说|告诉|打听|接着|又|再|一遍|先生|小姐|太太|博士|警探")
+_ASIDE = re.compile("什么|怎么|怎样|为什么|哪[里儿个些]?|谁|多少|几[个年次天]|有没有|是不是|能不能|知不知道|知道|听说|最近|平时|刚才|到底|究竟|来着|这里|那里|这儿|这个|那个|你们?|您|我们?|他们?|她们?|问|说|告诉|打听|接着|又|再|一遍|先生|小姐|太太|博士|警探")
 _SHUTS = re.compile("躲闪|闪[烁躲避]|回避|避而不答|避开|(?:没有?|不|未)(?:再|马上|立刻|直接|做)?(?:回答|回应|作答|应声|应答|搭理|搭话|理睬|接话|接茬|开口|理会|多说|多言|多谈|多做解释|解释)|不[愿肯](?:再)?(?:多)?(?:说|谈|言|透露|回答|开口)?|沉默|一言不发|咽了回去|欲言又止|含糊|支吾|岔开|闭口|闭上嘴|移开|别开|摇头不语|语塞|答不(?:出|上来)|说不出(?:话|个所以然)|没(?:有)?再提|不再理")
 _SAYS_LITTLE = re.compile("不该问|别(?:再)?(?:问|打听|盯|看|碰|管|提)|不(?:能|便|方便|好)(?:多|告诉|说|透露)|无可奉告|以后(?:就|会)知道|知道(?:太多|了)?(?:对你)?(?:没好处|不好)|不知道为好|重要的是|只是代号|说来话长|什么都(?:没|不)|与你们?无关|不关你|一言难尽|有些(?:事|东西|话)|小心|当心|嘘|安静|让人害怕|(?:很|挺|非常)安全|一切都?好")
 
@@ -37,9 +37,11 @@ def same_matter(asked: str, earlier: str, names: Iterable[str] = ()) -> bool:
     if _HIMSELF.search(asked) and _HIMSELF.search(earlier) and "：" in asked and "：" in earlier and _put_to(asked, names) != _put_to(earlier, names):
         return False
     asked, earlier = (text.partition("：")[2] or text for text in (asked, earlier))
+    of_him = any(part in asked and part in earlier for name in names for part in name.split("·") if len(part) > 1)
     for name in sorted(names, key=len, reverse=True):
         asked = asked.replace(name, "，")
-    return len(mine := _about(asked)) >= 2 and len(mine & _about(earlier)) >= max(2, .4 * len(mine))
+    mine, theirs = _about(asked), _about(earlier)
+    return bool(of_him and mine and mine <= theirs) or len(mine) >= 2 and len(mine & theirs) >= max(2, .4 * len(mine))
 
 
 def answers_to(asked: str, log: Iterable[tuple[str, str, bool]], names: Iterable[str] = ()) -> set[str]:
@@ -86,14 +88,24 @@ def fitting(lines: Sequence[str], asked: str, *, told: Sequence[str] = (), most:
     """What somebody has to say that comes closest to the question, without what they have said before."""
     wanted = _about(asked)
     left = [line for line in lines if not told_already(line, told)]
-    return sorted(left, key=lambda line: -len(wanted & _about(line)))[:most]
+    return sorted(left, key=lambda line: -len(wanted & _about(line)) - _dates(asked, line))[:most]
+
+
+_WHEN = re.compile("什么时候|何时|哪一?天|几点|几时|多久")
+_DEEDS = frozenset("到来走去关开锁散停见丢死坏换修送卸搬")
+
+
+def _dates(asked: str, line: str) -> int:
+    """“When did you get here?” is answered by “I came this morning”, though the two have not one word in common."""
+    wanted = _WHEN.sub("", asked.partition("：")[2] or asked)
+    return int(bool(_WHEN.search(asked) and _A_TIME.search(line) and _DEEDS & set(wanted) & set(line) and ("我" not in line or _HIMSELF.search(wanted))))
 
 
 def has_to_do(asked: str, *texts: str, but: Iterable[str] = ()) -> int:
     """How much a question has in common with something, apart from the name of whoever is asked."""
     for name in but:
         asked = asked.replace(name, "，")
-    return len(_about(asked) & _about("，".join(texts)))
+    return len(_about(asked) & _about("，".join(texts))) + max((_dates(asked, text) for text in texts), default=0)
 
 
 def offer(lines: Sequence[str], asked: str, name: str) -> dict[str, Any]:

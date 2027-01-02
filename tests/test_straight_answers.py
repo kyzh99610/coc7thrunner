@@ -146,7 +146,7 @@ def test_somebody_who_only_dodges_is_asked_again_and_then_the_module_answers(app
     assert "煤是夜里送的" in people["秦老板"]["can_say"][0]
     assert any("躲闪" in line for _, context in model.asked for line in context.get("reminders", []))
     again = say("我再问秦老板：煤是什么时候送来的？").timeline[-1].text
-    assert again.startswith("秦老板") and "煤是夜里送的" not in again, "nobody gives the same answer word for word twice"
+    assert again == "秦老板说：“还是那句话：煤是夜里送的，走后院，这几天雨大，送得比平时晚。”" == say("我还是问秦老板：煤是什么时候送来的？").timeline[-1].text
 
 
 def test_a_good_roll_on_somebody_is_never_worth_nothing(app) -> None:  # noqa: F811

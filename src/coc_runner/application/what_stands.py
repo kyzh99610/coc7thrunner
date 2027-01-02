@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from coc_runner.application.npc_voice import runs, sentences
-from coc_runner.application.straight_answers import _about, has_to_do, plain_facts
+from coc_runner.application.straight_answers import _about, dodges, has_to_do, plain_facts
 
 _TRADE = re.compile("[院校馆社所局镇村族船队警店会]长|警[察官探员]|巡[查警]|老板娘?|店主|店员|掌柜|伙计|医生|大夫|护士|神父|牧师|修女|管家|司机|保镖|护卫|侦探|记者|秘书|助手|经理|园丁|厨[师子]|护工|保安|灵媒|房东|服务员|侍者|酒保|教授|老师|守卫|门卫|商人|铁匠|渔夫|猎人|向导")
 _STRANGER = re.compile(f"(?:一[个位名]|那[个位名]?|这[个位名]?|旁边的?|另一[个位名])*[^，。“”]{{0,8}}?(?:{_TRADE.pattern}|[客工村]人|[房旅酒乘]客|男人|女人|老人|孩子|小伙子?|姑娘|邻居|街坊|学生|水手)")
@@ -93,6 +93,8 @@ def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Seq
     ``keep``: what has to be said, whoever says it."""
     if "“" not in text or all(one.name != who for one in cast):
         return text
+    if _NOBODY_YET.match(text) and next(speeches(text, cast, players)).who in {"", who}:
+        text = f"{next(each.called for each in cast if each.name == who)[0]}{'说：' if text.startswith('“') else ''}{text}"  # “Without looking up: ‘Seven years.’” Who was it?
     kept: list[str] = []
     dropped, answered, needed = False, False, runs(keep, size=2)
     for one in speeches(text, cast, players):
@@ -113,6 +115,9 @@ def without_bystanders(text: str, cast: Sequence[Somebody], players: Sequence[st
     """Somebody has been asked and has answered. That nobody else has to add anything ends the round."""
     fine = {"", *players, *but}
     return "".join(one.sentence for one in speeches(text, cast, players) if not one.words or one.who in fine).strip()
+
+
+_NOBODY_YET = re.compile("“|(?:头也|没[看抬回接有]|瞥|盯着|抬[起头眼]|摇了?摇?头|点了?点?头|笑了|叹了|皱|低[着下]头|指了?指|想了|放下|愣了|耸|摆了?摆|压低|望着|擦着|哼了|冷冷|把)")
 
 
 _ADDRESSED = re.compile("(?:问|请教|告诉|打听|喊住?|劝|骗|求|对|向|跟|和)(?:了|着|一下|一?声)?(?:那个|这个|那位|这位)?([^，。：:“”「」？?！!、；\\s]{1,14}?)(?:说道?|道|问道?|喊道?|搭话|搭腔|打招呼|开口)?[，：:“「]|[给递](?:了|到)?([^，。：:“”「」？?！!、；\\s]{2,14}?)(?:看|瞧|过目)(?:看|一眼|一看)?[，：:“「]")
@@ -152,6 +157,11 @@ def statements(told: Iterable[str], cast: Sequence[Somebody], players: Sequence[
             made.pop(line, None)
             made[line] = one.who
     return [(who, line) for line, who in made.items()]
+
+
+def whoever_it_was(said: Iterable[tuple[str, str]], asked: str) -> list[tuple[str, str]]:
+    """Only what has been spoken. An answer without a name in front of it is the answer of the one who was asked."""
+    return [(who or asked, line if who else line.replace("有人说：", f"{asked}说：", 1)) for who, line in said if who or asked and line.startswith("有人说：")]
 
 
 def bearing_on(text: str, said: Sequence[tuple[str, str]], *, who: str = "", cast: Sequence[Somebody] = (), most: int = 5) -> list[str]:
@@ -217,7 +227,7 @@ def told_this_round(told: Sequence[tuple[str, str]], name: str, cast: Sequence[S
 
 def worth_checking(text: str) -> bool:
     """Something somebody says, or a figure, a day, an absence. “He pushes the door open” is no claim."""
-    return bool(re.search("“[^”]{5,}", text) or _SAYS_SOMETHING.search(text))
+    return bool(re.search("[“「][^”」]{5,}", text) or _SAYS_SOMETHING.search(text))
 
 
 def could_clash(new: str, stands: Iterable[str]) -> list[str]:
@@ -230,10 +240,38 @@ def insists(line: str, who: str, asked: str, heard: Iterable[str] = ()) -> str:
     """Twice the model had him say something else. Then he says what he has said before, or what the module gives him to say, if it is about this.
 
     ``heard``: everything told so far. “As I said” is for somebody who has said it."""
-    found = re.match("([^「]{1,14})说：「(.+)」$", line)
+    found = re.match("([^「]{1,14})说：「(?:还是那句话：)*(.+)」$", line)
     if not found or not who or who != found[1] or not has_to_do(asked, found[2], but=(who,)):
         return ""
     return f"{who}说：“{'还是那句话：' if any(found[2][:12] in text.replace('「', '“') for text in heard) else ''}{found[2]}”"
+
+
+def as_he_told_it(before: Sequence[tuple[str, str]], who: str, heard: Iterable[str]) -> str:
+    """Asked the same thing once more, and the model has nothing for it: then he says what he said the first time. Not “I cannot tell”."""
+    line = next((line for name, line in reversed(before) if name == who and not dodges(line)), "")
+    return insists(line, who, line, heard) if line and who else ""
+
+
+_SO_MANY = re.compile("([零一两二三四五六七八九十百千\\d]+) ?(个?[年天月]|个?晚上?|夜|点|[个位人口]|岁|次|枚|块|里|条|只|间|层|件)")
+_WEEKDAY = re.compile("(?:礼拜|星期|周)([一二三四五六日天])")
+
+
+def _counted(text: str) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {"礼拜": set(_WEEKDAY.findall(text))}
+    for many, unit in _SO_MANY.findall(text):
+        found.setdefault({"晚": "夜", "晚上": "夜", "位": "人", "口": "人"}.get(unit.removeprefix("个") or unit, unit.removeprefix("个") or unit), set()).add(many.replace("两", "二"))
+    return found
+
+
+def another_figure(new: str, does: str, stands: Iterable[str]) -> str:
+    """The first line that gives another number for what may well be the same thing. A small model that is shown nine lines at once reads over it."""
+    mine, asked = _counted(new), does.partition("：")[2] or does
+    said = runs(_SO_MANY.sub("，", f"{asked}，{new}"), size=2)
+    for line in stands:
+        theirs = _counted(line)
+        if any(theirs.get(unit) and many and not theirs[unit] & many for unit, many in mine.items()) and said & runs(_SO_MANY.sub("，", re.sub("^[^「]{1,12}说：", "", line)), size=2):
+            return line
+    return ""
 
 
 _BOTH, _ONE = "都能是真的", "只能有一个是真的"
@@ -253,12 +291,13 @@ def clash(ask: Callable[[str, dict[str, Any], dict[str, Any], type[BaseModel]], 
     lines = {str(at): line for at, line in enumerate([*([f"现在就在这里的人：{'、'.join(here)}。"] if here else []), *stands], 1)}
     new = new.replace("“", "「").replace("”", "」")
     found = ask("steady", {"stands": lines, "does": does, "new": new}, _asked_for(clash=[NOTHING, *lines]), Steady)
-    if not found or found.clash not in lines:
+    before = lines.get(found.clash, "") if found else ""
+    if not (before := before or another_figure(new, does, stands)):
         return ""
-    pair = ask("steady_pair", {"before": lines[found.clash], "does": does, "now": new}, _asked_for(about=[], before_says=[], now_says=[], verdict=[_BOTH, _ONE]), SideBySide)
+    pair = ask("steady_pair", {"before": before, "does": does, "now": new}, _asked_for(about=[], before_says=[], now_says=[], verdict=[_BOTH, _ONE]), SideBySide)
     if not pair or pair.verdict != _ONE or pair.about == NOTHING or _SILENT.search(pair.before_says) or _SILENT.search(pair.now_says):
         return ""
-    return "" if _alike(pair.before_says, pair.now_says) else lines[found.clash]
+    return "" if _alike(pair.before_says, pair.now_says) else before
 
 
 def _alike(one: str, other: str) -> bool:

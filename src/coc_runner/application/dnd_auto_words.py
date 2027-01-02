@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, lets_slip, offer, offers_to_all, plain_facts, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements, whoever_it_was
 from coc_runner.dnd.bestiary import BESTIARY
 from coc_runner.dnd.core import check_name
 from coc_runner.dnd.models import Adventure, Deed, Entry, Hero, Person, Result, Reward, Scene, SceneCheck, Sitting, Table
@@ -369,7 +369,7 @@ def answered_before(table: Table, heard_by: Sequence[str], asked: str) -> list[t
     """(who, the words): what these heroes were told when this very question was asked before, in whatever words it was answered."""
     then = same_answers(table, asked)
     told = [one.text for at, one in enumerate(table.log) if str(at) in then and one.kind == "say" and (one.only is None or set(heard_by) <= set(one.only))]
-    return [(who, line) for who, line in statements(told, cast(table), [hero.name for hero in table.heroes]) if who]
+    return whoever_it_was(statements(told, cast(table), [hero.name for hero in table.heroes]), asks_somebody(table, asked))
 
 
 def _on_record(table: Table, heard_by: Sequence[str], asked: Iterable[str]) -> dict[str, list[str]]:

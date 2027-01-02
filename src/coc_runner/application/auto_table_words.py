@@ -14,9 +14,9 @@ from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
-from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements
+from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, bearing_on, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
-from coc_runner.domain.campaign_settings import CampaignEra
+from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
@@ -190,6 +190,14 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
     return found
 
 
+def era_of(session: SessionState) -> str:
+    """When the story takes place. Left to itself, a model has somebody in 1985 say that he has been here since ninety-eight."""
+    if session.campaign_settings:
+        return CAMPAIGN_ERA_LABELS[session.campaign_settings.era]
+    found = re.search(r"(?<!\d)(1[5-9]\d\d|20\d\d) ?年", "".join([session.scenario.hook, *(scene.summary for scene in session.scenario.scenes)]))
+    return f"{found[1]} 年" if found else CAMPAIGN_ERA_LABELS[CampaignEra.NINETEEN_EIGHTIES]
+
+
 _NOT_YET = re.compile("智能手机|手机|(?<![细轻])微信|发短信|互联网|上网(?=[查搜找])|(?<![渔蛛丝铁])网上(?=[查搜])|搜索引擎|二维码|扫码|无人机|自拍|GPS")
 
 
@@ -313,6 +321,7 @@ def player_context(
     texts = {clue.clue_id: clue.text for clue in first.scenario.clues}
     context = {
         "you_play": playing,
+        "era": era_of(session),
         "place": {"name": here.title, "looks_like": cut(here.summary, 300)},
         "people_here": [{"name": npc.name, "role": npc.role or "", **({"state": "已经不在了"} if npc.name in gone else {})} for npc in people],
         "can_go_to": [{"name": scene.title, "been_there": scene.scene_id in been} for scene in exits],
@@ -572,7 +581,7 @@ def answered_before(session: SessionState, sources: Sequence[AuthoritativeAction
     then = answers_to(asked, [(event.event_id, event.text, event.actor_type == ActorType.INVESTIGATOR) for event in session.timeline if event.event_id not in now], all_names(session))
     told = [event.text for event in session.timeline if event.event_id in then and event.actor_type == ActorType.KEEPER
             and all(event.visibility_scope == "public" or source.actor_id in event.visible_to for source in sources)]
-    return [(who, line) for who, line in statements(told, cast(session), list(names(session).values())) if who]
+    return whoever_it_was(statements(told, cast(session), list(names(session).values())), asks_somebody(session, asked))
 
 
 def _on_record(session: SessionState, sources: Sequence[AuthoritativeAction]) -> dict[str, list[str]]:
@@ -645,6 +654,7 @@ def ruling_context(
     own = {source.actor_id: scores(session, source.actor_id) for source in sources}
     says = offers_to_all((name, offer(can_say(session, source.text, name), source.text, name)) for source in sources if (name := asks_somebody(session, source.text)))
     context = {
+        "era": era_of(session),
         "place": _scene(session, sources[0].actor_id),
         "people_here": [_person(session, npc, says.get(npc.name, {})) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in says)[:4]], **({"spoken_of": found} if (found := mentioned(session, *(source.text for source in sources))) else {}),
         "can_be_found": [{"title": title, "text": cut(clue.text, 200), "other_ways": clue.alternate_paths[:3]}
@@ -684,6 +694,7 @@ def telling_context(
     hears = {one.name: name for one in told if (name := asks_somebody(session, one.action.text))}
     says = offers_to_all((name, offer(can_say(session, one.action.text, name), one.action.text, name)) for one in told if (name := hears.get(one.name)) and not one.missed)
     context = {
+        "era": era_of(session),
         "place": _scene(session, sources[0].actor_id),
         "people_here": [_person(session, npc, says.get(npc.name, {})) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in hears.values())[:4]], **({"spoken_of": found} if (found := mentioned(session, *(source.text for source in sources))) else {}),
         "known": [clue.title for clue in _known(session, sources)][-8:],

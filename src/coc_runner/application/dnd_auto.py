@@ -19,7 +19,7 @@ from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRul
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, beside_the_point, dodges, lately, no_shrugs, not_twice, says_again, without_old_pictures
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.dnd import tactics
 from coc_runner.dnd.cards import ready_made
 from coc_runner.dnd.core import check_name
@@ -398,6 +398,7 @@ class DndAutoService:
             insisted = {name: text for name, text in insisted.items() if name not in odd} | {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name], [each.text for each in table.log]))}
             fine = {name: again.results[name] for name, text in better.items() if again and text and name not in {*still, *evasive(better)}}
             answer = DndTelling(results={**{name: text for name, text in answer.results.items() if name not in odd}, **fine}, after=answer.after)
+        insisted = {one.name: line for one in told if (who := asked[one.name]) and (line := as_he_told_it(words.answered_before(table, [deed.hero_id for deed in batch], one.does), who, [each.text for each in table.log]))} | insisted
         if answer and answer.after and self._clashes(llm, table, batch, answer.after, "".join(asked_for.values())):
             answer = DndTelling(results=answer.results, after="")
         if not still_on():

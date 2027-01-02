@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words as dnd_words
-from coc_runner.application.straight_answers import answers_to, beside_the_point, lets_slip, not_twice, offers_to_all, same_matter, says_again
+from coc_runner.application.straight_answers import answers_to, beside_the_point, fitting, has_to_do, lets_slip, not_twice, offers_to_all, same_matter, says_again
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, somebody, speeches, statements, told_this_round, what_about, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, another_figure, as_he_told_it, as_the_story_goes, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, somebody, speeches, statements, told_this_round, what_about, whoever_it_was, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
@@ -297,6 +297,70 @@ def test_a_secret_told_in_other_words_is_still_a_secret() -> None:
     assert lets_slip("莫琳说：“那筐针线里藏着只木鞋，是你捡到的。”", secret, ["老渡口的木鞋"])
     assert not lets_slip("莫琳说：“那筐针线里藏着只木鞋，是你捡到的。”", secret, ["托比从筐底摸出他捡到的木鞋，原来藏在那儿。"]), "they know it by now"
     assert not lets_slip("托比说：“我这筐里有针线、纽扣和两瓶蜂蜜。”", secret, []) and not lets_slip("一只木鞋漂在水上。", secret, [])
+
+
+def test_an_answer_without_a_name_belongs_to_whoever_was_asked() -> None:
+    assert in_his_own_words("没看林舟，只盯着墙角：“七年。怎么，嫌我老？”", "张嫂", _PEOPLE, ["林舟"]) == "张嫂没看林舟，只盯着墙角：“七年。怎么，嫌我老？”"
+    assert in_his_own_words("“七年。”", "张嫂", _PEOPLE) == "张嫂说：“七年。”" and in_his_own_words("张嫂头也没抬：“七年。”", "张嫂", _PEOPLE) == "张嫂头也没抬：“七年。”"
+    assert whoever_it_was([("", "有人说：「七年。怎么，嫌我老？」"), ("", "灯灭了一盏。"), ("秦老板", "秦老板说：「三年。」")], "张嫂") == [("张嫂", "张嫂说：「七年。怎么，嫌我老？」"), ("秦老板", "秦老板说：「三年。」")]
+
+
+def test_when_is_answered_by_a_line_with_a_day_in_it() -> None:
+    lines = ["我要去对岸修桥，工钱是十五枚银币。", "石头用的是北山的，结实。", "我今天早上才到，走了一天一夜。"]
+    assert fitting(lines, "我问石匠：你是什么时候来到这儿的？")[0] == lines[2] and has_to_do("我问石匠：你是什么时候到的？", lines[2])
+    assert not has_to_do("我问石匠：货郎是什么时候到的？", lines[2]) and not has_to_do("我问石匠：你是什么时候到的？", lines[0])
+
+
+def test_the_keeper_knows_which_decade_it_is(app) -> None:  # noqa: F811
+    say, model, _, _ = _keeper(app, ["秦老板说：“我在这儿干了八年。”"])
+    now = say("我问秦老板：你在这儿干了几年？")
+    assert "1980 年代" in {context.get("era") for _, context in model.asked}
+    assert words.era_of(now.model_copy(update={"scenario": now.scenario.model_copy(update={"hook": "1923 年的冬天，邮局停了电。"})})) == ("1923 年" if now.campaign_settings is None else "1980 年代")
+
+
+def test_what_he_has_told_once_he_can_tell_again(app) -> None:  # noqa: F811
+    """Three times the model has nothing: “I cannot tell” would be wrong, for he has told."""
+    say, model, _, _ = _keeper(app, ["秦老板说：“我在这儿干了八年，从没换过地方。”", "秦老板往火里添了一块煤，没接话。"])
+    assert "八年" in say("我问秦老板：你在这儿干了几年？").timeline[-1].text
+    told = say("我再问秦老板：你刚才说在这儿干了几年？").timeline[-1].text
+    assert told.startswith("秦老板说：“还是那句话：") and "八年" in told
+
+
+def test_the_inn_remembers_as_well(tables) -> None:  # noqa: F811
+    auto, table_id, hero = _inn(tables)
+    lines = iter(["贝尔纳说：“霍克跟了我四年了，从南边一路走过来的。”"])
+    model = StandIn(2, says=lambda key, context: "" if key == "after" else _SIDES.get(key) or next(lines, "贝尔纳把木箱抱紧了些，没接话。"), picks=lambda key, choices: {"finds": "", "roll": "不用掷", "goes_to": "", "clash": NOTHING}.get(key, choices[-1]))
+    assert "四年" in _asks(tables, auto, table_id, hero, "我问贝尔纳：霍克跟了你几年了？", model).log[-1].text
+    assert "还是那句话：霍克跟了我四年" in _asks(tables, auto, table_id, hero, "我再问贝尔纳：你刚才说霍克跟了你几年？", model).log[-1].text
+
+
+def test_a_short_question_about_somebody_is_known_again() -> None:
+    names = ["秦老板", "张嫂", "伙计"]
+    assert same_matter("我再问秦老板：你刚才说伙计跟了你几年？", "我问秦老板：伙计跟了你几年了？", names) and same_matter("我问张嫂：伙计到底跟了他几年？", "我问秦老板：伙计跟了你几年了？", names)
+    assert not same_matter("我问秦老板：伙计昨晚在哪儿？", "我问秦老板：伙计昨晚喝酒了吗？", names) and not same_matter("我问秦老板：张嫂跟了你几年？", "我问秦老板：伙计跟了你几年了？", names)
+
+
+def test_only_what_he_said_himself_is_said_again() -> None:
+    before = [("秦老板", "秦老板说：「八年了。」"), ("张嫂", "张嫂说：「这个我不知道。」")]
+    assert as_he_told_it(before, "秦老板", ["秦老板说：“八年了。”"]) == "秦老板说：“还是那句话：八年了。”"
+    assert as_he_told_it(before, "张嫂", []) == "" == as_he_told_it(before, "", []) == as_he_told_it([], "秦老板", [])
+
+
+@pytest.mark.parametrize(("line", "found"), [
+    ("张嫂说：「信都是礼拜三到的，没有寄信人。」", True), ("张嫂说：「信都是礼拜一到的，没有寄信人。」", False), ("后院有三只鸡。", False), ("张嫂说：「谁知道信是谁寄的。」", False)])
+def test_another_day_for_the_same_letters_is_noticed(line: str, found: bool) -> None:
+    assert bool(another_figure("秦老板说：“礼拜一到，当场就分。”", "我问秦老板：信都是礼拜几到的？", ["煤在后院。", line])) is found
+
+
+def test_a_checker_that_sees_nothing_is_asked_about_the_two_numbers() -> None:
+    asked: list[str] = []
+
+    def ask(key: str, context: dict[str, Any], schema: dict[str, Any], shape: Any) -> Any:
+        asked.append(key)
+        return Steady(clash=NOTHING) if key == "steady" else SideBySide(about="信哪天到", before_says="礼拜三", now_says="礼拜一", verdict="只能有一个是真的")
+    line = "张嫂说：「信都是礼拜三到的，没有寄信人。」"
+    assert clash(ask, "秦老板说：「礼拜一到，当场就分。」", "我问秦老板：信都是礼拜几到的？", ["煤在后院。", line]) == line and asked == ["steady", "steady_pair"]
+    assert clash(ask, "秦老板说：「信是邮差送来的，走前门。」", "我问秦老板：信是谁送来的？", [line]) == "" and asked[2:] == ["steady"]
 
 
 def test_as_i_said_is_for_somebody_who_has_said_it() -> None:

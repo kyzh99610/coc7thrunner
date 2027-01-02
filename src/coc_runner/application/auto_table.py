@@ -35,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -751,6 +751,7 @@ class AutoTableService:
             still = unsteady(better)
             insisted = {name: text for name, text in insisted.items() if name not in odd} | {name: line for name in still if (line := insists(still[name], asked[name], asked_for[name], [event.text for event in session.timeline]))}
             texts |= better | dict.fromkeys([*still, *evasive(better)], "")
+        insisted = {one.name: line for one in told if (who := asked[one.name]) and (line := as_he_told_it(words.answered_before(session, sources, one.action.text), who, [event.text for event in session.timeline]))} | insisted
         if not still_on():
             return
         audience = [person.actor_id for person in session.participants] if sources[0].visibility_scope == VisibilityScope.PUBLIC else sources[0].visible_to
