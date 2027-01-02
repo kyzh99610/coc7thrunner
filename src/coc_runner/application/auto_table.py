@@ -35,7 +35,7 @@ from coc_runner.application.scenario_resolution import (
     blocker_label, collect_scenario_resolution_runtime_blockers, scenario_resolution_blocking_prompts,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, without_bystanders
+from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.application.table_talk import say_aside
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import ANY_TEMPER, TEMPERS, AutoTable, give_tempers
@@ -801,7 +801,7 @@ class AutoTableService:
         """What the players have been told that cannot be true if this is. The model is asked, and only if there is something to compare."""
         here = [npc.name for npc in words.voices_here(session, sources[0].actor_id) if npc.name not in words.lost(session)]
         return clash(lambda key, context, schema, shape: self._ask(llm, key, "核对一句话", context, schema, shape, _SURE),
-                     text, does, [*so_far, *in_order_of_weight(words.answered_before(session, sources, does), words.own_lines(session, text, who), who), *words.stands(session, sources, f"{does}{text}", who)], here)
+                     text, does, [*so_far, *in_order_of_weight(words.answered_before(session, sources, does), words.own_lines(session, text, who), who), *words.stands(session, sources, what_about(does, text, who, words.cast(session)), who)], here)
 
     def _publish(
         self, session: SessionState, sources: Sequence[AuthoritativeAction], ruling: Ruling, *, told: Mapping[str, str], after: str,

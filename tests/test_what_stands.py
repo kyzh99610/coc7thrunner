@@ -12,7 +12,7 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, somebody, speeches, statements, told_this_round, without_bystanders, worth_checking,
+    NOTHING, SideBySide, Steady, addressed, as_the_story_goes, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, somebody, speeches, statements, told_this_round, what_about, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _rolls, _saved, _say, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
@@ -282,6 +282,14 @@ def test_nobody_pulls_a_telephone_out_of_his_pocket_in_1985(app) -> None:  # noq
     old, new = (now.model_copy(update={"scenario": now.scenario.model_copy(update={"hook": hook})}) for hook in ("1985 年的冬天，邮局停了电。", "2019 年的冬天，邮局停了电。"))
     assert words.ahead_of_its_time(old, "我掏出手机拍照。") == "手机" and not words.ahead_of_its_time(new, "我掏出手机拍照。") and not words.ahead_of_its_time(old, "我举起照相机拍照。")
     assert words.ahead_of_its_time(old, "我上网查查他。") == "互联网" and not words.ahead_of_its_time(old, "我看看渔网上沾着什么，有没有细微信号。")
+
+
+def test_the_key_is_looked_up_and_not_everybody_who_is_mentioned() -> None:
+    told = ["富商罗伯特正焦急地等着你们。", "罗伯特的女儿在门口等候。", "罗伯特先走一步，去料理后事。", "张嫂说：“十年了，从罗伯特先生当家起就一直在。”", "秦老板说：“我干了十年，从罗伯特先生当家起就在。”",
+            "罗伯特说：“钥匙在我这儿。你们要找东西，去图书馆查查。”", "罗伯特说：“我母亲留下的古物都在楼上。”"]
+    said, does, new = statements(told, _PEOPLE), "我问张嫂：收藏室的钥匙有几把？", "张嫂说：“只有一把，在我这儿。罗伯特先生让我转告你们，钥匙就在我手里。”"
+    assert any("钥匙在我这儿" in line for line in bearing_on(what_about(does, new, "张嫂", _PEOPLE), said, who="张嫂", cast=_PEOPLE, most=3))
+    assert "罗伯特" in what_about("我问张嫂：罗伯特先生在哪儿？", new, "张嫂", _PEOPLE) and what_about(does, new, "", _PEOPLE) == does + new
 
 
 def test_as_i_said_is_for_somebody_who_has_said_it() -> None:

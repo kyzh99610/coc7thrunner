@@ -166,6 +166,14 @@ def bearing_on(text: str, said: Sequence[tuple[str, str]], *, who: str = "", cas
     return [said[at][1] for at in sorted({*near[:most - len(own)], *own})]
 
 
+def what_about(does: str, new: str, who: str, cast: Sequence[Somebody]) -> str:
+    """What to look up before he may say this: the question, and his answer without the people he happens to mention.
+
+    “There is one key, and I have it, as Mr. Wilde told me to say” is about the key. Everything ever said of Mr. Wilde would come up instead."""
+    names = sorted({word for one in cast for word in one.called if word not in does}, key=len, reverse=True) if who else []
+    return does + (re.sub("|".join(map(re.escape, names)), "，", new) if names else new)
+
+
 def as_the_story_goes(text: str, who: str, tells: Sequence[tuple[str, Sequence[str]]], cast: Sequence[Somebody] = ()) -> list[str]:
     """What the module has people say about this, whether or not anybody has asked them yet. His own lines first."""
     lines = [(name, f"{name}说：「{line}」") for name, each in tells for line in each]
