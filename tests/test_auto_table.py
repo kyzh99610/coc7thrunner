@@ -141,7 +141,8 @@ def test_the_last_round_is_told_by_somebody_who_knows_what_was_done(app) -> None
     assert _play(_seat(app, session_id), session_id, model)[-1] == Kind.CLOSED
     told = [context.get("settled", []) for who, context in model.asked if who != "玩家"]
     assert not told[0] and told[-1] == ["撤下代签，把笔递进窗内"]
-    assert not any("settled" in context for who, context in model.asked if who == "玩家")
+    now = _saved(app, session_id)
+    assert words.heard_settled(now, [event.text for event in now.timeline]) == told[-1] and not words.heard_settled(now, ["门开着。"])  # The players know it once it has been said to them.
 
 
 def test_players_are_only_shown_what_is_on_their_own_page(app) -> None:

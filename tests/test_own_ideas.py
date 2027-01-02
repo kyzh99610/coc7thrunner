@@ -5,7 +5,7 @@ import pytest
 
 from coc_runner.application import auto_table_words as words, dnd_auto_words
 from coc_runner.application.own_ideas import (
-    DONE_BEFORE, HANDS_OFF, NOT_CLEAR, asks_the_same, far_away, own_part, question_in, same_prop, things_in, to_nobody, why_not, without_echo,
+    DONE_BEFORE, HANDS_OFF, NOT_CLEAR, asks_the_same, far_away, own_part, question_in, same_prop, things_in, to_nobody, why_not, will_do, without_echo,
     worn_out_thing,
 )
 from coc_runner.application.straight_answers import beside_the_point, keeps_it_back, pictures, without_old_pictures
@@ -274,3 +274,15 @@ def test_the_exact_hour_is_not_the_exact_hour_till_it_is_named() -> None:
 @pytest.mark.parametrize("text", ["我拍在门里的人脸上：“这单谁签的？”", "我抓起方其昌的笔，逼他写下签字人。", "我抓住她的胳膊往外拖。"])
 def test_nobody_is_slapped_for_an_answer(text: str) -> None:
     assert why_not(text, me="周叙", taken=[], players=["周叙"]) == HANDS_OFF
+
+
+def test_a_second_thought_that_is_merely_dull_beats_a_stock_phrase() -> None:
+    dull = why_not("我凑近看看铁钉。", me="林舟", taken=[], players=["林舟"], worn="铁钉")
+    wrong = why_not("我凑近看看铁钉。", me="林舟", taken=[], players=["林舟"], elsewhere="老屋")
+    assert will_do(dull) and not will_do(wrong) and not will_do(HANDS_OFF)
+
+
+@pytest.mark.parametrize(("text", "who"), [
+    ("我走到裹大衣的客人面前，问他看见谁拿走了石头。", "裹大衣的客人"), ("我走到老周面前，问他能不能敲三声：“敲吧。”", "老周"), ("我走到门边，问他：“你听见没有？”", "")])
+def test_whoever_he_walks_up_to_is_the_one_he_asks(text: str, who: str) -> None:
+    assert addressed(text) == who

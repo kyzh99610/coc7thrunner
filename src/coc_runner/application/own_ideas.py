@@ -23,6 +23,9 @@ MATES_KNOW_NO_MORE = "{}是你的队友，这里的事他知道的不比你多�
 NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的东西，或者动身去找。"
 NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
 
+# Better said twice than a stock phrase: with these the second idea is good enough.
+_NO_GREAT_HARM = tuple(line.partition("{}")[2] or line for line in (ASKED_BEFORE, NOTHING_MORE, PUT_IT_AWAY, IN_VAIN))
+
 _TOWARDS = re.compile("(?:去|到|往|回|进|奔|赶|冲|跑|溜|摸|上|下|离开|走|从|向|朝|通|在|是|叫|找|说起?|提到?|问|画着|写着|标着|关于|[“「（])(?:了|着|那个?|这个?)?$")
 _ABOUT_THE_WORLD = re.compile("谁|哪|几[个点年天层]|多少|什么|有没|是不是|[吗？?]$")
 _BETWEEN_US = re.compile("你|咱|我们|要不要|敢不敢|一起|先|怕|伤|累|冷|饿|疼|痛|信|觉得|打算|怎么办|准备")
@@ -132,6 +135,10 @@ def things_in(summary: str) -> list[str]:
     return [word for word in dict.fromkeys(found) if 2 <= len(word) <= 6 and not re.search("^(?:人|小时|分钟|年|天|声|步|次|手)|[人们]$", word)]
 
 
+def will_do(objection: str) -> bool:
+    return objection.endswith(_NO_GREAT_HARM)
+
+
 def own_part(text: str, others: Iterable[str]) -> str:
     """Only the question is somebody else's, and what he does along with it is his own: then he does it without a word."""
     deed = re.sub("[：:，,]?[“「][^”」]*[”」]", "", text).strip("，。,. ")
@@ -139,24 +146,25 @@ def own_part(text: str, others: Iterable[str]) -> str:
 
 
 def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str], here: str = "", places: Iterable[str] = (),
-            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "") -> str:
+            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = (), lately: Iterable[str] = (), elsewhere: str = "", worn: str = "", prop: str = "", rough: bool = False) -> str:
     """What is wrong with this idea, for the one who had it, or nothing. ``again``: he or somebody else has done the same already.
     ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before, and ``lately`` in the last.
-    ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out."""
+    ``elsewhere``: the place where the thing is that he wants to touch. ``worn``: what has been looked at often enough. ``prop``: what he always takes out.
+    ``rough``: in this story an arm may be twisted."""
     if not text:
         return NOT_CLEAR
     if too_early:
         return NOT_INVENTED.format(too_early)
     if asked := asks_the_same(text, taken):
         return SAME_QUESTION.format(asked)
-    if asked := asked_a_round_ago(text, lately):
-        return ASKED_BEFORE.format(asked)
-    if grabs_somebody(text):
+    if not rough and grabs_somebody(text):
         return HANDS_OFF
     if asked := asked_in_vain(text, earlier):
         return IN_VAIN.format(asked)
     if again:
         return DONE_BEFORE
+    if asked := asked_a_round_ago(text, lately):
+        return ASKED_BEFORE.format(asked)
     if worn:
         return NOTHING_MORE.format(worn)
     if prop:

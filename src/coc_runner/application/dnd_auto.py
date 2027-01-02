@@ -18,7 +18,7 @@ from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGET
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
-from coc_runner.application.own_ideas import own_part, why_not
+from coc_runner.application.own_ideas import own_part, same_prop, why_not, will_do
 from coc_runner.application.straight_answers import AMBIENCE, BESIDE_THE_POINT, KEPT_BACK, beside_the_point, dodges, keeps_it_back, lately, no_shrugs, not_twice, says_again, without_old_pictures
 from coc_runner.application.what_stands import OUT_OF_TURN, STEADY, UP_TO_HIM, as_he_told_it, besides_the_clue, clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, told_this_round, what_about, without_bystanders
 from coc_runner.dnd import tactics
@@ -275,11 +275,12 @@ class DndAutoService:
                     text = own_part(as_a_proposal(as_declaration(turn, before, asks=not all_ai(now)) if turn else "", ways, going), [*going, *taken])
                     objection = why_not(text, me=hero.name, taken=[*going, *taken], players=called.values(), here=now.scene.title,
                                         places=[one.title for one in now.adventure.scenes], again=same_again(text, [*before[-6:], *taken]),
-                                        earlier=[one.text for one in now.log if one.kind == "deed"][-30:])
+                                        earlier=(deeds := [one.text for one in now.log if one.kind == "deed"])[-30:], lately=deeds[-len(now.heroes):],
+                                        prop=same_prop(text, before), rough=True)
                     if objection and turns and not last_try:
                         objections[hero.hero_id] = objection
                         continue
-                    if objection:
+                    if objection and not will_do(objection):
                         text = with_his_answer(as_a_proposal(words.spare_deed(now, hero, taken), ways, going), turn, context["you_play"], hero.name)
                     taken.append(text)
                     said.append(f"{hero.name}：{cut(text, 120)}")

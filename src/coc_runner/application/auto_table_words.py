@@ -343,12 +343,24 @@ def player_context(
         "clues": [{"title": clue.title, "text": cut(texts.get(clue.clue_id, ""), 160)} for clue in clues][-8:],
         "recently": _spoken(session, [event for event in first.visible_events if event.event_id in shared], 7),
         "teammates_now": list(said_now),
-        **({"stuck": ENOUGH_KNOWN} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
+        **({"settled": done} if (done := heard_settled(session, [event.text for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.KEEPER])) else {}),
+        **({"stuck": ENOUGH_KNOWN + (f"眼下就差这一件，这一轮把它做成：{title}" if (title := to_be_done(session)) else "")} if auto_table.decisions_here(session) and auto_table.best_way_on(session) is None else {"stuck": f"已经 {waited} 轮没有进展了。别再做差不多的事：换个人、换样东西、换个地方，或者干脆动手。"}
            if (waited := auto_table.rounds_without_a_find(session)) >= 2 else {}),
     }
     schema = _object({called[actor]: _object({"does": {"type": "string"}, "says": {"type": "string"}, "goes_to": _one_of(["", *(scene.title for scene in exits)])})
                       for actor in actors})
     return context, schema
+
+
+def heard_settled(session: SessionState, told: Sequence[str]) -> list[str]:
+    """What has been settled and said so in front of these players."""
+    return [title for title in auto_table.settled(session) if any(len(runs(title, size=2) & runs(line, size=2)) >= .6 * len(runs(title, size=2)) for line in told)]
+
+
+def to_be_done(session: SessionState) -> str:
+    """With nobody at the table who would like to find out for himself, the players are told what it all hangs on."""
+    best, here = auto_table.next_decision(session), {beat.beat_id for beat in auto_table.decisions_here(session)}
+    return f"{best.title}。" if best and best.beat_id in here and all_ai(session) else ""
 
 
 def one_side(temper: Mapping[str, str], turn: int) -> str:
@@ -481,7 +493,10 @@ def same_again(text: str, before: Iterable[str]) -> bool:
 
 def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> str:
     """Something sensible to do when the model has nothing usable to offer."""
-    before = [*_own_words(session, actor_id, 12), *taken]
+    before = [*(one for person in session.participants if person.actor_id != actor_id for one in _own_words(session, person.actor_id, 12)), *_own_words(session, actor_id, 12), *taken]
+    if title := to_be_done(session):
+        if not any(title.removesuffix("。") in old for old in before):
+            return f"我这就去办：{title}"
     place = investigator_scene(session, actor_id)
     here, gone = place.title, lost(session)
     people = [npc.name for npc in voices_here(session, actor_id) if _met(session, npc, [actor_id]) and npc.name not in gone]

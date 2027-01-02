@@ -287,6 +287,9 @@ def asks_somebody(table: Table, text: str) -> str:
     here, to = [one for one in table.adventure.people if _is_here(table, one)], addressed(text)
     if to and (mine := next((one.name for one in here if one.name.split("·")[0] in to), "")):
         return mine
+    if to and (mine := next((one.name for one in here if re.match(f"{re.escape(to)}(?!的)", one.about)), "") or next((
+            one.name for one in here if re.search("的?(?:客人|人|家伙)$", to) and has_to_do(re.sub("的?(?:客人|人|家伙)$", "", to), re.split("[。\\n]", one.about)[0])), "")):
+        return mine  # “The guest in the coat”: the adventure knows one in a long coat.
     if to and any(part in to for one in table.adventure.people for part in (one.name, one.name.split("·")[0])):
         return ""  # Somebody the story knows, who is not one of these.
     named = [(text.index(part), one.name) for one in here for part in (one.name, one.name.split("·")[0]) if part in text and not _ABOUT.search(text[:text.index(part)]) and not text[text.index(part) + len(part):].startswith(("的", "在哪", "去哪"))]

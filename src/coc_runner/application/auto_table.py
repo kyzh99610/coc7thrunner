@@ -27,7 +27,7 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.luck_spend_workflow import luck_spend_opportunities
 from coc_runner.application.opposed_check_workflow import pending_opposed_check_prompts
-from coc_runner.application.own_ideas import own_part, same_prop, things_in, to_nobody, why_not, without_echo, worn_out_thing
+from coc_runner.application.own_ideas import own_part, same_prop, things_in, to_nobody, why_not, will_do, without_echo, worn_out_thing
 from coc_runner.application.player_turn_resolution import PlayerTurnBatch, inspect_player_turn
 from coc_runner.application.push_check_workflow import (
     pending_push_check_authorizations, pending_push_check_requests, push_allowed_for_result,
@@ -447,7 +447,7 @@ class AutoTableService:
                     if objection and turns and not last_try:
                         objections[actor] = objection
                         continue
-                    if objection:
+                    if objection and not will_do(objection):
                         text = words.with_his_answer(words.as_a_proposal(words.spare_action(session, actor, taken), ways, taken), turn, context["you_play"], called[actor])
                     taken.append(text)
                     said.append(f"{called[actor]}：{words.cut(text, 120)}")
@@ -665,6 +665,8 @@ class AutoTableService:
             goes_to = next((place for place, many in bound.most_common(1) if many * 2 > len(honest)), "")
         if everyone and goes_to and offered.clues and auto_table.been_in(session, offered.ways[goes_to]) and not lost and not (way and way.title == goes_to):
             goes_to = ""  # They have only just come from there, and have not looked about them here.
+        if everyone and goes_to and not offered.clues and not lost and (best := auto_table.next_decision(session)) and best.beat_id in offered.decisions.values():
+            goes_to = ""  # What it all hangs on can be done right here.
         if everyone and goes_to and auto_table.worn_out(session, offered.ways[goes_to]):
             goes_to, stays = way.title if way else "", "" if way else "大家想了想，那边已经没有什么可看的了，就留在这里。"
         if everyone and lost and not decision and offered.decisions and not offered.clues and (
