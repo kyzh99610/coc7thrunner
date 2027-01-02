@@ -215,7 +215,9 @@ def test_nobody_rides_off_because_of_a_question(tables) -> None:  # noqa: F811
 @pytest.mark.parametrize(("asked", "told", "beside"), [
     ("马洛伊跟了您几年了？", "他是我的保镖，办事很靠得住。", True), ("煤几点送到的？", "夜里，走后院。", False), ("一共几个人？", "我可没数过。", False), ("钥匙在哪儿？", "在我这儿。", False),
     ("你开店几年了？", "打小就在这儿。", False), ("你今年多大？", "四十二，手还稳着呢。", False), ("他是什么时候走的？", "他这人向来话少。", True),
-    ("门坏了几天了？", "就是绳子松了，我重新拴了三道。", True), ("你敲了几遍门？", "敲了三遍，没人应。", False)])
+    ("门坏了几天了？", "就是绳子松了，我重新拴了三道。", True), ("你敲了几遍门？", "敲了三遍，没人应。", False),
+    ("他送信送了几年？", "我夜里十点锁门，早上五点半开。", True), ("他送信送了几年？", "去年刚来的。", False), ("他送信送了几年？", "三个多月。", False), ("你几点锁门？", "这锁跟了我八年。", True), ("你几点锁门？", "天一黑就锁。", False),
+    ("店里几个人？", "我开店七年了。", True), ("店里几个人？", "就我和张嫂两个。", False), ("你今年多大？", "十点了，我要关门。", True), ("你家里几口人？", "三口人。", False), ("信是哪天到的？", "礼拜三。", False)])
 def test_who_asks_for_a_number_wants_a_number(asked: str, told: str, beside: bool) -> None:
     assert beside_the_point(f"我问秦老板：{asked}", f"秦老板说：“{told}”") is beside
 

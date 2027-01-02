@@ -153,15 +153,31 @@ def straight(who: str, lines: Sequence[str], turn: int, *, asked: str = "", refu
 
 
 _WANTS_A_FIGURE = re.compile("几|多少|多久|多大|多长|什么时候|何时|哪[一]?[天年]")
-_A_TIME = re.compile("今[早天晚年]|昨[天晚夜]|[前去]年|前[天晚]|早上|上午|中午|下午|傍晚|晚上|夜里|半夜|天[亮黑]")
+_A_TIME = re.compile("今[早天晚年]|昨[天晚夜]|[前去]年|前[天晚]|早上|上午|中午|下午|傍晚|晚上|夜里|半夜|天一?[亮黑]")
 _ROUGHLY = re.compile("[零两二三四五六七八九十百千半几\\d]|一[个年天点次岁位人枚块条只间层号月日件把辆头把]|[春夏秋冬]|上[个]?[周月]|礼拜|星期|周末|刚|一直|从小|打小|[好多]些?年|不久|很久|早就|小时候|一辈子|没[有几]"
                       "|不[知晓]|不清楚|记不|说不[准好上]|答不|没(?:数|留意|注意|问|听|记)|不(?:能|该|想|方便|便|好)[说讲告提]|别问|谁知道|问(?:他|她|别人)")
+
+
+_A_COUNT = re.compile("[零一两二三四五六七八九十百千半几\\d]+(个?多?半?[年月]|个?多?星期|个?多?礼拜|点|[天日夜]|个?晚上?|[个位口人]|岁)[半钟整]?|(?:礼拜|星期|周)[一二三四五六日天]")
+_TIME_OF_DAY = re.compile("早上|上午|中午|下午|傍晚|晚上|夜里|半夜|天一?[亮黑]")
+_IN_YEARS = (re.compile("几年|多少年|几个?月|几天|多少天|多久|多长时间"), re.compile("[年月天日夜]|晚|星期|礼拜"), True)
+_KINDS_OF_FIGURES = (_IN_YEARS, (re.compile("几点|几时"), re.compile("点"), False), (re.compile("几个人|多少人|几口|几位|几个伙计"), re.compile("[个位口人]$"), True), (re.compile("多大|几岁|多少岁"), re.compile("岁"), True))
+
+
+def _of_that_kind(asked: str, words: str) -> str:
+    """“How many years has he been here?”, “I lock up at ten”: that is a figure, but not the one that was asked for."""
+    fits = next(((unit, no_hours) for wanted, unit, no_hours in _KINDS_OF_FIGURES if wanted.search(asked)), None)
+    if fits is None:
+        return words
+    words = _A_COUNT.sub(lambda found: found[0] if fits[0].search(found[1] or "礼拜") else "", words)
+    return _TIME_OF_DAY.sub("", words) if fits[1] else words
 
 
 def beside_the_point(asked: str, text: str) -> bool:
     """“Since when has he been with you?”, and the answer is what a reliable man he is. Whoever asks for a number or a day wants one, or hears that there is none."""
     words = re.sub("[一两二三四五六七八九十几\\d]+([道遍句趟声番根])", lambda found: found[0] if found[1] in asked else "", "".join(re.findall("[“「]([^“”「」]*)[”」]?", text)))
-    return bool(words) and bool(_WANTS_A_FIGURE.search(asked.partition("：")[2] or asked)) and not (_ROUGHLY.search(words) or _A_TIME.search(words))
+    words, question = _of_that_kind(asked.partition("：")[2] or asked, words), asked.partition("：")[2] or asked
+    return bool(words) and bool(_WANTS_A_FIGURE.search(question)) and not (_ROUGHLY.search(words) or _A_TIME.search(words))
 
 
 BESIDE_THE_POINT = "{}问的是数目或者时间，上一遍没有答上。这次第一句就说出来：几年、几点、哪一天、多少个。他真的不知道，就直说不知道。"
