@@ -711,6 +711,7 @@ def test_what_he_asks_about_is_nobody() -> None:
 
 def test_what_the_program_asks_for_is_not_read_out() -> None:
     assert words.whole("江宁这一下没做好，可人还是到了北二站：罗平没拦他，雨声很大。") == "罗平没拦他，雨声很大。"
+    assert words.whole("雨声很大。江宁这一下没做好，可人还是到了北二站：写出代价，被人看见、弄出了声响或者耽误了工夫，别写他被拦住。") == "雨声很大。"
 
 
 def test_who_does_not_answer_says_nothing() -> None:

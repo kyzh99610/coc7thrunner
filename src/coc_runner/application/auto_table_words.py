@@ -61,7 +61,7 @@ _HANGS = re.compile("(?:写着|刻着|印着|听见|听到|看见|看到|像是|
 # Large models slip into Vietnamese, Thai, Arabic or plain English for a single word now and then.
 _STRAY = re.compile(r"\s*[A-Za-z\u00c0-\u024f]*[\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff][A-Za-z\u00c0-\u024f\u0600-\u06ff\u0e00-\u0e7f\u1e00-\u1eff]*\s*"
                     r"|(?<=[\u4e00-\u9fff])\s*[a-z]{4,}\s*(?=[\u4e00-\u9fff])")
-_STAGE_NOTE = re.compile("(?:结果|写的)跟(?:前面|上一遍)[^。]{0,6}对不上|前面讲的是：|那句算数|照着它重讲|上一遍(?:写|却|没写|那个人)|这次(?:照做成|照 ?blow|只让|让他写出)|can_say|how_it_goes|where_it_is")  # What the program tells the model, read out to the players.
+_STAGE_NOTE = re.compile("(?:结果|写的)跟(?:前面|上一遍)[^。]{0,6}对不上|前面讲的是：|那句算数|照着它重讲|上一遍(?:写|却|没写|那个人)|这次(?:照做成|照 ?blow|只让|让他写出)|can_say|how_it_goes|where_it_is|写出代价|别写他|别写成")  # What the program tells the model, read out to the players.
 NO_CHANGE = ("照着做了，眼前暂时没有别的变化。", "忙了一阵，这边还是老样子。", "试了试，没有引出什么动静。", "留神看着，暂时没有新的发现。")
 _TELLTALE = 6  # So many characters in a row are no coincidence.
 FRIGHTS = {"不用": None, "吓一跳": ("0", "1"), "毛骨悚然": ("1", "1d3")}  # Kept small: madness is the Keeper's own business.
