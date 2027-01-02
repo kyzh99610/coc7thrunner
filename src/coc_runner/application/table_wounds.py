@@ -20,12 +20,13 @@ from coc_runner.domain.models import (
 )
 from coc_runner.domain.wound_consciousness import KeeperWoundConsciousnessRequest
 
-HITS_BACK, DODGES = "还手", "闪避"
+HITS_BACK, DODGES, HOLDS_ON = "还手", "闪避", "攥着不放"
 
 
 def strike(sessions: SessionService, session: SessionState, source: AuthoritativeAction, mate: SessionParticipant) -> None:
     """Ask for the roll. Against fists and blades the other one does what he is better at; nobody dodges a bullet, or a knife while unconscious."""
-    weapon = in_hand(source.text, _person(session, str(source.actor_id)).character)
+    grabs = words.goes_for(session, source) is None
+    weapon = in_hand("" if grabs else source.text, _person(session, str(source.actor_id)).character)
     skill, _ = words.skill_for(session, str(source.actor_id), weapon.skill, "手枪" if weapon.gun else "斗殴", "斗殴")
     common = {"operator_id": session.keeper_id, "target_actor_id": source.actor_id, "source_player_action_id": source.action_id,
               "expected_state_version": session.state_version}
@@ -33,6 +34,11 @@ def strike(sessions: SessionService, session: SessionState, source: Authoritativ
         sessions.request_investigator_check(session.session_id, KeeperCheckPromptRequest(check_kind="skill", check_name=skill, **common))
         return
     dodge, fists = (words.skill_for(session, mate.actor_id, name)[1] for name in ("闪避", "斗殴"))
+    if grabs:
+        sessions.request_investigator_opposed_check_prompt(session.session_id, KeeperOpposedCheckPromptRequest(
+            actor_check_kind="skill", actor_check_name=skill, opponent_label=f"{mate.display_name}{HOLDS_ON}", opponent_goal="不松手",
+            opponent_target_value=max(dodge, fists, 1), even_goes_to="opponent", **common))
+        return
     sessions.request_investigator_opposed_check_prompt(session.session_id, KeeperOpposedCheckPromptRequest(
         actor_check_kind="skill", actor_check_name=skill, opponent_label=f"{mate.display_name}{HITS_BACK if fists > dodge else DODGES}",
         opponent_goal="不挨这一下", opponent_target_value=max(dodge, fists, 1), even_goes_to="actor" if fists > dodge else "opponent", **common))
@@ -40,10 +46,14 @@ def strike(sessions: SessionService, session: SessionState, source: Authoritativ
 
 def what_came_of_it(session: SessionState, source: AuthoritativeAction, receipt: AuthoritativeAction | None, hit_points: dict[str, int]) -> Blow | None:
     """Read off the dice. ``hit_points``: what is left of everybody this round, for two may go for the same man."""
-    mate = words.goes_for(session, source)
+    mate, thing = words.goes_for(session, source), ""
+    if mate is None:
+        mate, thing = words.snatches(session, source)
     if mate is None or receipt is None:
         return None
     by, payload = _person(session, str(source.actor_id)), task_resolution_payload(receipt)
+    if thing:
+        return Blow(by=by.display_name, on=mate.display_name, weapon=in_hand("", by.character), lands=bool(payload.get("success")), grabs=thing)
     weapon, lands = in_hand(source.text, by.character), bool(payload.get("success"))
     turned = not lands and payload.get("resolution") == "opponent_win" and str(payload.get("opponent_label") or "").endswith(HITS_BACK)
     if not (lands or turned):

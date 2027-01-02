@@ -10,6 +10,8 @@ from coc_runner.application.auto_table import AutoTableService, Kind, next_step
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import without_staring
+from coc_runner.application.who_has_it import kept
+from coc_runner.domain.belongings import ledger, out_of_reach_now, taken
 from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
 from coc_runner.domain.case_ties import CaseTieBrief
@@ -234,3 +236,40 @@ def test_nobody_stares_for_three_rounds() -> None:
     assert without_staring("我盯着陶岚的眼睛问登记联在哪。", ["我盯着周磬。"]) == "我问陶岚，登记联在哪。"
     assert without_staring("我盯着罗平，问侧梯通向哪里。", ["我翻抽屉。"]) == "我盯着罗平，问侧梯通向哪里。"
     assert without_staring("我盯着墙上的钟。", ["我盯着周磬。"]) == "我盯着墙上的钟。"
+
+
+def test_one_page_is_in_one_coat() -> None:
+    mates = ("林舟", "江宁", "周叙")
+    held = ledger([("林舟", "我抓起桌上的登记联，塞进贴身的口袋。", ["林舟"]), ("周叙", "我把名册撕碎。", None)], mates)
+    assert [one.as_known_to("江宁") for one in held] == ["登记联不在原来的地方了，不知道谁动过", "名册被周叙撕了"]
+    assert out_of_reach_now("我撕掉桌上那本名册。", "江宁", held, ["林舟", "周叙"]).gone == "撕了"
+    assert out_of_reach_now("我把登记联撕碎。", "林舟", held, ["江宁", "周叙"]) is None, "his own he may tear up"
+    assert out_of_reach_now("我一把抢过林舟手里的登记联。", "江宁", held, ["林舟", "周叙"]) is None, "that is how he gets it"
+    assert out_of_reach_now("我拿起桌上的茶杯看看。", "江宁", held, ["林舟", "周叙"]) is None
+    held = ledger([("林舟", "我抓起桌上的登记联，塞进贴身的口袋。", ["林舟"]), ("江宁", "我从林舟怀里把登记联掏出来。", None)], mates)
+    assert [one.as_known_to("周叙") for one in held] == ["登记联在江宁身上"]
+
+
+@pytest.mark.parametrize("text, found", [
+    ("我一把抢过周磬手里的排班纸，撕下十二年前的那页。", ("排班纸", "")), ("我把名册丢进炉子。", ("名册", "烧了")), ("我趁他们不注意，把信烧掉。", ("信", "烧了")),
+    ("我一把拽过宋絮那根湿笔，用手电照笔尖。", ("湿笔", "")), ("我抓起排班纸对着光看。", None), ("我拽住罗平手腕往棚外走。", None), ("我把手伸进口袋。", None),
+    ("我把登记联翻到背面，写上名字。", None), ("要不要把名册烧掉？", None)])
+def test_what_is_made_off_with(text: str, found: tuple[str, str] | None) -> None:
+    got = taken(text, ["周磬", "宋絮", "罗平"])
+    assert (got and (got.thing, got.gone)) == found
+
+
+def test_two_hands_on_one_paper_go_to_the_dice(app) -> None:  # noqa: F811
+    table, session_id, _, llm = _table(app)
+    _dice(app, 12)
+    before = _saved(app, session_id)
+    _who(before, "江宁").character.skills.update({"闪避": 20, "斗殴": 10})
+    _who(before, "林舟").character.skills["斗殴"] = 70
+    before.state_version += 1
+    app.app.state.session_service._save_session(before, expected_version=before.state_version - 1, reason="test", language=before.language_preference)
+    _round(table, app, session_id, llm, {"江宁": "我抓起桌上的借阅登记簿，塞进大衣口袋。"})
+    now = _round(table, app, session_id, llm, {"林舟": "我从江宁口袋里把借阅登记簿抢过来。"})
+    assert [one.as_known_to("周叙") for one in kept(now)] == ["借阅登记簿在林舟身上"]
+    hurt = [now.character_states[person.actor_id].current_hit_points < person.character.max_hit_points for person in now.participants]
+    assert not any(hurt), "a tug of war costs nobody any blood"
+    assert "林舟从江宁那里抢走了借阅登记簿" in "".join(event.text for event in now.timeline)

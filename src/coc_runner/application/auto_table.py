@@ -462,7 +462,7 @@ class AutoTableService:
                                         places=[scene.title for scene in session.scenario.scenes], too_early=words.ahead_of_its_time(session, text),
                                         away="" if words.where_to([text], [scene.title for scene in auto_table.exits(session)]) else (words.not_here(session, text) or ("", ""))[1],
                                         again=words.same_again(text, [*words._own_words(session, actor, 3), *taken]), earlier=earlier,
-                                        lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
+                                        lately=lately, worn=worn_out_thing(text, earlier, plain_things), prop=same_prop(text, words._own_words(session, actor, 4)), not_there=words.not_his_to_take(session, actor, text), elsewhere="" if turn and turn.goes_to.strip() else words.lies_elsewhere(session, text))
                     if objection and turns and not last_try:
                         objections[actor] = objection
                         continue
@@ -596,7 +596,7 @@ class AutoTableService:
             pace = "该查的差不多了，把眼前要做的选择摆到他们面前。"
         reminders = [*self._cues.get(session_id, []), *_cues(session)][-3:]
         context, schema = words.ruling_context(session, sources, offered, pace=pace, reminders=reminders)
-        if all(words.names(session)[source.actor_id] in offered.claims or words.goes_for(session, source) for source in sources):
+        if all(words.names(session)[source.actor_id] in offered.claims or words.goes_for(session, source) or words.snatches(session, source)[0] for source in sources):
             ruling = Ruling(rulings={})  # Nobody has done anything yet, so there is nothing for the model to rule on.
         else:
             ruling = self._ask(llm, "auto_ruling", "裁定这一轮的行动", context, schema, Ruling, _FAIR) or words.guess_ruling(session, sources, offered)
@@ -608,7 +608,7 @@ class AutoTableService:
         called = words.names(session)
         for source in sources:
             one = ruling.rulings[called[source.actor_id]]
-            if source.action_id not in rolled and called[source.actor_id] not in ruling.claims and (mate := words.goes_for(session, source)):
+            if source.action_id not in rolled and called[source.actor_id] not in ruling.claims and (mate := words.goes_for(session, source) or words.snatches(session, source)[0]):
                 strike(self.sessions, self._load(session_id), source, mate)
                 continue
             if one.roll == words.NO_ROLL or source.action_id in rolled:
@@ -625,7 +625,7 @@ class AutoTableService:
     ) -> Ruling:
         """Hold the model to what it was offered, and to a few promises this table makes to its players."""
         called, taken, rulings = words.names(session), set(), {}
-        fighting = [source for source in sources if called[source.actor_id] not in offered.claims and words.goes_for(session, source)]
+        fighting = [source for source in sources if called[source.actor_id] not in offered.claims and (words.goes_for(session, source) or words.snatches(session, source)[0])]
         honest = [source for source in sources if called[source.actor_id] not in offered.claims and source not in fighting]
         if not honest:
             return Ruling(rulings={called[source.actor_id]: ActionRuling() for source in sources}, claims=dict(offered.claims))
@@ -651,8 +651,8 @@ class AutoTableService:
                 taken.add(finds)
                 if _tried_before(session, offered.clues[finds]):
                     roll = words.NO_ROLL  # A second look always pays off: no clue is lost to bad dice for good.
-            if words.who_might_see(session, source) and (quick := words.skill_for(session, str(source.actor_id), "妙手", "潜行")[0]):
-                roll, offered.rolls[name][quick] = quick, f"skill:{quick}"  # Behind their backs, but in the same room.
+            if words.who_might_see(session, source) and (quick := words.quick_hands(session, str(source.actor_id))):
+                roll, offered.rolls[name][quick[0]] = quick  # Behind their backs, but in the same room.
             if words.looks_after(session, source) and "急救" in offered.rolls[name]:
                 roll, finds = "急救", ""  # A life hangs on it, so the dice come out.
             hard = one.difficulty == "困难" and offered.rolls[name].get(roll) != "attribute:luck"

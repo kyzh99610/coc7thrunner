@@ -1,0 +1,42 @@
+"""What the players have pocketed, torn up or burnt, read off the session: nothing of this is stored a second time."""
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from coc_runner.domain.belongings import Kept, ledger
+from coc_runner.domain.companion_check import task_resolution_payload
+from coc_runner.domain.models import SessionState
+from coc_runner.domain.player_declaration import withdrawn_player_action_ids
+from coc_runner.application.player_turn_resolution import inspect_player_turn
+from coc_runner.domain.turn_evidence import PLAYER_DECLARATION_ACTION_TYPE, effective_rule_check_receipt
+
+
+def rolled(session: SessionState, action_id: str) -> bool | None:
+    """Whether the roll for this deed came off, or nothing if there was none."""
+    first = next((action for action in session.authoritative_actions
+                  if action.structured_action.get("source_player_action_id") == action_id and "success" in action.structured_action), None)
+    return bool(task_resolution_payload(effective_rule_check_receipt(session.authoritative_actions, first)).get("success")) if first else None
+
+
+def kept(session: SessionState) -> list[Kept]:
+    """Only what has been told already: what is still up in the air this round is in nobody's pocket."""
+    called = {person.actor_id: person.display_name for person in session.participants}
+    pending = {source.action_id for source in inspect_player_turn(session).source_actions}
+    withdrawn = withdrawn_player_action_ids(session)
+    deeds = []
+    for action in session.authoritative_actions:
+        if (action.actor_id not in called or action.structured_action.get("type") != PLAYER_DECLARATION_ACTION_TYPE or action.action_id in pending | withdrawn
+                or action.invalidated_by_rollback_version is not None):
+            continue
+        worked, secret = rolled(session, action.action_id), action.visibility_scope == "investigator_private"
+        if worked is False and not secret:
+            continue  # On the sly, bad dice mean that he was seen, not that he did not get it.
+        knows = None if not secret or worked is False else [called[one] for one in action.visible_to if one in called]
+        deeds.append((called[action.actor_id], action.text, knows))
+    return ledger(deeds, called.values())
+
+
+def spoken_of(held: Sequence[Kept], text: str, me: str) -> list[str]:
+    """Where the things are that this deed is about, as far as he can know."""
+    return [one.as_known_to(me) for one in held if any(one.thing[start:] in text for start in range(max(1, len(one.thing) - 1)))]
+

@@ -118,13 +118,16 @@ class Blow:
     turned: bool = False
     damage: int = 0
     how_bad: str = ""
+    grabs: str = ""  # He is after something the other one holds, and nobody bleeds.
 
     @property
     def hurt(self) -> str:
-        return self.by if self.turned else self.on if self.lands else ""
+        return "" if self.grabs else self.by if self.turned else self.on if self.lands else ""
 
     def told(self) -> str:
         """For the one who tells it, and what is told if nobody can."""
+        if self.grabs:
+            return f"{self.by}从{self.on}那里抢走了{self.grabs}。" if self.lands else f"{self.by}去抢{self.on}的{self.grabs}，{self.on}攥着没松手。"
         if self.turned:
             return f"{self.by}冲{self.on}动了手，反倒先挨了{self.on}一下。{self.by}{self.how_bad}。"
         if self.lands:
@@ -146,6 +149,9 @@ def how_bad(damage: int, *, before: int, most: int) -> str:
 
 def at_odds(told: str, blow: Blow) -> bool:
     """The dice say one thing and the telling another."""
+    if blow.grabs:
+        kept_it = re.search("没(?:有)?(?:松手|抢到|夺到|够着|拿到|撒手|松开|得手)|不(?:松|放|撒)手|攥(?:紧|着|住)|护住|抽(?:回|开)|躲开|扑了?个?空|落空", told)
+        return bool(told) and (blow.on not in told or bool(kept_it) is blow.lands)
     away = re.search("(?:躲|闪|避)(?:开|过|了过去)|没(?:有)?(?:打|捅|刺|砍|射|踢|砸)中|落空|扑了?个?空|擦着|打偏|打在墙上|挡(?:住|开|下)", told)
     return bool(told) and (blow.hurt or blow.on) not in told or bool(blow.lands and away) or bool(
         not blow.lands and not away and re.search("打中|捅进|捅中|刺进|刺中|砍中|射中|血|倒下|倒在", told) and not blow.turned)

@@ -15,8 +15,10 @@ from pydantic import BaseModel, Field, RootModel
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
 from coc_runner.application.own_ideas import far_away, things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
+from coc_runner.application.who_has_it import kept, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
+from coc_runner.domain.belongings import out_of_reach_now, wrests
 from coc_runner.domain.blows import Blow, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
@@ -331,6 +333,14 @@ def who_might_see(session: SessionState, source: AuthoritativeAction) -> list[st
             and investigator_scene(session, person.actor_id).scene_id == here and active_action_block_reason(session, person.actor_id) is None]
 
 
+def quick_hands(session: SessionState, actor_id: str) -> tuple[str, str]:
+    """What he is best at of the things that keep a hand from being noticed: (label, key)."""
+    own = scores(session, actor_id)
+    sly = {key for key in own if key.startswith("skill:") and effective_skill_key(key[6:]) in {effective_skill_key("妙手"), effective_skill_key("潜行")}}
+    best = max([*sorted(sly), "attribute:dexterity"], key=lambda key: own.get(key, 0))
+    return ("敏捷" if best.startswith("attribute") else best[6:]), best
+
+
 def seen_doing(who: str, name: str, text: str) -> str:
     deed = re.sub("[：:，,]?“[^”]*”?", "", text).strip("，。 ")
     return CAUGHT.format(who, name, f"{re.sub('^我', '', deed).replace('我', '自己')}。")
@@ -343,10 +353,25 @@ def goes_for(session: SessionState, source: AuthoritativeAction) -> SessionParti
     return mate if mate and _within_reach(session, source, mate) else None
 
 
+def snatches(session: SessionState, source: AuthoritativeAction) -> tuple[SessionParticipant | None, str]:
+    """(from whom, what): two hands on the same piece of paper."""
+    others = {person.display_name: person for person in session.participants if person.actor_id != source.actor_id}
+    whom, thing = wrests(source.text, others)
+    return (others[whom], thing) if whom and thing and _within_reach(session, source, others[whom]) else (None, "")
+
+
+def not_his_to_take(session: SessionState, actor_id: str, text: str) -> str:
+    """Why he cannot pocket or tear up this thing any more, as far as he may know."""
+    called = names(session)
+    me = called[actor_id]
+    there = out_of_reach_now(text, me, kept(session), [name for name in called.values() if name != me])
+    return there.as_known_to(me) if there else ""
+
+
 def noticed(session: SessionState, actor_id: str, text: str) -> bool:
     """What cannot be kept from the others: a blow at one of them, or a word said aloud."""
     called = names(session)
-    return bool("“" in text or struck(text, called[actor_id], called.values()) or mate_asked(text, called.values(), called[actor_id]))
+    return bool("“" in text or struck(text, called[actor_id], called.values()) or wrests(text, [name for name in called.values() if name != called[actor_id]])[0] or mate_asked(text, called.values(), called[actor_id]))
 
 
 def looks_after(session: SessionState, source: AuthoritativeAction) -> SessionParticipant | None:
@@ -433,6 +458,7 @@ def player_context(
         "clues": [{"title": clue.title, "text": cut(texts.get(clue.clue_id, ""), 160)} for clue in clues][-8:],
         "recently": _spoken(session, [event for event in first.visible_events if event.event_id in shared], 7),
         "teammates_now": list(said_now),
+        **({"who_has_what": held} if (held := [one.as_known_to(called[actors[0]]) for one in kept(session) if all(one.known(called[actor]) for actor in actors)][-6:]) else {}),
         **({"teammates_hurt": hurt} if (hurt := {called[person.actor_id]: how for person in session.participants if person.actor_id not in actors and (how := condition(session, person.actor_id))}) else {}),
         **({"settled": done} if (done := heard_settled(session, [event.text for event in first.visible_events if event.event_id in shared and event.actor_type == ActorType.KEEPER])) else {}),
         **({"for_yourself": now} if len(actors) == 1 and (now := _for_yourself(session, actors[0], first)) else {}),
@@ -845,13 +871,14 @@ def telling_context(
     sources = [one.action for one in told]
     hears = {one.name: name for one in told if (name := asks_somebody(session, one.action.text))}
     says = offers_to_all((name, offer(can_say(session, one.action.text, name), one.action.text, name)) for one in told if (name := hears.get(one.name)) and not one.missed)
+    held = kept(session)
     context = {
         "era": era_of(session),
         "place": _scene(session, sources[0].actor_id),
         "people_here": [_person(session, npc, says.get(npc.name, {})) for npc in sorted(voices_here(session, sources[0].actor_id), key=lambda npc: npc.name not in hears.values())[:4]], **({"spoken_of": found} if (found := mentioned(session, *(source.text for source in sources))) else {}),
         "known": [clue.title for clue in _known(session, sources)][-8:],
         "recently": plain_facts(told_lately(session, sources, 5)),
-        "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll,
+        "actions": [{"who": one.name, "does": for_model(cut(one.action.text, 300)), "roll": one.roll, **({"where_it_is": there} if (there := where_they_are(held, one.action.text, one.name)) else {}),
                      "learns": cut(one.learns, 300), **({"blow": one.blow.told()} if one.blow else {}), **({"caught": f"{one.caught}看见了"} if one.caught else {}), **({"speaks_to": hears[one.name]} if one.name in hears else {}),
                      **({"not_here": gone} if one.name not in hears and (gone := missing_here(session, one.action.text, then.get("goes_to", ""))[1] or out_of_reach(session, one.action.text, then.get("goes_to", ""))) else {})} for one in told],
         **_on_record(session, sources), **_settled(session), **({"then": dict(then)} if then else {}),
