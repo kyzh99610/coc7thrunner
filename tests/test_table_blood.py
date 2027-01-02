@@ -9,22 +9,22 @@ from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import AutoTableService, Kind, next_step
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
-from coc_runner.application.own_ideas import without_staring
+from coc_runner.application.own_ideas import ONLY_GRABS, why_not, will_do, without_staring
 from coc_runner.application.what_stands import mate_asked
 from coc_runner.application.who_has_it import kept
-from coc_runner.domain.belongings import ledger, out_of_reach_now, taken, wrests
+from coc_runner.domain.belongings import ledger, only_grabs, out_of_reach_now, taken, wrests
 from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck
 from coc_runner.domain.case_ties import CaseTieBrief
 from coc_runner.domain.dice import D100Roll, OpposedCheckResolution, RollOutcome, evaluate_d100_roll, evaluate_opposed_rolls, roll_d100
 from coc_runner.domain.models import SessionState, SessionStatus, ViewerRole
-from tests.test_auto_table import StandIn, _open_table, _play, _saved, _seat, app  # noqa: F401
+from tests.test_auto_table import StandIn, _open_table, _own_module, _play, _saved, _seat, app  # noqa: F401
 
 MATES = ("林舟", "江宁", "周叙")
 
 
 @pytest.mark.parametrize("text", [
-    "我一拳打在江宁脸上。", "我捅江宁一刀。", "我割开江宁的喉咙。", "我朝江宁开枪。", "我把江宁推下井。", "我揪住江宁，一拳砸在鼻子上。", "我掐住江宁的脖子。",
+    "我一拳打在江宁脸上。", "我捅江宁一刀。", "我割开江宁的喉咙。", "我朝江宁开枪。", "我把江宁推下井。", "我揪住江宁，一拳砸在鼻子上。", "我抄起铁栏杆，照着江宁的腿敲。", "我掐住江宁的脖子。",
     "我抄起酒瓶砸向江宁的头。", "我把刀捅进江宁肚子里。", "我给江宁一巴掌。", "我一脚把江宁踹下楼梯。", "我对着江宁的膝盖开了一枪。"])
 def test_a_blow_is_a_blow(text: str) -> None:
     assert struck(text, "周叙", MATES) == "江宁"
@@ -322,3 +322,41 @@ def test_whoever_is_asked_at_gunpoint_answers_himself() -> None:
     ("林舟去抢钥匙，周叙没松手。", True, True), ("林舟去抢钥匙，周叙没松手。", False, False), ("林舟抢走了周叙的钥匙。", False, True), ("林舟伸手去够，周叙把钥匙攥得更紧。", False, False)])
 def test_who_holds_the_key_in_the_end(told: str, lands: bool, odd: bool) -> None:
     assert at_odds(told, Blow(by="林舟", on="周叙", weapon=Weapon("拳脚", "1d3"), lands=lands, grabs="钥匙")) is odd
+
+
+@pytest.mark.parametrize("deeds", [
+    {"江宁": "我把假账塞进炉子里烧掉。", "林舟": "我说：“谁拿了账本？”"}, {"林舟": "我举起假账：“都看着！”说完把假账扔进炉子里。", "江宁": "我把铁皮匣藏进怀里。"}])
+def test_the_big_thing_is_on_record_whoever_else_was_waiting(app, deeds: dict[str, str]) -> None:  # noqa: F811
+    """Told that it had happened while a mate had no answer yet, it was never written down, and no ending came."""
+    _, session_id = _open_table(app, _own_module(app, keeper_outcomes=[
+        {"key": 1, "scene": 1, "title": "放任磨坊主逃走", "keeper_note": "真的放了。"},
+        {"key": 2, "scene": 3, "title": "把假账烧掉", "keeper_note": "纸卷起来，一行一行黑掉。", "anywhere": True}]), 3)
+    _dice(app, 2)
+    now = _round(_seat(app, session_id, names=MATES), app, session_id,
+                 LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True), deeds, hidden=True)
+    assert [beat.title for beat in now.scenario.beats if beat.beat_id in now.progress_state.completed_beats] == ["把假账烧掉"]
+    assert sum(event.text.count("这件事就这样定了：把假账烧掉。") for event in now.timeline) == 1
+
+
+def test_a_hand_that_only_snatches() -> None:
+    assert only_grabs("我抢过周叙手里的名单。", ["我一把夺过钥匙。", "我扯下那张纸。"]) and not only_grabs("我抢过名单。", ["我问他：“谁抢了你的包？”", "我扯下那张纸。"])
+    assert without_staring("我一把抢过名单。", ["我一把夺过钥匙。"]) == "我抢过名单。" and without_staring("我一把抢过名单。", ["我看看门。"]) == "我一把抢过名单。"
+    gone = {"me": "江宁", "taken": [], "players": MATES}
+    assert not will_do(why_not("我撕下名单。", not_there="名单被林舟撕了", **gone)) and will_do(why_not("我抢名单。", not_there=ONLY_GRABS, **gone))
+
+
+def test_a_list_torn_up_in_a_friends_hands_is_gone_for_good(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, _own_module(app, keeper_outcomes=[
+        {"key": 1, "scene": 1, "title": "放任磨坊主逃走", "keeper_note": "真的放了。"},
+        {"key": 2, "scene": 3, "title": "把假账撕碎", "keeper_note": "纸屑落了一地。", "anywhere": True}]), 3)
+    llm = LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    table, before = _seat(app, session_id, names=MATES), _saved(app, session_id)
+    for person in before.participants:  # Both roll the same. He is the better one at it.
+        person.character.skills["斗殴"] = 90 if person.display_name == "江宁" else 15
+        person.character.attributes.strength = 90 if person.display_name == "江宁" else 20
+    before.state_version += 1
+    app.app.state.session_service._save_session(before, expected_version=before.state_version - 1, reason="test", language=before.language_preference)
+    for total, done in ((99, []), (12, ["把假账撕碎"])):
+        _dice(app, total)
+        now = _round(table, app, session_id, llm, {"江宁": "我抢过周叙手里的假账，撕碎。"})
+        assert [beat.title for beat in now.scenario.beats if beat.beat_id in now.progress_state.completed_beats] == done

@@ -81,3 +81,9 @@ def test_a_book_burns_in_any_stove(client: TestClient) -> None:
     ("我把旧秤擦干净。", "把旧秤砸碎沉进河里", False), ("我把信烧掉。", "把乘客名册烧掉", False), ("我把名册烧掉。", "拿名册当面对质", False)])
 def test_undoing_what_the_ending_hangs_on(said: str, title: str, is_it: bool) -> None:
     assert undoes(said, title) is is_it
+
+
+def test_what_counts_as_undone_stands_in_the_note() -> None:
+    title, note = "把乘客名册烧掉或撕碎", "写着姓名的名册、名单真的毁了，拼不回来。登记联藏起来、撕下一角都不算。"
+    assert undoes("我夺过周叙手里的名单，撕碎了。", title, note, ["周叙"])
+    assert not undoes("我夺过周叙手里的名单。", title, note, ["周叙"]) and not undoes("我把登记联撕碎。", title, note)

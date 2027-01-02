@@ -13,12 +13,12 @@ from typing import Any
 from pydantic import BaseModel, Field, RootModel
 
 from coc_runner.application.npc_voice import plain_text, runs, sentences, voices_here
-from coc_runner.application.own_ideas import far_away, things_in
+from coc_runner.application.own_ideas import ONLY_GRABS, far_away, things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, keeps_quiet, lets_slip, offer, offers_to_all, plain_facts, said_before, spoken_of, straight
 from coc_runner.application.who_has_it import kept, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
-from coc_runner.domain.belongings import out_of_reach_now, undoes, wrests
+from coc_runner.domain.belongings import only_grabs, out_of_reach_now, undoes, wrests
 from coc_runner.domain.blows import Blow, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
@@ -312,6 +312,7 @@ def his_aim(view: InvestigatorView) -> str:
     return cut(tie.motivation if tie else next(iter([*private.personal_goals, *private.private_notes]), "") if private else "", 200)
 
 
+SO_IT_IS = "这件事就这样定了：{}。"
 CAUGHT = "{}一转头，正看见{}{}"
 NOT_UNSEEN = "做成了，只是没瞒住"
 FOR_YOURSELF = "这一轮先为自己走一步，别管查案。你真正要的是：{}眼前谁、哪样东西跟这件事有关，就冲着去：藏起来、抢过来、骗过去；队友碍事，就对队友动手。"
@@ -390,11 +391,11 @@ def snatches(session: SessionState, source: AuthoritativeAction) -> tuple[Sessio
 
 
 def not_his_to_take(session: SessionState, actor_id: str, text: str) -> str:
-    """Why he cannot pocket or tear up this thing any more, as far as he may know."""
+    """Why he cannot pocket or tear up this thing any more, as far as he may know, or why he had better not try it that way a third time."""
     called = names(session)
     me = called[actor_id]
     there = out_of_reach_now(text, me, kept(session), [name for name in called.values() if name != me])
-    return there.as_known_to(me) if there else ""
+    return there.as_known_to(me) if there else ONLY_GRABS if only_grabs(text, _own_words(session, actor_id, 2)) else ""
 
 
 def noticed(session: SessionState, actor_id: str, text: str) -> bool:
@@ -1324,10 +1325,20 @@ def is_search(offered: Offers, name: str, roll: str) -> bool:
 _ONLY_TALK = re.compile("[吗？?]|如果|要是|要不要|能不能|可不可以|商量|建议|提议|打听|怎么|试|别|不(?!动|省)|没|等.{0,6}再")
 
 
+def may_be_settled(session: SessionState, sources: Iterable[AuthoritativeAction], refused: Iterable[str] = ()) -> dict[str, str]:
+    """What could be settled by these deeds, here and now."""
+    refused = set(refused)
+    return {beat.title: beat.beat_id for beat in auto_table.decisions_here(session, "".join(source.text for source in sources)) if beat.beat_id not in refused}
+
+
+def undone_by(session: SessionState, text: str, decisions: Mapping[str, str]) -> str:
+    """The big thing that has happened because this deed has made an end of something."""
+    notes = {beat.beat_id: beat.keeper_outcome.keeper_note for beat in session.scenario.beats if beat.keeper_outcome}
+    return next((title for title, beat_id in decisions.items() if undoes(text, title, notes.get(beat_id, ""), names(session).values())), "")
+
+
 def settles_it(text: str, titles: Iterable[str]) -> str:
     """“I cut the old tank open and bring him out” is the very thing the ending hangs on, also when the model has not noticed."""
-    if burnt := next((title for title in titles if undoes(text, title)), ""):
-        return burnt
     done = "，".join(part for part in re.split("[，。！；\n“”]", text) if not _ONLY_TALK.search(part))
     common = {title: len(runs(title, size=2) & runs(done, size=2)) for title in titles}
     best = max(common, key=lambda title: common[title], default="")

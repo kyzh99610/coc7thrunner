@@ -21,11 +21,13 @@ PUT_IT_AWAY = "{}前两回刚用过，收起来。这次空着手去做，或者
 MATES_KNOW_NO_MORE = "{}是你的队友，这里的事他知道的不比你多。自己动手去看、去试，或者问在场的别人。"
 NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的东西，或者动身去找。"
 NOT_THERE = "{}，这样拿不到。要么找有它的人要、跟他抢，要么做别的。"
+ONLY_GRABS = "已经连着伸手抢了两轮。换个法子：套话、骗、拿东西换、掉包、叫人作证，或者先放一放，去查案子。"
+NO_MORE = "{}，再也没有了。别再提它，做别的。"
 LETS_IT_PASS = "刚才有这么一件事，「{}」，你像没看见一样。这一轮先冲这个人来：还手、夺回来、当面质问、躲开、告诉别人，挑一样。"
 NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
 
 # Better said twice than a stock phrase: with these the second idea is good enough.
-_NO_GREAT_HARM = tuple(line.partition("{}")[2] or line for line in (LETS_IT_PASS, NOT_THERE, ASKED_BEFORE, NOTHING_MORE, PUT_IT_AWAY, IN_VAIN))
+_NO_GREAT_HARM = tuple(line.partition("{}")[2] or line for line in (LETS_IT_PASS, NOT_THERE, ASKED_BEFORE, NOTHING_MORE, PUT_IT_AWAY, IN_VAIN, ONLY_GRABS))
 
 _TOWARDS = re.compile("(?:去|到|往|回|进|奔|赶|冲|跑|溜|摸|上|下|离开|走|从|向|朝|通|在|是|叫|找|说起?|提到?|问|画着|写着|标着|关于|[“「（])(?:了|着|那个?|这个?)?$")
 _ABOUT_THE_WORLD = re.compile("谁|哪|几[个点年天层]|多少|什么|有没|是不是|[吗？?]$")
@@ -100,7 +102,10 @@ def without_echo(text: str, heard: Iterable[str]) -> str:
 
 
 def without_staring(text: str, before: Iterable[str]) -> str:
-    """“I fix my eyes on him and ask”, all three of them, every round. He may just ask."""
+    """“I fix my eyes on him and ask”, all three of them, every round. He may just ask. And not everything is done “一把”."""
+    before = list(before)
+    if any("一把" in old for old in before):
+        text = re.sub("^(我)一把(?=[抢夺拽扯抄抓揪抽撕推拉掀])", r"\1", text)
     if not any("盯着" in old or "盯住" in old for old in before):
         return text
     return re.sub("^我(?:死死|紧紧)?盯[着住]([^，。：“”]{1,8}?)(?:的(?:眼睛|脸))?，?(?:问道?|追问|逼问)(?:他|她|它)?(?=[^，。：“”])", r"我问\1，", text)
@@ -159,7 +164,7 @@ def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str],
     if wronged:
         return LETS_IT_PASS.format(wronged)
     if not_there:
-        return NOT_THERE.format(not_there)
+        return not_there if not_there == ONLY_GRABS else NO_MORE.format(not_there) if not not_there.endswith(("身上", "动过")) else NOT_THERE.format(not_there)
     if asked := asks_the_same(text, taken):
         return SAME_QUESTION.format(asked)
     if asked := asked_in_vain(text, earlier):

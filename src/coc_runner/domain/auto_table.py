@@ -182,7 +182,7 @@ def _pairs_of(*texts: str) -> set[str]:
 
 def _speaks_of(session: SessionState, said: str, beat: ScenarioBeat) -> bool:
     """The players mean this very deed. Naming the place or a person is not enough, and nobody fails by a slip of the tongue."""
-    if undoes(said, beat.title):
+    if undoes(said, beat.title, beat.keeper_outcome.keeper_note if beat.keeper_outcome else "", [person.display_name for person in session.participants]):
         return True
     names = _pairs_of(session.scenario.title, *(scene.title for scene in session.scenario.scenes), *(npc.name for npc in session.scenario.npcs))
     deed = {pair for pair in _pairs(beat.title) - names if "的" not in pair}

@@ -10,8 +10,8 @@ import re
 _SPOKEN = re.compile("“[^”]*”?|「[^」]*」?")
 _TAKES = "抓起|抄起|拿起|拿走|拿过|抢过来?|抢走|抢下|夺过来?|夺走|夺下|抽走|抽出|扯下|扯过|扯走|撕下|撕掉|撕碎|撕毁|撕了|烧掉|烧了|偷走|偷出|顺走|捡起|收起|摸走|揣起|取下|取走|拽过|抢|夺|偷|撕|烧"
 _ON_ME = re.compile("(?:塞|揣|藏|收|装|放|掖|别)(?:进|到|在|入)(?:我|自己)?(?:的|贴身)?的?[^，。]{0,4}(?:口袋|兜|怀|衣|内袋|袖|身上|包里?|背包|鞋|袜|腰)|揣起来|收起来|藏起来|(?:塞|揣)进怀")
-_GONE = re.compile("撕(?:碎|毁|掉|烂|了(?!下))|撕成|烧(?:掉|毁|了|成灰)|点着|扔进(?:炉|火|灶|水|河|井|江|海)|丢进(?:炉|火|灶|水|河|井|江|海)|塞进(?:炉|火|灶)|(?:扔|丢|沉)(?:进|到|入|下)(?:了)?(?:河|江|海|湖|井|水|火|炉|灶)|嚼碎|吞下去|咽下去|毁掉|砸碎|砸烂|踩碎")
-_HOW = (("撕", "撕了"), ("烧|点着|炉|火|灶", "烧了"), ("水|河|井|江|海", "扔进水里了"), ("嚼|吞|咽", "吞下去了"), ("", "毁了"))
+_GONE = re.compile("(?:撕|剪|砍|劈|割|砸|摔|踩|踏|炸|折|掰|拧|捏)(?:碎|毁|掉|烂|断|裂|成)|(?:撕|剪|烧|砸|毁)了(?!下)|撕得粉碎|烧(?:掉|毁|成灰)|熔(?:掉|化|了|成)|点着|扔进(?:炉|火|灶|水|河|井|江|海)|丢进(?:炉|火|灶|水|河|井|江|海)|塞进(?:炉|火|灶)|(?:扔|丢|沉)(?:进|到|入|下)(?:了)?(?:河|江|海|湖|井|水|火|炉|灶)|嚼碎|吞下去|咽下去|毁掉|沉(?:进|到|入|下)")
+_HOW = (("撕", "撕了"), ("剪", "剪碎了"), ("烧|点着|炉|火|灶", "烧了"), ("熔", "熔掉了"), ("砸|摔|踩|踏|炸", "砸烂了"), ("砍|劈|割|折|掰|拧", "弄断了"), ("水|河|井|江|海|湖|沉", "沉进水里了"), ("嚼|吞|咽", "吞下去了"), ("", "毁了"))
 _NO_THING = re.compile("^(?:他|她|它|你|我|人|手|门|东西|口袋|衣领|领子|头发|胳膊|手腕|袖子|这|那|一)?$|手腕$|衣领$|头发$|胳膊$|喉咙$|袖口$|电话$|火柴$|烟$")
 
 
@@ -48,11 +48,14 @@ def taken(text: str, people: Iterable[str] = ()) -> Taken | None:
     return Taken(thing, "", holder) if _ON_ME.search(rest) or re.search("抢|夺|偷|顺走|拿走|抽走|摸走|取走|撕下|扯[下过走]|拽过", found[0]) else None
 
 
-def undoes(said: str, title: str) -> bool:
-    """“I hold the register over the stove till it is ash” is the big thing the module calls “burning the register”."""
+def undoes(said: str, title: str, note: str = "", people: Iterable[str] = ()) -> bool:
+    """“I hold the register over the stove till it is ash” is the big thing the module calls “burning the register”.
+    ``note``: where the module says what counts, and by what other names the thing goes."""
     if not _GONE.search(title):
         return False
-    return any(found.gone and (found.thing in title or len(found.thing) > 2 and found.thing[-2:] in title) for part in re.split("[。！？\n]", said) if (found := taken(part)))
+    people = list(people)
+    counts = title + "".join(part for part in re.split("[。！？\n]", note) if (_GONE.search(part) or "毁" in part) and not re.search("不算|不是", part))
+    return any(found.gone and (found.thing in counts or len(found.thing) > 2 and found.thing[-2:] in counts) for part in re.split("[。！？\n]", said) if (found := taken(part, people)))
 
 
 def the_same(one: str, other: str) -> bool:
@@ -103,6 +106,15 @@ def out_of_reach_now(text: str, me: str, kept: Iterable[Kept], others: Iterable[
     if not there or there.by == whom and not there.gone or there.by == me and not there.gone and (found.gone or not _ON_ME.search(text) and found.out_of == ""):
         return None
     return there
+
+
+_GRABS = re.compile("抢|夺|拽(?:过|走|下|出)|扯(?:过|走|下|出)")
+
+
+def only_grabs(text: str, before: Iterable[str]) -> bool:
+    """A third round of snatching: whoever has snatched twice running has to think of something else."""
+    lately = list(before)[-2:]
+    return len(lately) == 2 and all(_GRABS.search(_SPOKEN.sub("", one)) for one in [*lately, text])
 
 
 def wrests(text: str, others: Iterable[str]) -> tuple[str, str]:
