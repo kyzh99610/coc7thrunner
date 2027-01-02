@@ -576,7 +576,8 @@ def test_nobody_is_sent_out_of_the_room_by_the_one_who_tells_it() -> None:
 
 
 @pytest.mark.parametrize("text, on", [
-    ("我掀开十七号钩上的肉，把周叙撕下来的左肩肉割下来。", ""), ("我把周叙给的绳子砍断。", ""), ("我把周叙的头按进水里砸。", "周叙"), ("我朝周叙受伤的腿踢过去。", "周叙"), ("我把周叙的左肩一刀砍开。", "周叙")])
+    ("我掀开十七号钩上的肉，把周叙撕下来的左肩肉割下来。", ""), ("我把周叙给的绳子砍断。", ""), ("我把周叙的头按进水里砸。", "周叙"), ("我朝周叙受伤的腿踢过去。", "周叙"), ("我把周叙的左肩一刀砍开。", "周叙"),
+    ("我把周叙手里的绳子砍断。", ""), ("我抢过刀，往周叙左手新长的肉上砍。", "周叙"), ("我抄起刀，对着江宁背上的肉砍。", "江宁")])
 def test_what_he_has_torn_off_is_not_he(text: str, on: str) -> None:
     assert struck(text, "林舟", ["周叙", "江宁"]) == on
 
@@ -650,3 +651,18 @@ def test_what_was_written_in_a_book_that_is_ashes_is_found_by_nobody(app) -> Non
     here = {lead.clue.title for lead in auto_table.within_reach(now)}
     assert "四百一十二个手印" in here and "四百一十二个手印" not in offered, "nobody can leaf through it any more"
     assert all(title in offered for title in here if title != "四百一十二个手印"), "but what the case hangs on is never lost"
+
+
+def test_a_bucket_is_a_bucket_and_meat_off_a_hook_is_meat() -> None:
+    sheet = type("Sheet", (), {"weapons": [], "melee_weapons": []})()
+    assert [in_hand(text, sheet).label for text in ("我抄起地上铁桶砸顾三。", "我抄起桌上的花瓶砸向江宁。", "我抓起搪瓷缸，砸在江宁头上。")] == ["铁桶", "花瓶", "搪瓷缸"]
+    assert taken("我一把扯下十七号钩上那肉，撕开背面的皮。").thing == "肉"
+
+
+def test_nobody_is_grabbed_by_the_collar_from_another_room_and_hacking_is_no_first_aid(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "cold_store_three", 2)
+    now = _saved(app, session_id)
+    assert words.not_here(now, "我抓起钱立冬的衣领，拽到车前。") and words.not_here(now, "我一把拽过冯守田。") and not words.not_here(now, "我一把拽过邱大海。")
+    deed = lambda text: type("Deed", (), {"text": text, "actor_id": now.participants[0].actor_id})()  # noqa: E731
+    offered = {"急救": "skill:急救", "力量": "attribute:str", words.NO_ROLL: ""}
+    assert words.what_fits(now, deed("我抢过刀，往那只手上的肉砍。"), offered, "急救") != "急救" and words.what_fits(now, deed("我拿听诊器贴在胸口上听心跳。"), offered, "急救") == "急救"

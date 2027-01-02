@@ -24,7 +24,7 @@ _WHERE = re.compile("喉咙|脖子|咽喉|脑袋|头|脸|鼻子|眼睛|胸口|�
 
 
 def _blow_on(called: str) -> re.Pattern[str]:
-    called = f"(?:{called})(?![^，。；的]{{0,5}}(?:下来|出来|下|走|掉|过|给)的|[^，。；的]{{1,6}}的(?![左右]?(?:{_WHERE.pattern})))"  # “I cut up the meat that 周叙 has torn off”: nobody cuts 周叙.
+    called = f"(?:{called})(?![^，。；的]{{0,5}}(?:下来|出来|下|走|掉|过|给)的|(?!的?[左右]?(?:{_WHERE.pattern})(?![里中]))[^，。；的]{{1,6}}的(?![左右]?(?:{_WHERE.pattern})))"  # “I cut up the meat that 周叙 has torn off”: nobody cuts 周叙.
     return re.compile(
         f"(?:{_HITS}){_ON}(?:{called})(?!{_HIS_THINGS})"
         f"|(?:朝|向|对|冲|往|照|对准|瞄准)(?:着|准)?(?:{called})(?!{_HIS_THINGS})[^，。；]{{0,8}}?(?:{_HITS}|挥|抡)"
@@ -96,7 +96,7 @@ def in_hand(text: str, sheet: Character) -> Weapon:
         return found
     if "咬" in told:
         return Weapon("牙", _FISTS.damage)
-    thing = re.search("(?:抄起|抓起|抡起|举起|拎起|捡起|操起|端起)[^，。；]*?([^，。；的里上下旁边根]{2,5})(?=[，。；]|$)", told)
+    thing = re.search("(?:抄起|抓起|抡起|举起|拎起|捡起|操起|端起)[^，。；]*?([^，。；的里上下旁边根砸扔抽拍打甩敲朝往照对冲向就]{2,5})(?=[，。；砸扔抽拍打甩敲朝往照对冲向就]|$)", told)
     return Weapon(thing[1], _FISTS.damage) if thing and re.search("砸|扔|抽|拍|打|甩|敲", told) else _FISTS
 
 

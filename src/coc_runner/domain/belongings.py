@@ -29,7 +29,7 @@ class Taken:
 
 def _bare(thing: str) -> str:
     """“桌上那张写着乘客姓名的登记联” is the 登记联."""
-    thing = re.split("的|手里|手中|怀里|身上|桌上|地上|墙上|口袋里", thing)[-1]
+    thing = re.split("的|手里|手中|怀里|身上|桌上|地上|墙上|口袋里|上(?=[那这])", thing)[-1]
     if single := re.fullmatch(f"(?:了|过|下|来)*[那这一两几半]+[张页本份封捆叠串把块根枚只个件条卷沓副盒盏支]([{_SINGLE}])", thing):
         return single[1]  # “一块肉” is meat.
     thing = re.split("[那这](?:[一两几半])?[张页本份封捆叠串把块根枚只个件条卷沓副盒盏支](?=.{2})", thing)[-1]

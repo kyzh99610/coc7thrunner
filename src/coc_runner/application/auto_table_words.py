@@ -1281,7 +1281,7 @@ def not_here(session: SessionState, text: str) -> tuple[ScenarioNPC, str] | None
 
     def sought(npc: ScenarioNPC) -> str:
         word = re.escape(called_by(npc, told))
-        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着住]|约上?|走到|走向|凑[到近]|靠近|看着|盯着|拍拍|(?<=^我)看|挡在)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸|房|家|书|桌))|^{word}(?:小姐|先生|太太|夫人|女士|医生|警官|老板|老师|教授|神父)?[，,：:]", told) else ""
+        return word if word and re.search(f"(?:问|找|给|跟|和|向|对|劝|骗|诈|求|喊|威胁|拦住|抓住|揪住|叫[住上]?|喊上|带[上着]|拉[上着住]|约上?|走到|走向|凑[到近]|靠近|看着|盯着|拍拍|(?<=^我)看|挡在|抓起|拽[住过着起]?|揪[住着]?|扯[住过着]|按[住倒着]?|拖[住过着]?|抱[起住着]|扶[起住着]|砸|打|踢|砍|割|捅|推[开倒]?)(?:了|着|一下)?{word}(?!神?像|雕|画|照|的(?:照片|画像|尸|房|家|书|桌))|^{word}(?:小姐|先生|太太|夫人|女士|医生|警官|老板|老师|教授|神父)?[，,：:]", told) else ""
     wanted = [(npc, word) for npc in session.scenario.npcs if (word := sought(npc))]
     return None if not wanted or any(npc.npc_id in here for npc, _ in wanted) else wanted[0]
 
@@ -1419,7 +1419,12 @@ def what_fits(session: SessionState, source: AuthoritativeAction, choices: Mappi
         return next((label for label in [*fitting, *choices] if choices[label] in _PERSUADES), roll)
     if fitting and (roll == NO_ROLL and lays_hands_on(source.text) or roll != NO_ROLL and roll not in fitting and choices[roll].startswith("attribute:") and choices[roll] != "attribute:luck"):
         return fitting[0]
+    if choices.get(roll) == "skill:急救" and not _DOCTORS.search(source.text):
+        return fitting[0] if fitting else NO_ROLL  # To hack at somebody's hand with a knife is no first aid.
     return roll
+
+
+_DOCTORS = re.compile("包扎|止血|急救|救[他她它活人醒]|抢救|伤口|伤势|听诊|脉搏|把脉|心跳|呼吸|瞳孔|缝[合上]|绷带|消毒|体温|尸|死因|昏|晕|症|药|[烧烫冻]伤|吐")
 
 
 def only_looks(label: str) -> bool:

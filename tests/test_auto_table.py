@@ -123,8 +123,8 @@ def test_every_module_plays_itself_to_an_ending(app, template, players, nonsense
     done = _play(_seat(app, session_id), session_id, StandIn(players, nonsense=nonsense))
     now = _saved(app, session_id)
     assert done[-1] == Kind.CLOSED and now.status == SessionStatus.COMPLETED and now.scenario_resolution is not None
-    # The tide module only has its good ending for players who act at the same moment in two places.
-    if template != "three_minute_tide":
+    # The tide module only has its good ending for players who act at the same moment in two places, and in the cold store the man is dead if the switch comes first.
+    if template not in {"three_minute_tide", "cold_store_three"}:
         assert now.scenario_resolution.outcome == ScenarioConclusionOutcome.RESOLVED
     assert done.count(Kind.TELL) <= 45
     # What the ending hangs on is always said out loud, whatever the model leaves out.
