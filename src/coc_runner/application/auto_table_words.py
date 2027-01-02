@@ -190,7 +190,7 @@ def empty_claims(session: SessionState, sources: Sequence[AuthoritativeAction]) 
     return found
 
 
-_NOT_YET = re.compile("智能手机|手机|微信|短信|互联网|上网|网上|搜索引擎|二维码|扫码|无人机|自拍|导航仪|GPS")
+_NOT_YET = re.compile("智能手机|手机|(?<![细轻])微信|发短信|互联网|上网(?=[查搜找])|(?<![渔蛛丝铁])网上(?=[查搜])|搜索引擎|二维码|扫码|无人机|自拍|GPS")
 
 
 def ahead_of_its_time(session: SessionState, text: str) -> str:
@@ -201,7 +201,7 @@ def ahead_of_its_time(session: SessionState, text: str) -> str:
     story = session.scenario
     told = "".join([story.hook, *(scene.summary for scene in story.scenes), *(clue.text for clue in story.clues), *(line for npc in story.npcs for line in npc.tells)])
     long_ago = settings is not None or re.search(r"1[5-9]\d\d ?年", told)
-    return "" if not long_ago or _NOT_YET.search(told) or re.search(r"(?:20\d\d|199[5-9]) ?年", told) else {"上网": "网", "网上": "网", "扫码": "二维码", "自拍": "手机"}.get(found[0], found[0])
+    return "" if not long_ago or _NOT_YET.search(told) or re.search(r"(?:20\d\d|199[5-9]) ?年", told) else {"上网": "互联网", "网上": "互联网", "扫码": "二维码", "自拍": "手机", "发短信": "手机短信"}.get(found[0], found[0])
 
 
 _AT_A_THING = re.compile("(?:(?:躲|藏|钻|爬)[在到进上]?|(?:打|撬|推|掀|翻)开|[往朝]|对着)(?:了|那[个座口扇]?)?([一-鿿]{2,5}?)(?:后面?|背后|里面?|下面?|上面?|旁边?|撒|扔|倒|喊|大喊|看看|一看|$|[，。！])")

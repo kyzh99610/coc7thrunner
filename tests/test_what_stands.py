@@ -281,7 +281,7 @@ def test_nobody_pulls_a_telephone_out_of_his_pocket_in_1985(app) -> None:  # noq
     now = say("我掏出手机拍照。")
     old, new = (now.model_copy(update={"scenario": now.scenario.model_copy(update={"hook": hook})}) for hook in ("1985 年的冬天，邮局停了电。", "2019 年的冬天，邮局停了电。"))
     assert words.ahead_of_its_time(old, "我掏出手机拍照。") == "手机" and not words.ahead_of_its_time(new, "我掏出手机拍照。") and not words.ahead_of_its_time(old, "我举起照相机拍照。")
-    assert words.ahead_of_its_time(old, "我上网查查他。") == "网"
+    assert words.ahead_of_its_time(old, "我上网查查他。") == "互联网" and not words.ahead_of_its_time(old, "我看看渔网上沾着什么，有没有细微信号。")
 
 
 def test_as_i_said_is_for_somebody_who_has_said_it() -> None:
