@@ -46,10 +46,16 @@ def test_there_is_nothing_to_complain_about_in_our_own_stories(name: str) -> Non
     ("六十一张票", "没加引号", {"clues__0__title": "六十一张票", "clues__0__text": "邹玉梅说，卖了六十一张，你们自己数。"}),
     ("真相大白", "动词开头", {"keeper_outcomes__0__title": "真相大白"}),
     ("开场", "哪一年", {"hook": "县工人浴室的售票员托人找到你们：今晚卖了六十一张票，湿拖鞋却是六十二双。"}),
+    ("开场", "焦顺", {"hook": "1984 年冬至，县工人浴室。给你们开门的是焦顺，他压低了嗓子说：“里头有人咳嗽。”"}),
 ])
 def test_what_would_make_an_evening_stall_is_pointed_out(where: str, what: str, changes: dict[str, Any]) -> None:
     told = _said(**changes)
     assert where in told and what in told[where], told
+
+
+def test_a_letter_needs_no_entry_of_its_own() -> None:
+    for hook in ("1984 年冬至，门房递来一封信，信上说：“救救我。”", "1984 年冬至，邹玉梅拦住你们说：“别进去。”", "1984 年冬至，有人喊：“水放不完了！”"):
+        assert "开场" not in _said(hook=hook), hook
 
 
 def test_a_story_without_a_choice_or_with_an_ending_nobody_reaches() -> None:

@@ -54,6 +54,24 @@ def _nobody_in_the_book(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
                 break
 
 
+_OPENS_HIS_MOUTH = (re.compile("(?:是|叫)([一-鿿]{2,4})，[^。！？“]{0,20}$"),
+                    re.compile("(?:^|[。！？；\n])([一-鿿]{2,4}?)(?:压低了?[嗓声][子门音]|低声|小声|悄声|大声|忽然|突然|一直|总)?(?:说|道|喊|问|嚷|念叨|嘟囔|开口)[^。“，]{0,6}[：，]?$"))
+_FROM_AFAR = re.compile("信|电话|电报|广播|留言|[字纸]条|日记|录音|话筒|传说|老话")
+_NOBODY_IN_PARTICULAR = re.compile("[他她它你我您们谁]|有人|大家")
+
+
+def _speaks_first(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
+    """Whoever lets them in has the first word, and is the first one they turn round to."""
+    everybody = [npc.name for npc in draft.npcs]
+    known = runs(*map(_about, draft.npcs), size=2)
+    for lead in draft.hook.split("“")[:-1]:
+        before = re.sub("^[^”]*”", "", lead)
+        said = next((found[1] for sign in _OPENS_HIS_MOUTH if (found := sign.search(before))), "")
+        if said and not _NOBODY_IN_PARTICULAR.search(said) and not _FROM_AFAR.search(before[before.rfind("。") + 1:]) and not runs(said, size=2) & known and not any(
+                called in before[before.rfind("。") + 1:] for name in everybody for called in goes_by(name, everybody)):
+            yield Advice("开场", f"“{said}”在开场里开口说了话，人物里却没有这个人。玩家第一个要问的多半就是他：给他一张人物卡，或者写明他说完就走了。")
+
+
 def _people(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
     for npc in draft.npcs:
         lines = [line for line in npc.tells.splitlines() if line.strip()]
@@ -146,5 +164,5 @@ def _endings(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
 
 
 def playability(draft: ScenarioAuthoringDraft) -> list[Advice]:
-    found: Iterable[Advice] = (advice for look in (_secrets, _nobody_in_the_book, _people, _said_by_somebody_else, _in_sight, _ways_on, _endings, _look) for advice in look(draft))
+    found: Iterable[Advice] = (advice for look in (_secrets, _nobody_in_the_book, _speaks_first, _people, _said_by_somebody_else, _in_sight, _ways_on, _endings, _look) for advice in look(draft))
     return list(dict.fromkeys(found))
