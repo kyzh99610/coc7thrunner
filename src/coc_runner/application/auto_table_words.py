@@ -1831,6 +1831,18 @@ def without_half_of_it(text: str, learns: str) -> str:
     return mended(part for part in sentences(text) if len(own := runs(part, size=2)) < 3 or len(own & theirs) < .6 * len(own)).strip()
 
 
+def with_what_they_learn(text: str, learns: str, *, does: str, name: str) -> str:
+    """The module's own words, whenever the model has left something out. What is down as found has to have been told.
+
+    ``does``: what he was doing. If that had nothing to do with it, it catches his eye all the same."""
+    theirs = runs(learns, size=2)
+    if len(theirs & runs(text, size=2)) >= .6 * len(theirs):
+        return text
+    kept = without_half_of_it(text, learns)
+    by_the_way = "" if has_to_do(f"{does}{text}", learns) else f"就在这时，{name}又留意到一件事。"
+    return "\n".join(filter(None, (kept, f"{by_the_way}{learns}")))
+
+
 def mended(parts: Iterable[str]) -> str:
     """What is left after taking sentences out. “他开口了：” with nothing behind it gets a full stop."""
     lines = (_finished(line.strip()) for line in "".join(parts).replace("“”", "").split("\n"))

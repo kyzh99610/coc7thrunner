@@ -618,3 +618,13 @@ def test_nobody_explains_how_to_do_what_has_been_done() -> None:
 def test_whoever_asks_no_more_is_the_one_who_was_asked() -> None:
     assert words.by_name("没再追问，只是把门偏了偏。", "周叙", hears="顾三") == "顾三没再追问，只是把门偏了偏。"
     assert words.by_name("没再追问，只是把门偏了偏。", "周叙") == "没再追问，只是把门偏了偏。"
+
+
+def test_what_is_down_as_found_has_been_told() -> None:
+    """Somebody held his mate's hand, and the paper without a signature was ticked off as found. Not one word of it had been said."""
+    paper = "离职单上写着“自动离职”，日期是 12 月 23 日，本人签字那一栏空着，经办人是常顺。"
+    told = lambda text, does: words.with_what_they_learn(text, paper, does=does, name="林舟")  # noqa: E731
+    assert told("林舟按住周叙的手，周叙没挣开。", "我按住周叙的手。") == f"林舟按住周叙的手，周叙没挣开。\n就在这时，林舟又留意到一件事。{paper}"
+    assert told("林舟翻开人事夹，里面有张离职单。", "我翻离职单。") == f"林舟翻开人事夹，里面有张离职单。\n{paper}"
+    whole = f"林舟翻开人事夹。{paper}"
+    assert told(whole, "我翻离职单。") == whole

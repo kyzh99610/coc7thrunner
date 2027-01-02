@@ -885,7 +885,9 @@ class AutoTableService:
             spoken_to, clues = {one.name: words.listener(session, one.action.text) for one in told}, {one.name: one.learns for one in told}
             said = {name: words.by_name(text, name, hears=spoken_to[name], keep=clues[name]) for name, text in said.items()}
         said |= {one.name: words.beaten_out_of_him(session, one, said[one.name]) for one in told if one.blow and one.blow.marks and one.blow.lands}
-        said = words.seen_once(words.said_once(said)) | {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
+        said = words.seen_once(words.said_once(said))
+        said |= {one.name: words.with_what_they_learn(said[one.name], one.learns, does=one.action.text, name=one.name) for one in told if one.learns}
+        said |= {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
         # “No, there is no gun on your sheet”, and then the shot rings through the hall.
         after = words.fresh("" if ruling.claims else words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])
         if len(session.participants) > 1:

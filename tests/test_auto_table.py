@@ -23,7 +23,7 @@ from coc_runner.config import Settings
 from coc_runner.domain import auto_table
 from coc_runner.domain.auto_seats import TEMPERS, AutoTable
 from coc_runner.domain.dice import roll_d100
-from coc_runner.domain.models import ScenarioConclusionOutcome, SessionState, SessionStatus, ViewerRole
+from coc_runner.domain.models import ClueProgressState, ScenarioConclusionOutcome, SessionState, SessionStatus, ViewerRole
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.main import create_app
 from tests.table import Seat
@@ -116,7 +116,8 @@ def _play(table: AutoTableService, session_id: str, model: StandIn, *, steps: in
 
 @pytest.mark.parametrize(("template", "players", "nonsense"), [
     ("fog_harbor_bells", 3, 0), ("whispering_guesthouse", 2, .3), ("midnight_archive", 4, 0), ("blackout_clinic", 1, 0),
-    ("three_minute_tide", 2, 0), ("last_goodnight", 3, 1), ("last_empty_car", 2, 1), ("missing_rainfall", 4, .3)])
+    ("three_minute_tide", 2, 0), ("last_goodnight", 3, 1), ("last_empty_car", 2, 1), ("missing_rainfall", 4, .3),
+    ("sixty_second_slippers", 3, 0), ("cold_store_three", 3, .3)])
 def test_every_module_plays_itself_to_an_ending(app, template, players, nonsense) -> None:
     _, session_id = _open_table(app, template, players)
     done = _play(_seat(app, session_id), session_id, StandIn(players, nonsense=nonsense))
@@ -131,6 +132,10 @@ def test_every_module_plays_itself_to_an_ending(app, template, players, nonsense
     for beat in now.scenario.beats:
         if beat.keeper_outcome and beat.beat_id in now.progress_state.completed_beats:
             assert len(words.runs(beat.title, size=2) & said) >= .6 * len(words.runs(beat.title, size=2)), beat.title
+    # And so is whatever is down as found.
+    for clue in now.scenario.clues:
+        if clue.status == ClueProgressState.SHARED_WITH_PARTY and clue.text:
+            assert len(words.runs(clue.text, size=2) & said) >= .6 * len(words.runs(clue.text, size=2)), clue.title
     page = Seat(app, "主持人").open(f"/app/sessions/{session_id}/recap")
     assert now.scenario_resolution.conclusion_title in page.text
 

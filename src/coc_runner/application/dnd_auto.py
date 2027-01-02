@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from coc_runner.application import dnd_auto_words as words
 from coc_runner.application.auto_table import LAST_CALL, NOT_ANSWERED, SAID_BEFORE, SAID_NOTHING, WAITING, Kind, Next
-from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_a_proposal, as_declaration, by_name, cut, fresh, in_nobodys_mouth, is_crowd, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, only_a_question, own_way, said_once, same_again, split_up, talks_round, to_all, together, told_by_keeper, where_to, whole, with_his_answer, without_half_of_it, works_on
+from coc_runner.application.auto_table_words import AT_A_COST, ON_THE_WAY, TOGETHER, Aside, PlayerTurns, agreed_to_go, as_a_proposal, as_declaration, by_name, cut, fresh, in_nobodys_mouth, is_crowd, led_astray, left_unanswered, nobody_speaks_for, not_so, nothing_handed_over, nothing_settled, off_the_map, only_a_question, own_way, said_once, same_again, split_up, talks_round, to_all, together, told_by_keeper, where_to, whole, with_his_answer, with_what_they_learn, works_on
 from coc_runner.application.dnd_auto_words import DndRuling, DndTelling, HeroRuling, Offers, RoundTold, Told, all_ai
 from coc_runner.application.local_llm_service import LocalLLMAssistantRequest, LocalLLMService, LocalTurnDraftUnavailable, require_this_computer
 from coc_runner.application.npc_voice import runs
@@ -670,8 +670,8 @@ def _spoken(table: Table, told: Sequence[Told], answer: DndTelling | None, then:
             text = by_name(text, one.name, hears=words.asks_somebody(table, one.does), keep=one.learns or one.missed or "")
         if one.name in says and dodges(text, [*says[one.name], *words.mentioned(table, one.does)]):
             text = ""  # What was left once the secrets had gone is no answer.
-        if one.learns and len(runs(one.learns, size=2) & runs(text, size=2)) < .6 * len(runs(one.learns, size=2)):
-            text = f"{without_half_of_it(text, one.learns)}\n{one.learns}".strip()  # The adventure's own words, whenever the model left something out.
+        if one.learns:
+            text = with_what_they_learn(text, one.learns, does=one.does, name=one.name)
         lines.append(text or cut(words.withhold(table, insisted.get(one.name, ""), allowed=open_words), 320) or words.plain_result(one, len(table.log), goes_to=then.get("goes_to", ""), hears=words.asks_somebody(table, one.does), says=says.get(one.name, []), knows=words.mentioned(table, one.does)))
     lines = list(said_once(dict(zip([one.name for one in told], lines, strict=True))).values())
     before = [*(one.text for one in table.log[-12:] if one.kind in {"say", "scene"}), *lines]
