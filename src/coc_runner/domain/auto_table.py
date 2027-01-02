@@ -19,7 +19,7 @@ from coc_runner.domain.scenario_beat_outcome import (
     keeper_confirmed_beat_ids, keeper_outcome_deadline_blocker, keeper_outcome_evidence_sources, requires_keeper_outcome,
 )
 from coc_runner.domain.scenario_resolution import assess_scenario_conclusion, keeper_ending_options
-from coc_runner.domain.turn_evidence import PLAYER_DECLARATION_ACTION_TYPE
+from coc_runner.domain.turn_evidence import KEEPER_SCENE_TRANSITION_ACTION_TYPE, PLAYER_DECLARATION_ACTION_TYPE
 
 _UNSEEN = {ClueProgressState.UNDISCOVERED, ClueProgressState.PARTIALLY_UNDERSTOOD}
 _BEST_FIRST = (ScenarioConclusionOutcome.RESOLVED, ScenarioConclusionOutcome.PARTIAL, ScenarioConclusionOutcome.FAILED,
@@ -300,6 +300,13 @@ def rounds_since(session: SessionState, last: datetime | None) -> int:
                    and action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE and action.action_id not in withdrawn
                    and (last is None or action.created_at > last))
     return max(said.values(), default=0)
+
+
+def just_arrived(session: SessionState) -> bool:
+    """Nobody has been round the table in this place yet, or only once."""
+    came = next((event.created_at for event in reversed(session.timeline)
+                 if event.structured_payload.get("type") == KEEPER_SCENE_TRANSITION_ACTION_TYPE), None)
+    return came is not None and rounds_since(session, came) < 2
 
 
 def nothing_left(session: SessionState) -> bool:

@@ -183,6 +183,21 @@ def beside_the_point(asked: str, text: str) -> bool:
 BESIDE_THE_POINT = "{}问的是数目或者时间，上一遍没有答上。这次第一句就说出来：几年、几点、哪一天、多少个。他真的不知道，就直说不知道。"
 
 
+_LOOKED = re.compile("[记写标列登印刻画]得(?:很|都|十分|非常)?(?:清清楚楚|明明白白|一清二楚|清楚|明白|仔细)|一目了然|(?:名字|人名|日期|号码|编号|数目|内容|地址|字迹)(?:都|全)?(?:在上面|在里面|写着|记着|能认出来)(?=[。，])")
+_TO_MEASURE = re.compile("[量数看查算念认对](?!不)[^，。“]{0,10}?(?:多[宽长高深大重少厚]|几(?:个|层|级|道|条|张|把|点)|有几|谁的(?:名字|字|笔迹|签名)|谁(?:借|签|写|来|领|登记)|哪[天年一](?!样)|什么(?:字|名字|日期|编号|号))")
+_NOT_TO_BE_SEEN = re.compile("没(?:有)?(?:写|标|记|留|印|刻|登记|签|名字|日期|字|人)|看不[清出]|认不[清出]|模糊|糊[了成掉]|空[着白]的?|涂掉|撕掉|划掉|烧[掉没]|磨[掉平]|不见了")
+
+
+def keeps_it_back(does: str, text: str) -> bool:
+    """“The names are all written down quite clearly.” Which names? Whoever reads, counts or measures is told what it says there."""
+    if not text or re.search("[“「《][^”」》]", text) or _A_FIGURE.search(text) or _NOT_TO_BE_SEEN.search(text):
+        return False
+    return bool(_LOOKED.search(text) or _TO_MEASURE.search(re.sub("[“「][^”」]*[”」]?", "", does)))
+
+
+KEPT_BACK = "{}去看、去量、去翻了，上一遍却没说看到的是什么。这次直接讲出来：上面写着什么、多宽、几个、谁的名字。剧本里没有的小事，给一个平常的说法；牵涉真相的，就说死上面没有写。"
+
+
 def says_again(asked: str, text: str, who: str) -> bool:
     """He has said it before, and it answers this question too. That beats “I cannot tell”."""
     words = "".join(re.findall("[“「]([^“”「」]*)[”」]?", text))
@@ -190,7 +205,7 @@ def says_again(asked: str, text: str, who: str) -> bool:
         has_to_do(asked, words, but=(who, who.split("·")[0])) or _WANTS_A_FIGURE.search(asked) and (_A_FIGURE.search(words) or _A_TIME.search(words)))
 
 
-_A_FIGURE = re.compile("[零一两二三四五六七八九十百千半\\d]+(?:个|年|天|点|次|岁|位|人|枚|块|里|条|只|间|层|号|月|日)")
+_A_FIGURE = re.compile("[零一两二三四五六七八九十百千半\\d]+(?:个|年|天|点|次|岁|位|人|枚|块|里|条|只|间|层|号|月|日|指|掌|拳|步|寸|尺|米|厘米|公分|斤|度|格|行|张|本|道)")
 _LETS_OUT = re.compile("说(?!服)|[答讲]|提[到起醒]|补充|告诉|点[点了]?[点头]|摇[摇了]?头|承认|报出|表示|抱怨|嘟囔|嘀咕|念叨|[指递推拿掏翻让松放开给带领写画交]|[叫称]")
 
 
@@ -233,7 +248,7 @@ _PICTURES = {
     "eyes": "眼神|目光|视线|眼底|眼里|眼中|瞳孔", "face": "神色|神情|脸色|面色|表情|嘴角|指节|背影|微微一[怔愣颤]", "voice": "声音(?:低沉|沙哑|颤抖|发颤|平淡|很轻|里)|语气",
     "air": "空气|气氛|气息|弥漫|味道", "quiet": "死寂|寂静|沉默|静得|静悄悄|鸦雀无声", "wind": "风声|窗外|寒意|阴风|夜风|冷风|寒风", "fog": "雾",
     "light": "烛[光火]|灯光|灯火|光线|昏暗|月光|阴影|影子|火光|摇曳", "noise": "声响|低语|嘶吼|拖[拽行]|脚步声|轰鸣|老歌|留声机|翻书声|走调|哄笑|水声|水流声|回荡",
-    "threat": "逼近|(?:什么|有)东西|越来越近|蠢蠢欲动|蠕动|爬[来行向]",
+    "bent": "(?:没(?:有)?|不)抬头|头[也都]?(?:没|不)抬|低着头", "threat": "逼近|(?:什么|有)东西|越来越近|蠢蠢欲动|蠕动|爬[来行向]",
 }
 _QUOTE = re.compile("[“「]([^“”「」]+)[”」]")
 _PICTURE = {name: re.compile(words) for name, words in _PICTURES.items()}

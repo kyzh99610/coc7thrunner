@@ -8,7 +8,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import re
 
-_GUNS = "手枪|左轮|步枪|猎枪|霰弹枪|冲锋枪|机关枪|机枪|枪"
+_GUNS = "手枪|左轮|步枪|猎枪|霰弹枪|冲锋枪|机关枪|机枪|(?<![割焊喷水钉标胶气烟花])枪"  # Somebody with a cutting torch (割枪) is no gunman.
 _WEIGHTY = re.compile(f"万能钥匙|钥匙|{_GUNS}|炸药|雷管|手雷|手榴弹|炸弹|燃烧瓶|汽油|搜查令|逮捕令|拘捕令|逮捕证|委任状|授权书|介绍信|通行证|警徽|警官证|证件|密码"
                       "|护身符|圣水|解药|毒药|血清|治疗药水|药水|法术?卷轴|卷轴|魔杖|魔法剑|支票")
 # Out of nowhere, or out of one's own pocket. “从抽屉里拿出钥匙” is somebody trying a drawer.

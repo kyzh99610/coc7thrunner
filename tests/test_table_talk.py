@@ -442,7 +442,7 @@ def test_the_thing_in_the_cave_does_not_walk_into_the_shop_with_an_old_book(app)
     clue = next(one for one in now.scenario.clues if one.clue_id in scene.linked_clue_ids)
     runtime = now.canonical_state.npc_runtime[npc.npc_id]
     npc.initial_scene_id = runtime.active_scene_id = None
-    runtime.present_in_scene, clue.text = False, f"旧书上写着{npc.name}的事。"
+    runtime.present_in_scene, scene.summary, clue.text = False, "窗下一张空桌子。", f"旧书上写着{npc.name}的事。"
     for note, comes in (("想保住这家店。", True), ("不是人。吞吃声音。", False), ("和沈默是同一个人，眼下用沈默这个名字。", False), ("故事开始前就死了。", False)):
         npc.keeper_notes = [note]
         assert (npc in auto_table.may_enter(now)) is comes, note

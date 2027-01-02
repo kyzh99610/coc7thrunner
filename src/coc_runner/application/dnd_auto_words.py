@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from coc_runner.application.auto_table_words import NO_CHANGE, cut, for_model, mended, one_side, sentences, some_people, speaks_up, spoken_without, talks_round, tempers, without_slips
 from coc_runner.application.npc_voice import plain_text, runs
+from coc_runner.application.own_ideas import things_in
 from coc_runner.application.straight_answers import LEAD, answers_to, everyday, fitting, has_to_do, lets_slip, offer, offers_to_all, plain_facts, spoken_of, straight
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.dnd.bestiary import BESTIARY
@@ -148,7 +149,7 @@ def player_context(table: Table, heroes: Sequence[Hero], said_now: Sequence[str]
         })
     shown = next((one.text for one in reversed(first.log) if one.kind == "say" and one.entry_id not in private), "")
     context = {
-        "you_play": playing, "place": {"name": first.scene_title, "looks_like": cut(table.scene.read_aloud, 300) if table.scene.read_aloud[:40] in "".join(one.text for one in first.log) else ""},
+        "you_play": playing, **({"why_you_came": cut(table.adventure.hook, 260)} if table.adventure.hook else {}), "place": {"name": first.scene_title, "looks_like": cut(table.scene.read_aloud, 300) if table.scene.read_aloud[:40] in "".join(one.text for one in first.log) else ""},
         "others": [{"name": one.name, "about": one.about, "state": one.state} for one in first.others if one.who not in {hero.hero_id for hero in heroes}],
         "recently": [text for text in _spoken(first, 8)] or [shown], "teammates_now": list(said_now),
     }
@@ -160,7 +161,7 @@ def spare_deed(table: Table, hero: Hero, taken: Sequence[str]) -> str:
     before = "".join([*[one.text for one in table.log if one.kind == "deed"][-12:], *taken])
     friend = next((one.name for one in table.heroes if one is not hero and one.fate == "up"), "")
     heard = "".join([table.scene.read_aloud, *(one.text for one in table.log[-12:] if one.kind == "say" and one.only is None)])
-    ideas = ["我把这里从头到尾仔细看一遍，留意不对劲的地方。", *(f"我去问{one.name}，这里最近出过什么怪事。" for one in table.adventure.people if one.name in heard), "我守在门口听着外面的动静，让同伴先忙。",
+    ideas = [*(f"我凑近看看{thing}，有没有哪里不对。" for thing in things_in(table.scene.read_aloud)), "我把这里从头到尾仔细看一遍，留意不对劲的地方。", *(f"我去问{one.name}，这里最近出过什么怪事。" for one in table.adventure.people if one.name in heard), "我守在门口听着外面的动静，让同伴先忙。",
              *(f"我用“{SKILLS[skill][0]}”的本事，把这里再查一遍。" for skill in hero.skills if skill in _LOOKING),
              *([f"我跟着{friend}，替他照看背后。"] if friend else []), "我把火把举高，照照头顶和墙角。", "我请大家先别出声，听听周围的动静。", "我们换个地方看看吧，这里差不多了。"]
     return next((one for one in ideas if one not in before), ideas[-1])

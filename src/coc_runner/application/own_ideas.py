@@ -1,0 +1,96 @@
+"""What an AI player wants to do has to be his own idea, and something that can be done where he stands.
+
+Three players with the same small model ask the same person the same question, or leaf through papers that lie in another house.
+Whoever does gets to think once more and is told why. That makes a better round than a stock phrase."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+import re
+
+from coc_runner.application.npc_voice import runs
+from coc_runner.application.what_stands import mate_asked
+
+NOT_CLEAR = "上一次没说清楚要做什么。盯住眼前一样具体的东西，或者一个人。"
+DONE_BEFORE = "这件事已经做过了，再做也是一样。换一件别的事。"
+SAME_QUESTION = "队友已经在问「{}」了。别再问这一句：去看一样东西，或者问另一件事。"
+ELSEWHERE = "{0}不在这里，那边的东西现在碰不到。要么动身去{0}，要么查眼前的东西。"
+IN_VAIN = "「{}」已经问过好几遍，没有问出来。别再追这一句：换一样东西查，或者动手去做。"
+MATES_KNOW_NO_MORE = "{}是你的队友，这里的事他知道的不比你多。自己动手去看、去试，或者问在场的别人。"
+NOT_AROUND = "{}不在这里，现在问不到。问眼前的人，查眼前的东西，或者动身去找。"
+NOT_INVENTED = "{}那时候还没有。换一样那个年代有的东西。"
+
+_TOWARDS = re.compile("(?:去|到|往|回|进|奔|赶|冲|跑|溜|摸|上|下|离开|走|从|向|朝|通|在|是|叫|找|说起?|提到?|问|画着|写着|标着|关于|[“「（])(?:了|着|那个?|这个?)?$")
+_ABOUT_THE_WORLD = re.compile("谁|哪|几[个点年天层]|多少|什么|有没|是不是|[吗？?]$")
+_BETWEEN_US = re.compile("你|咱|我们|要不要|敢不敢|一起|先|怕|伤|累|冷|饿|疼|痛|信|觉得|打算|怎么办|准备")
+
+
+def question_in(text: str) -> str:
+    """“I lift the lamp: ‘Who lit it?’” asks who lit it, and so does “I ask the widow who lit it”."""
+    if said := "".join(re.findall("[“「]([^”」]*[？?])", text)):
+        return said
+    found = re.search("(?:问|打听|请教)(?:了|着|一下|一?声)?([^。“「]{4,})", re.sub("[“「][^”」]*[”」]?", "", text))
+    return found[1] if found else ""
+
+
+def asks_the_same(text: str, others: Iterable[str]) -> str:
+    """The question somebody else is asking in this very round, if this is it once more."""
+    mine = runs(question_in(text), size=2)
+    for other in others:
+        theirs = runs(said := question_in(other), size=2)
+        if min(len(mine), len(theirs)) >= 3 and len(mine & theirs) >= .6 * min(len(mine), len(theirs)):
+            return re.sub("^[，,：: ]+", "", said)[:30]
+    return ""
+
+
+def asked_in_vain(text: str, earlier: Iterable[str]) -> str:
+    """The question the whole table has been running after for three rounds, if this is it again."""
+    return question_in(text).strip("，,：: ")[:30] if sum(bool(asks_the_same(text, [one])) for one in earlier) >= 3 else ""
+
+
+def far_away(text: str, here: str, places: Iterable[str]) -> str:
+    """The other place whose things he lays his hands on from here. Whoever sets out for it, or only speaks of it, does no such thing."""
+    told = re.sub("(?:问|打听|告诉|请教|聊)[^。；]*", "", re.sub("[“「][^”」]*[”」]?", "", text))
+    for place in sorted({place for place in places if len(place) > 2 and place != here and place not in here and here not in place}, key=len, reverse=True):
+        for found in re.finditer(re.escape(place), told):
+            if _TOWARDS.search(told[:found.start()]) or re.search(f"(?:去|到|往|回|进|赶到|冲到|走到){re.escape(place)}", told):
+                break
+            return place
+    return ""
+
+
+_A_THING = re.compile("(?<![第每])(?:[一两二三四五六七八九十几半数]|那|好几)(?:[张辆把只本盏捆份块圈杯条扇台座封支根排串盒箱包件面幅叠枚瓶壶具副架堆双袋卷页摞])(?:[^，。；：、“”！？]{0,12}的)?([^，。；：、“”！？的]{2,9})")
+_IT_LIES = re.compile("[停放摆压挂搁贴靠堆落倒立站躺散铺盖插横露写刻标留夹朝向对从在是有被还已正也都又很没不和跟与上下里外边旁前后中间着了过亮响摊移推说按晃拉扯飘挪递照]")
+
+
+def things_in(summary: str) -> list[str]:
+    """What somebody could pick up or walk up to in a room: “a yellow handcar stands outermost” has a yellow handcar in it."""
+    found = [word[:cut.start()] if (cut := _IT_LIES.search(word, 1)) else word for word in _A_THING.findall(summary)]
+    return [word for word in dict.fromkeys(found) if 2 <= len(word) <= 6 and not re.search("^(?:人|小时|分钟|年|天|声|步|次|手)|[人们]$", word)]
+
+
+def own_part(text: str, others: Iterable[str]) -> str:
+    """Only the question is somebody else's, and what he does along with it is his own: then he does it without a word."""
+    deed = re.sub("[：:，,]?[“「][^”」]*[”」]", "", text).strip("，。,. ")
+    return f"{deed}。" if "“" in text and len(deed) >= 8 and asks_the_same(text, others) and not question_in(f"{deed}。") and not deed.endswith(("喊", "说", "道")) else text
+
+
+def why_not(text: str, *, me: str, taken: Sequence[str], players: Iterable[str], here: str = "", places: Iterable[str] = (),
+            away: str = "", too_early: str = "", again: bool = False, earlier: Iterable[str] = ()) -> str:
+    """What is wrong with this idea, for the one who had it, or nothing. ``again``: he or somebody else has done the same already.
+    ``away``: whom he turns to, and that one is not here. ``earlier``: what everybody has done in the rounds before."""
+    if not text:
+        return NOT_CLEAR
+    if too_early:
+        return NOT_INVENTED.format(too_early)
+    if asked := asks_the_same(text, taken):
+        return SAME_QUESTION.format(asked)
+    if asked := asked_in_vain(text, earlier):
+        return IN_VAIN.format(asked)
+    if again:
+        return DONE_BEFORE
+    if place := far_away(text, here, places):
+        return ELSEWHERE.format(place)
+    if away:
+        return NOT_AROUND.format(away)
+    mate, asked = mate_asked(text, players, me), question_in(text)
+    return MATES_KNOW_NO_MORE.format(mate) if mate and _ABOUT_THE_WORLD.search(asked) and not _BETWEEN_US.search(asked) else ""
