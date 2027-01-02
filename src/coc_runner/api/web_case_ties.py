@@ -13,10 +13,10 @@ def parse_opening_ties(form: Mapping[str, str]) -> CaseTieDistribution | None:
     for field, value in form.items():
         if not field.startswith("case_tie__"):
             continue
-        if value != "skip" and not (value.isascii() and value.isdecimal() and len(value) <= 2):
-            raise ValueError("请为每位调查员选择开场关系，或选只听公开委托。")
+        if value not in {"skip", "deal"} and not (value.isascii() and value.isdecimal() and len(value) <= 2):
+            raise ValueError("请给每位调查员选一份来历，或者选随机发、只听公开委托。")
         choices.append(CaseTieChoice(
-            actor_id=field.removeprefix("case_tie__"), tie_key=None if value == "skip" else int(value),
+            actor_id=field.removeprefix("case_tie__"), tie_key=None if value in {"skip", "deal"} else int(value), dealt=value == "deal",
         ))
     if not choices and "case_ties_confirmed" not in form:
         return None
@@ -91,26 +91,22 @@ def render_keeper_ties(snapshot: Mapping[str, Any]) -> str:
             for index, p in enumerate(people, 1)
         )
         return f'<details id="keeper-case-ties"><summary>开场关系 · 已发给谁</summary>{rows}</details>'
-    seats = (snapshot.get("auto_table") or {}).get("seats") or []
-    alone = iter([tie.key for tie in draft.case_ties if not tie.repeatable])  # An AI player takes what it is given, each one something else.
-    given = {p["actor_id"]: next(alone, None) for p in reversed(people) if p["actor_id"] in seats}
-
-    def choices(actor: str) -> str:
-        return "".join(
-            f'<option value="{tie.key}"{" selected" if given.get(actor) == tie.key else ""}>'
-            f'{tie.key}. {escape(tie.title)}{" · 可以多人选" if tie.repeatable else ""}</option>'
-            for tie in draft.case_ties
-        )
+    choices = "".join(
+        f'<option value="{tie.key}">{tie.key}. {escape(tie.title)}{" · 可以多人选" if tie.repeatable else ""}</option>'
+        for tie in draft.case_ties
+    )
     controls = "".join(
         f'<label>{index} 席 · {escape(p["display_name"])}'
         f'<select name="case_tie__{escape(p["actor_id"], quote=True)}" required>'
-        '<option value="">请选择商定的关系</option><option value="skip">只听公开委托</option>'
-        f'{choices(p["actor_id"])}</select></label>'
+        '<option value="deal" selected>随机发一份</option><option value="skip">只听公开委托</option>'
+        f'{choices}</select></label>'
         for index, p in enumerate(people, 1)
     )
     return (
-        '<fieldset id="keeper-case-ties" class="form-stack" style="min-width:0"><legend>开场关系</legend>'
-        '<p>每人选一个。只有写着“可以多人选”的才能重复选。</p>'
-        f'{render_case_tie_options(draft)}{controls}'
+        '<fieldset id="keeper-case-ties" class="form-stack" style="min-width:0"><legend>各人的来历</legend>'
+        '<p>开场时随机发给每人一份，只有本人看得到。</p>'
+        '<details><summary>我来分 · 点开会看到每一份写的是什么</summary><div class="form-stack">'
+        '<p>只有写着“可以多人选”的才能重复选。</p>'
+        f'{render_case_tie_options(draft)}{controls}</div></details>'
         '<input type="hidden" name="case_ties_confirmed" value="true" /></fieldset>'
     )

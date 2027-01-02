@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import random
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -70,6 +71,13 @@ class CaseTieChoice(BaseModel):
 
     actor_id: str = Field(min_length=1, max_length=80)
     tie_key: TieKey | None  # Explicit null means that this player chose the public opening only.
+    dealt: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)  # Or that whatever nobody else has is dealt face down.
+
+    @model_validator(mode="after")
+    def chosen_or_dealt(self) -> Self:
+        if self.dealt and self.tie_key is not None:
+            raise ValueError("来历要么自己选，要么随机发，不能两样都要。")
+        return self
 
 
 class CaseTieDistribution(BaseModel):
@@ -86,6 +94,12 @@ class CaseTieDistribution(BaseModel):
         if len(self.choices) != len(humans) or {choice.actor_id for choice in self.choices} != humans:
             raise ValueError("每位调查员都要选一份来历，或选“只听公开委托”。")
         keys = {choice.actor_id: choice.tie_key for choice in self.choices if choice.tie_key is not None}
+        once, again = [tie for tie in ties if not tie.repeatable and tie.key not in keys.values()], [tie for tie in ties if tie.repeatable]
+        for actor in random.sample(dealt := [choice.actor_id for choice in self.choices if choice.dealt], len(dealt)):
+            fits = [[tie for tie in some if tie.track_key is None or tie.track_key not in values.get(actor, {})] for some in (once, again)]
+            if left := fits[0] or fits[1]:
+                keys[actor] = (tie := random.choice(left)).key
+                once = [one for one in once if one.key != tie.key]
         assigned = resolve_case_tie_keys(ties, keys, humans)
         for actor, tie in assigned.items():
             if tie.track_key is not None and tie.track_key in values.get(actor, {}):

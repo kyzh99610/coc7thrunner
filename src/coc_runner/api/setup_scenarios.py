@@ -73,6 +73,12 @@ SETUP_SCENARIOS: tuple[SetupScenario, ...] = (
         CampaignEra.NINETEEN_EIGHTIES, _bundled("sixty-second-slippers.json"),
     ),
     SetupScenario(
+        "cold_store_three", "三号冷库",
+        "肉联厂的保管员三天没有回家。他妻子把厂里发的肉下了锅，肉皮上慢慢显出一颗痣，和丈夫肩上的那颗一模一样。",
+        "5 个场景 · 血腥 · 可以各怀鬼胎", "1985 年",
+        CampaignEra.NINETEEN_EIGHTIES, _bundled("cold-store-three.json"),
+    ),
+    SetupScenario(
         "three_minute_tide", "逆流三分钟",
         "最后一班渡轮靠了岸，广播里却倒着念出你们刚才说过的话，刚下船的乘客开始倒退。",
         "3 个场景 · 一晚能打完", "1987 年",

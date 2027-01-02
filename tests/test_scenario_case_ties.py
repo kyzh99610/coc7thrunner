@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from coc_runner.api.scenario_form import draft_form_values, parse_draft
 from coc_runner.application.setup_seat_card import setup_card_fingerprint
 from coc_runner.config import Settings
+from coc_runner.domain.case_ties import CaseTieChoice, CaseTieDistribution
 from coc_runner.domain.models import SessionState, ViewerRole
 from coc_runner.domain.scenario_authoring import ScenarioAuthoringDraft, export_authored_draft
 from coc_runner.domain.scenario_workcopy import ScenarioWorkCopy
@@ -321,3 +322,27 @@ def test_new_case_requires_fresh_choice_even_for_same_player(client: TestClient)
     opened = state(client, child_id)
     assert not opened.case_tie_keys and not opened.investigator_track_values
     assert state(client, sid).case_tie_keys == {ACTORS[0]: 5}
+
+
+@pytest.mark.parametrize("count", (1, 3, 4))
+def test_everybody_is_dealt_a_card_of_their_own_unless_somebody_picks(client: TestClient, count: int) -> None:
+    sid = _plan(client, count)
+    page = client.get(f"/app/sessions/{sid}/keeper").text
+    assert page.count('<option value="deal" selected>') == count and "开场时随机发给每人一份" in page
+    before = state(client, sid)
+    form = _opening(before) | {f"case_tie__{actor}": "deal" for actor in ACTORS[:count]}
+    assert client.post(f"/app/sessions/{sid}/keeper/lifecycle", data=form, follow_redirects=False).status_code == 303
+    keys = state(client, sid).case_tie_keys
+    assert len(keys) == len(set(keys.values())) == count and set(keys.values()) <= {5, 1, 12, 9}
+
+
+def test_what_one_of_them_has_picked_is_dealt_to_nobody_else() -> None:
+    once, always = _draft().case_ties[:2], ScenarioAuthoringDraft.model_validate(_data() | {"case_ties": [*TIES[:2], TIES[2] | {"repeatable": True}]}).case_ties
+    people = {"a", "b", "c", "d"}
+    for _ in range(20):
+        given = CaseTieDistribution(confirmed=True, choices=[CaseTieChoice(actor_id="a", tie_key=5), *(CaseTieChoice(actor_id=one, tie_key=None, dealt=True) for one in "bcd")])
+        few, enough = given.resolve(once, people, {}), given.resolve(always, people, {})
+        assert few["a"].key == 5 and len(few) == 2 and {tie.key for actor, tie in few.items() if actor != "a"} == {1}, "two cards for four people: two have none"
+        assert sorted(tie.key for tie in enough.values()) == [1, 5, 12, 12]
+    with pytest.raises(ValidationError):
+        CaseTieChoice(actor_id="a", tie_key=5, dealt=True)
