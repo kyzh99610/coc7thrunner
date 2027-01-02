@@ -64,11 +64,25 @@ def undoes(said: str, title: str, note: str = "", people: Iterable[str] = ()) ->
         return False
     people = list(people)
     counts = title + "".join(part for part in re.split("[。！？\n]", note) if (_GONE.search(part) or "毁" in part) and not re.search("不算|不是", part))
-    return any(found.gone and (found.thing in counts or len(found.thing) > 2 and found.thing[-2:] in counts) for part in re.split("[。！？\n]", said) if (found := taken(part, people)))
+    return any(found.gone and (found.thing in counts or len(found.thing) > 2 and found.thing[-2:] in counts or (also := other_names(found.thing)) and re.search(also, counts)) for part in re.split("[。！？\n]", said) if (found := taken(part, people)))
+
+
+_ALSO_CALLED = tuple(map(re.compile, ("账[本册簿目]|台账|流水账", "合影|照片|相片", "名单|名册|花名册")))
+
+
+def other_names(thing: str) -> str:
+    """“The book” and “the ledger” on the same desk: whoever burns the one has burnt the other. Nothing if it has only the one name."""
+    return next((kind.pattern for kind in _ALSO_CALLED if kind.search(thing)), "")
 
 
 def the_same(one: str, other: str) -> bool:
-    return one in other or other in one
+    return one in other or other in one or bool(other_names(one)) and other_names(one) == other_names(other)
+
+
+def burnt_with_it(ways: Iterable[str], kept: Iterable[Kept]) -> bool:
+    """Every way to find this leads through a thing that is no more."""
+    gone, ways = [re.escape(one.thing) + (f"|{also}" if (also := other_names(one.thing)) else "") for one in kept if one.gone and len(one.thing) > 1], [way for way in ways if way]
+    return bool(gone and ways) and all(any(re.search(thing, way) for thing in gone) for way in ways)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +126,9 @@ def out_of_reach_now(text: str, me: str, kept: Iterable[Kept], others: Iterable[
     if swung := next((one for one in kept if (one.by != me or one.gone) and one.thing[-1] not in brought
                        and not any(mine.by == me and not mine.gone and the_same(mine.thing, one.thing) for mine in kept) and re.search(f"{_WITH}[^，。；]{{0,8}}{re.escape(one.thing)}", told)), None):
         return swung
+    if read := next((one for one in kept if one.gone and len(one.thing) > 1 and re.search(
+            f"(?:翻|看|查|读|念|找|拿|抓|抄|捡|打开|撕|烧)(?![^，。；]{{0,8}}(?:灰|碎|残|剩|另|别的|副本))[^，。；]{{0,8}}(?:{re.escape(one.thing)}|{other_names(one.thing) or re.escape(one.thing)})(?![^，。；]{{0,3}}(?:灰|碎|残))", told)), None):
+        return read  # Nobody leafs through a book that is ashes.
     found, (whom, _) = taken(text, others), wrests(text, others)
     if not found:
         return None

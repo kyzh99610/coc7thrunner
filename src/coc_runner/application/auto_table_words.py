@@ -18,7 +18,7 @@ from coc_runner.application.straight_answers import LEAD, answers_to, everyday, 
 from coc_runner.application.who_has_it import beaten, kept, spelt_out, spoken_of as where_they_are
 from coc_runner.application.what_stands import Somebody, addressed, as_the_story_goes, asked_by_mates, bearing_on, mate_asked, somebody, statements, whoever_it_was
 from coc_runner.domain import auto_table
-from coc_runner.domain.belongings import only_grabs, out_of_reach_now, taken, undoes, wrests
+from coc_runner.domain.belongings import burnt_with_it, only_grabs, out_of_reach_now, taken, undoes, wrests
 from coc_runner.domain.blows import Blow, in_hand, nurses, struck
 from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores, effective_skill_key
@@ -895,6 +895,8 @@ def offers(
     called, done = names(session), set(rolled)
     actors = {source.actor_id for source in sources}
     clues = {lead.clue.title: lead.clue for lead in auto_table.within_reach(session, "".join(source.text for source in sources), by=actors) if actors & set(lead.here)}
+    if clues and (held := kept(session)):  # What was written in a book that has been burnt is lost, unless the whole case hangs on it.
+        clues = {title: clue for title, clue in clues.items() if clue.core_clue_flag or not burnt_with_it(clue.alternate_paths, held)}
     claims = empty_claims(session, sources)
     honest, spoken = "".join(source.text for source in sources if called[source.actor_id] not in claims), [source.text for source in sources]
     return Offers(

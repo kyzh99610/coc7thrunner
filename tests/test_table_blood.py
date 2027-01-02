@@ -13,7 +13,7 @@ from coc_runner.application.own_ideas import ONLY_GRABS, looks_for, why_not, wil
 from coc_runner.application.what_stands import mate_asked
 from coc_runner.application.who_has_it import beaten, kept
 from coc_runner.domain import auto_table
-from coc_runner.domain.belongings import ledger, only_grabs, out_of_reach_now, taken, wrests
+from coc_runner.domain.belongings import burnt_with_it, ledger, only_grabs, out_of_reach_now, taken, undoes, wrests
 from coc_runner.application.straight_answers import without_old_pictures
 from coc_runner.domain.blows import Blow, Weapon, at_odds, damage_done, how_bad, in_hand, nurses, struck, wound
 from coc_runner.domain.case_ties import CaseTieBrief
@@ -581,6 +581,16 @@ def test_what_he_has_torn_off_is_not_he(text: str, on: str) -> None:
     assert struck(text, "林舟", ["周叙", "江宁"]) == on
 
 
+def test_the_book_on_the_desk_is_the_ledger_and_burns_with_all_that_is_in_it() -> None:
+    title, note = "把台账和名单毁掉", "夹着名单的那本台账真的烧了。\n只是抢走、藏起来，不算。"
+    assert undoes("我抢过顾三手里的账本，撕了，扔进炉子。", title, note, ["顾三"]) and undoes("我把名单撕得粉碎。", title, note)
+    assert not undoes("我抢过顾三手里的账本。", title, note, ["顾三"]) and not undoes("我把照片撕碎。", title, note)
+    held = ledger([("周叙", "我抢过顾三手里的账本，撕了，扔进炉子。", None)], ["林舟", "江宁", "周叙"])
+    assert burnt_with_it(["翻到台账最后面，看夹着的那几页"], held) and not burnt_with_it(["翻台账", "抽出案子底下那沓出库单"], held) and not burnt_with_it([], held)
+    reads = lambda text: bool(out_of_reach_now(text, "江宁", held, ["林舟", "周叙"]))  # noqa: E731
+    assert reads("我翻开台账看最后一页。") and not reads("我翻炉子里账本烧剩的灰。") and not reads("我看墙上的合影。") and not reads("我问账本是谁烧的。")
+
+
 def test_nobody_carries_off_a_shoulder() -> None:
     assert taken("我拽过顾三左肩，撕掉那层皮。", ["顾三"]) is None and taken("我割下一块肉揣进怀里。").thing == "肉"
 
@@ -628,3 +638,15 @@ def test_what_is_down_as_found_has_been_told() -> None:
     assert told("林舟翻开人事夹，里面有张离职单。", "我翻离职单。") == f"林舟翻开人事夹，里面有张离职单。\n{paper}"
     whole = f"林舟翻开人事夹。{paper}"
     assert told(whole, "我翻离职单。") == whole
+
+
+def test_what_was_written_in_a_book_that_is_ashes_is_found_by_nobody(app) -> None:  # noqa: F811
+    _, session_id = _open_table(app, "cold_store_three", 2)
+    table, llm = _seat(app, session_id), LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    first, second = (person.display_name for person in _saved(app, session_id).participants)
+    now = _round(table, app, session_id, llm, {first: "我抢过桌上的账本，撕碎了扔进炉子。", second: "我看着窗外的卡车。"})
+    deeds = [action for action in now.authoritative_actions if action.source_type == "human_player"][-2:]
+    offered = words.offers(now, deeds, rolled=(), refused=(), public=True).clues
+    here = {lead.clue.title for lead in auto_table.within_reach(now)}
+    assert "四百一十二个手印" in here and "四百一十二个手印" not in offered, "nobody can leaf through it any more"
+    assert all(title in offered for title in here if title != "四百一十二个手印"), "but what the case hangs on is never lost"
