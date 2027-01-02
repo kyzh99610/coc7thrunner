@@ -1338,7 +1338,7 @@ def together(lines: Sequence[str], who: Iterable[str]) -> list[str]:
     for line in filter(None, lines):
         name = next((one for one in called if line.startswith(one)), "")
         shared.setdefault(line.removeprefix(name), []).append(name)
-    return [f"{'、'.join(filter(None, names))}{rest}" for rest, names in sorted(shared.items(), key=lambda one: one[0] in NO_CHANGE)]
+    return [f"{'、'.join(filter(None, dict.fromkeys(names)))}{rest}" for rest, names in sorted(shared.items(), key=lambda one: one[0] in NO_CHANGE)]
 
 
 _KEPT_QUIET = re.compile("((?:并没有?|并未|没有?|不肯|不愿意?|拒绝|未曾?|绝口不)(?:再|当面|直接|主动)?(?:向|跟|对|和|与)?(?:你们?|大家|众人)?(?:告诉|告知|提起|提到|提及|提|说出|透露|说明|坦白|承认|交代)(?:过|给)?(?:你们?|大家|众人)?[，：]?)([^，。；！？“”「」]{6,})")

@@ -12,7 +12,7 @@ from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain import auto_table
 from coc_runner.application.what_stands import (
-    NOTHING, SideBySide, Steady, addressed, another_figure, as_he_told_it, as_the_story_goes, asked_by_mates, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, speeches, statements, told_this_round, what_about, whoever_it_was, without_bystanders, worth_checking,
+    NOTHING, UP_TO_HIM, SideBySide, Steady, addressed, another_figure, as_he_told_it, as_the_story_goes, asked_by_mates, bearing_on, besides_the_clue, clash, could_clash, in_his_own_words, in_order_of_weight, insists, left_to_him, mate_asked, somebody, speeches, statements, told_this_round, what_about, whoever_it_was, without_bystanders, worth_checking,
 )
 from tests.test_auto_table import _alone, _dice_say, _open_table, _rolls, _saved, _say, _seat, _wait_for_people, app  # noqa: F401
 from tests.test_dnd_auto import StandIn, _asks, _inn, _open, tables  # noqa: F401
@@ -389,6 +389,10 @@ def test_who_asks_another_player_has_not_asked_the_keeper(text: str, mate: str) 
     ("林舟念出签名，跟周叙的字不一样。", "林舟念出签名，跟周叙的字不一样。"), ("", "")])
 def test_nobody_shrugs_for_another_player(told: str, left: str) -> None:
     assert left_to_him(told, "周叙") == left
+
+
+def test_two_who_ask_the_same_player_hear_it_once() -> None:
+    assert words.together([UP_TO_HIM.format("周叙")] * 2, ["林舟", "江宁", "周叙"]) == ["周叙听见了。怎么回答，由周叙自己说。"]
 
 
 def test_what_the_others_want_to_know_waits_until_he_speaks() -> None:
