@@ -10,6 +10,8 @@ import re
 
 from coc_runner.application.npc_voice import runs
 from coc_runner.application.what_stands import TRADE
+from coc_runner.domain.going_by import goes_by, other_names
+from coc_runner.domain.scenario_beat_outcome import shown_when_done
 from coc_runner.domain.scenario_authoring import AuthoredClue, AuthoredNPC, AuthoredScene, ScenarioAuthoringDraft
 
 _SOMEBODY = re.compile(f"[一二两三几那][位名]([^，。；：“”！？的]{{2,10}})|({TRADE.pattern}|[值当]班员|[邮船杂电矿木民农]工|修[复理]师|登记员|调度员|播音员|管理员|售票员|乘务员|守夜人|学徒|徒弟|孩子|老[人太头]|房客|寡妇)")
@@ -65,10 +67,26 @@ def _people(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
             yield Advice(npc.name, "他说的话里没有一个时间，也没有一个数目。玩家最爱问“几点”“几个”“多久”。")
     for at, one in enumerate(draft.npcs):
         for other in draft.npcs[at + 1:]:
-            if _KIN.search(f"{one.role}{other.role}") and one.name[0] == other.name[0]:
+            if _KIN.search(f"{one.role}{other.role}") and (one.name[0] == other.name[0] or set(other_names(one.name)) & set(other_names(other.name))):
                 continue
             if shared := set(one.name) & set(other.name) - set("·阿小老"):
                 yield Advice(f"{one.name}、{other.name}", f"两个名字里都有“{sorted(shared)[0]}”，玩家容易叫混。换一个。")
+
+
+def _said_by_somebody_else(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
+    """The clue is what Martha says, and its second way leads to the harbour, where Martha is not."""
+    everybody = [npc.name for npc in draft.npcs]
+    for clue in draft.clues:
+        if any(re.search(f"{re.escape(called)}[^。！？“”，]{{0,6}}(?:说|答|回答|告诉[^，。：]{{1,4}})[：，](?!“)", clue.text) for name in everybody for called in goes_by(name, everybody)):
+            yield Advice(clue.title, "有人在里面说话，却没加引号。AI 主持会分不清哪句是他说的、哪句是旁白：把原话放进“”里。")
+        for npc in draft.npcs:
+            if not npc.initial_scene or not any(re.search(f"{re.escape(called)}[^。！？“”]{{0,20}}(?:：|说|道)?“", clue.text) for called in goes_by(npc.name, everybody)):
+                continue
+            for key, method in clue.source_pairs:
+                if key != npc.initial_scene:
+                    scene = next(scene for scene in draft.scenes if scene.key == key)
+                    yield Advice(clue.title, f"这条线索是{npc.name}亲口说的话，可是在“{scene.title}”也能拿到，{npc.name}不在那里。把内容改成两处都说得通的，或者去掉这条路。")
+                    break
 
 
 def _ways_on(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
@@ -118,6 +136,8 @@ def _endings(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
     for outcome in draft.keeper_outcomes:
         if _VERDICT.search(outcome.title) or not 4 <= len(outcome.title) <= 16:
             yield Advice(outcome.title, "重大结果写成玩家会说出口的一件事，动词开头，十来个字，例如“当面撕毁假账”。太长、太虚，AI 主持认不出来有人做了它。")
+        elif not outcome.personal_ending_group and not shown_when_done(outcome.keeper_note):
+            yield Advice(outcome.title, "没写做成以后是什么样子。在备注最后另起一段，用“做成以后：”开头，写两三句玩家眼前看到的。没有这段，主持人只好现编，常常编得前后对不上。")
     good = [ending for ending in draft.endings if ending.outcome == "resolved"]
     if good and all(ending.required_timed_events for ending in good):
         yield Advice("结局", "每个好结局都要等“到点发生的事”。那要真人主持来按，AI 主持的桌子到不了。")
@@ -126,5 +146,5 @@ def _endings(draft: ScenarioAuthoringDraft) -> Iterator[Advice]:
 
 
 def playability(draft: ScenarioAuthoringDraft) -> list[Advice]:
-    found: Iterable[Advice] = (advice for look in (_secrets, _nobody_in_the_book, _people, _in_sight, _ways_on, _endings, _look) for advice in look(draft))
+    found: Iterable[Advice] = (advice for look in (_secrets, _nobody_in_the_book, _people, _said_by_somebody_else, _in_sight, _ways_on, _endings, _look) for advice in look(draft))
     return list(dict.fromkeys(found))

@@ -21,10 +21,12 @@ from coc_runner.domain.campaign_settings import CAMPAIGN_ERA_LABELS, CampaignEra
 from coc_runner.domain.character_creation import effective_investigator_skill_scores
 from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.check_suggestions import lays_hands_on, leans_on_somebody, suggested_checks
+from coc_runner.domain.going_by import first_name, goes_by, other_names
 from coc_runner.domain.investigator_location import investigator_scene
 from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE, ActorType, AuthoritativeAction, EventType, InvestigatorView, ScenarioClue, ScenarioNPC, ScenarioScene, SessionEvent, SessionState,
 )
+from coc_runner.domain.scenario_beat_outcome import shown_when_done
 from coc_runner.domain.scene_knowledge import is_scene_known_to_investigator
 from coc_runner.domain.secrets import is_clue_known_to_investigator
 from coc_runner.domain.table_claims import only_tried, out_of_the_book, unfounded, without_claims, without_gifts
@@ -520,7 +522,7 @@ def can_say(session: SessionState, asked: str, name: str) -> list[str]:
     npc = next((npc for npc in session.scenario.npcs if npc.name == name), None)
     told = [event.text for event in session.timeline if event.actor_type == ActorType.KEEPER]
     lines = fitting(npc.tells, asked, told=told) if npc else []
-    called = (npc.name, _short_name(npc.name), *_also_called(npc.name)) if npc else (name,)
+    called = names_for(session, npc.name) if npc else (name,)
     if lines and has_to_do(asked, lines[0], but=called):
         return lines
     open_places = {scene.title for scene in auto_table.exits(session)} - {session.current_scene.title}
@@ -566,7 +568,7 @@ def some_people(text: str) -> str:
 def by_talking(session: SessionState, clue: ScenarioClue, text: str) -> bool:
     """Something the one who is asked may come out with. Nobody finds a briefcase by asking how old somebody is."""
     who = asks_somebody(session, text)
-    called = next(((npc.name, _short_name(npc.name), *_also_called(npc.name)) for npc in session.scenario.npcs if npc.name == who), (who,))
+    called = names_for(session, who) if who else ()
     about = "\n".join([clue.title, clue.text, *clue.alternate_paths])
     return not everyday(text) and any(word in about for word in called if word) or has_to_do(text, clue.title, clue.text, but=called) >= 2
 
@@ -595,7 +597,7 @@ def _scene(session: SessionState, actor_id: str) -> dict[str, Any]:
 
 
 def cast(session: SessionState) -> list[Somebody]:
-    return [somebody(npc.name, npc.role or "", _short_name(npc.name), *_also_called(npc.name)) for npc in session.scenario.npcs]
+    return [somebody(npc.name, npc.role or "", first_name(npc.name), *other_names(npc.name)) for npc in session.scenario.npcs]
 
 
 def talks_to(session: SessionState, text: str) -> str:
@@ -732,8 +734,15 @@ def ruling_context(
     return context, schema
 
 
+def seen_when_done(session: SessionState, decision: str) -> str:
+    """Only what the module marks as meant for everybody's eyes: the rest of that note are the Keeper's conditions."""
+    return next((shown_when_done(beat.keeper_outcome.keeper_note) for beat in session.scenario.beats if decision and beat.title == decision and beat.keeper_outcome), "")
+
+
 def how_it_goes(session: SessionState, decision: str) -> str:
     """What the module says it looks like once it is done. That stands at the end, after all the conditions."""
+    if seen := seen_when_done(session, decision):
+        return cut(by_their_names(session, seen), 260)
     beat = next((beat for beat in session.scenario.beats if decision and beat.title == decision), None)
     notes = [part for part in re.split("\\n+", beat.keeper_outcome.keeper_note) if part.strip()] if beat and beat.keeper_outcome else []
     return cut(by_their_names(session, "".join(notes[-2:]) if len("".join(notes[-2:])) <= 260 else notes[-1]), 260) if notes else ""
@@ -957,7 +966,7 @@ _TRADES = re.compile("[院校馆社所局镇村族船队警店会]长|姐姐|妹
 def called_by(npc: Any, text: str) -> str:
     """What this person is called in what somebody says: their name, or their trade."""
     role = npc.role or ""
-    return next((word for word in (npc.name, _short_name(npc.name), *_also_called(npc.name), *_TRADES.findall(text)) if word in text and word in f"{npc.name}，{role}"), "")
+    return next((word for word in (npc.name, first_name(npc.name), *other_names(npc.name), *_TRADES.findall(text)) if word in text and word in f"{npc.name}，{role}"), "")
 
 
 def listener(session: SessionState, text: str) -> str:
@@ -965,7 +974,7 @@ def listener(session: SessionState, text: str) -> str:
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
     there = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.active_scene_id == session.current_scene.scene_id]
     here, to = [npc for npc in there if runtimes[npc.npc_id].known_to_investigators], addressed(text)
-    if by_name := next((npc.name for npc in there if any(word in to for word in (npc.name, _short_name(npc.name), *_also_called(npc.name)))), ""):
+    if by_name := next((npc.name for everybody in (session.scenario.npcs, there) for npc in there if any(word in to for word in goes_by(npc.name, [one.name for one in everybody]))), ""):
         return by_name  # Even if nobody has pointed him out yet.
     if mate_asked(text, names(session).values(), ""):
         return ""  # That was for somebody at the table, and the landlord, alone in the room, keeps out of it.
@@ -1048,7 +1057,7 @@ def missing_here(session: SessionState, text: str, goes_to: str = "") -> tuple[s
     if goes_to and runtime and any(scene.title == goes_to and scene.scene_id == runtime.active_scene_id for scene in session.scenario.scenes):
         return "", ""
     there = next((f"{scene.title}{scene.summary}" for scene in session.scenario.scenes if scene.title == goes_to), "") if goes_to else ""
-    return (gone[1], where) if gone and not (there and (where.endswith(f"在{goes_to}") or _short_name(gone[0].name) in there)) else ("", "")
+    return (gone[1], where) if gone and not (there and (where.endswith(f"在{goes_to}") or first_name(gone[0].name) in there)) else ("", "")
 
 
 def within(text: str, ways: Mapping[str, ScenarioScene], *, here: str) -> str:
@@ -1088,7 +1097,7 @@ def meets_them(session: SessionState, text: str, goes_to: str) -> str:
     """“She is not in the shop”, and there she stands when everybody walks in."""
     there = next((scene.scene_id for scene in session.scenario.scenes if scene.title == goes_to), "")
     runtimes = session.canonical_state.npc_runtime if session.canonical_state else {}
-    who = [word for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id == there and there for word in (npc.name, _short_name(npc.name))]
+    who = [word for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id == there and there for word in names_for(session, npc.name)]
     return mended(part for part in sentences(text) if not (who and re.search(f"(?:{'|'.join(map(re.escape, who))})[^，。“”]{{0,6}}不在", _unquoted(part)))) if who else text
 
 
@@ -1113,7 +1122,7 @@ def not_so(denied: Iterable[str], text: str) -> str:
 
 
 def has_to_do_with(clue: ScenarioClue, npc: ScenarioNPC, called: str) -> bool:
-    return any(word in text for word in (_short_name(npc.name), called) for text in (clue.text, *clue.alternate_paths))
+    return any(word in text for word in (first_name(npc.name), called) for text in (clue.text, *clue.alternate_paths))
 
 
 def asked_for(said: Iterable[str], waiting: Iterable[ScenarioNPC]) -> str:
@@ -1181,7 +1190,7 @@ def talks_into_it(session: SessionState, text: str, decisions: Mapping[str, str]
     to = talks_to(session, text)
     for title, beat_id in decisions.items():
         note = next((beat.keeper_outcome.keeper_note for beat in session.scenario.beats if beat.beat_id == beat_id and beat.keeper_outcome), "")
-        if to and re.match("劝|说服|[请求让叫]", title) and re.search("|".join(map(re.escape, (_short_name(to), *_also_called(to)))), by_their_names(session, title)) and len(said & runs(note, title, size=2)) >= 6:
+        if to and re.match("劝|说服|[请求让叫]", title) and re.search("|".join(map(re.escape, (first_name(to), *other_names(to)))), by_their_names(session, title)) and len(said & runs(note, title, size=2)) >= 6:
             return title
     return ""
 
@@ -1280,7 +1289,7 @@ def only_who_is_here(session: SessionState, text: str, *, allowed: Iterable[str]
     along = session.auto_table.along if session.auto_table else []
     there = {scene.scene_id for scene in session.scenario.scenes if goes_to and scene.title == goes_to} | {here}
     away = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id and one.active_scene_id not in there and npc.npc_id not in along and npc.name != comes]
-    begins = [re.escape(called) for npc in away for called in (npc.name, _short_name(npc.name), *_also_called(npc.name))]
+    begins = [re.escape(called) for npc in away for called in names_for(session, npc.name)]
     if begins:
         text = mended(part for part in sentences(text) if not re.match(f"\\s*(?:{'|'.join(begins)})(?![的家那和跟与])", part) or _ON_THE_MOVE.search(_unquoted(part)))
     return alive(session, text, allowed=allowed)
@@ -1293,7 +1302,7 @@ def alive(session: SessionState, text: str, *, allowed: Iterable[str]) -> str:
     def dies(part: str) -> bool:
         return bool(_DIES.search(part)) and any(
             called in part and not any(called in one and (_DIES.search(one) or _HARMS.search(one)) for one in sentences(given))
-            for npc in session.scenario.npcs for called in (npc.name, _short_name(npc.name)))
+            for npc in session.scenario.npcs for called in names_for(session, npc.name))
 
     return mended([part for part in sentences(text) if not dies(part)]) if _DIES.search(text) else text
 
@@ -1308,7 +1317,7 @@ def lost(session: SessionState) -> dict[str, str]:
     told = [_unquoted(part) for event in session.timeline if event.actor_type == ActorType.KEEPER for part in sentences(event.text)]
     found: dict[str, str] = {}
     for npc in session.scenario.npcs:
-        dies = re.compile(rf"(?:{re.escape(npc.name)}|{re.escape(_short_name(npc.name))})(?!{_SOMEBODY_ELSE})[^，。！？说问讲指看告像似没未]{{0,24}}"
+        dies = re.compile(rf"(?:{'|'.join(map(re.escape, names_for(session, npc.name)))})(?!{_SOMEBODY_ELSE})[^，。！？说问讲指看告像似没未]{{0,24}}"
                           rf"(?:，(?:[^，。！？]{{0,16}}，)?(?:整个人|整个?身体|身子|随即|接着|当场|他|她)[^，。！？说问讲像似没未]{{0,12}})?(?:{_DIES.pattern})")
         if how := next((part for part in told if dies.search(part)), ""):
             found[npc.name] = cut(how.strip(), 80)
@@ -1322,21 +1331,14 @@ def known_facts(session: SessionState) -> list[str]:
             *(clue.text for clue in session.scenario.clues), *(beat.title for beat in session.scenario.beats)]
 
 
-def _also_called(name: str) -> list[str]:
-    """文森特·莫雷诺 is Moreno to some, and 柚木千鹤 is 千鹤 to her friends."""
-    last = re.sub("(?:先生|太太|夫人|女士|小姐|医生|博士|教授|警官|警探|神父|老板|老师)$", "", re.split("[·・•]", name)[-1])
-    return [word for word in (last, last[-2:] if re.fullmatch("[一-鿿]{3,5}", last) and last == name else "") if len(word) >= 2]
+def names_for(session: SessionState, name: str) -> tuple[str, ...]:
+    """What this one is called, and nobody else in the module."""
+    return goes_by(name, [npc.name for npc in session.scenario.npcs])
 
 
 def all_names(session: SessionState) -> list[str]:
     """Everybody in the module, by every name they go by."""
-    return list(dict.fromkeys(word for npc in session.scenario.npcs for word in (npc.name, _short_name(npc.name), *_also_called(npc.name))))
-
-
-def _short_name(name: str) -> str:
-    """“维尔德先生” is also just “维尔德”, “卢修斯·莫里哀” just “卢修斯”."""
-    short = re.split("[·・•]", re.sub("(?:先生|太太|夫人|女士|小姐|医生|教授|警官|神父|老板|老师)$", "", name))[0]
-    return short if len(short) >= 2 else name
+    return list(dict.fromkeys(word for npc in session.scenario.npcs for word in (npc.name, first_name(npc.name), *other_names(npc.name))))
 
 
 def nobody_speaks_for(players: Iterable[str], others: Iterable[str], text: str) -> str:
@@ -1352,8 +1354,8 @@ def in_nobodys_mouth(others: Iterable[str], text: str, name: str, *, learns: str
     """Whoever runs the game does not speak for the players. What one of them has just found out is told, not recited by them.
 
     ``others``: everybody in the story who may open their mouth."""
-    people = "|".join(map(re.escape, {called for other in others for called in (other, _short_name(other))} | {"对方"}))
-    name = next((one for one in (name, _short_name(name)) if one in text), name)
+    people = "|".join(map(re.escape, {called for other in others for called in (other, first_name(other))} | {"对方"}))
+    name = next((one for one in (name, first_name(name)) if one in text), name)
     speaks = re.compile(rf"^({re.escape(name)}(?![^“”]*(?:(?<![跟对向朝冲和与])(?:{people})|他|她|人|[个的]声音|传来|写|刻|印)[^“”]*“)[^“”。！？]{{0,70}}?)([^“”。！？，]{{0,24}})[：:，]“(.+)”。?$")
     goes_on = re.compile("^([他她])([^“”。！？]{0,40})[：:，]“(.+)”。?$")  # “林舟凑近照片。她指着照片道：“……””
     kept: list[str] = []
@@ -1418,7 +1420,7 @@ _ANSWERS = re.compile("[“「]|[回应]答|答[道应]|回应|应声|告诉|说
 def left_unanswered(does: str, text: str, players: Iterable[str], *, hears: str = "") -> bool:
     """Somebody in the story was asked something, and all the table hears is how the light falls. Or somebody else answers."""
     asked = _ASKED.search(does)
-    if text and hears and (asked or leans_on_somebody(does)) and not any(word in text for word in (_short_name(hears), *_TRADES.findall(does))):
+    if text and hears and (asked or leans_on_somebody(does)) and not any(word in text for word in (first_name(hears), *_TRADES.findall(does))):
         return True
     return bool(text and asked and not _ANSWERS.search(text)) and not any(len(name) > 1 and name[:2] in does for name in players)
 

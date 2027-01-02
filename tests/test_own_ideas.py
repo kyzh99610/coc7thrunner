@@ -11,6 +11,7 @@ from coc_runner.application.own_ideas import (
 from coc_runner.application.straight_answers import beside_the_point, keeps_it_back, pictures, without_old_pictures
 from coc_runner.application.what_stands import addressed, in_his_own_words, somebody
 from coc_runner.domain import auto_table
+from coc_runner.domain.going_by import goes_by
 from coc_runner.domain.models import ActorType, VisibilityScope
 from coc_runner.domain.table_claims import unfounded
 from tests.test_auto_table import _open_table, _play, _saved, _seat, StandIn, app  # noqa: F401
@@ -298,3 +299,37 @@ def test_whoever_is_talked_round_does_not_shake_his_head_in_the_same_breath() ->
 def test_what_somebody_holds_is_where_he_is() -> None:
     assert things_in("六十二岁上下的老头，手背晒得脱皮，一只手掌心死死攥着一面铜锣。") == ["铜锣"]
     assert things_in("最外头停着一辆黄色手摇车，墙上挂着一盏马灯。") == ["黄色手摇车", "马灯"]
+
+
+def test_a_surname_two_people_share_means_neither_of_them() -> None:
+    family = ["埃德温·韦布", "玛莎·韦布", "伊莱亚斯·科芬"]
+    assert goes_by("埃德温·韦布", family) == ("埃德温·韦布", "埃德温") and goes_by("伊莱亚斯·科芬", family) == ("伊莱亚斯·科芬", "伊莱亚斯", "科芬")
+    assert goes_by("埃德温·韦布") == ("埃德温·韦布", "埃德温", "韦布") and goes_by("韦布船长")[1] == "韦布" and goes_by("周守潮") == ("周守潮", "守潮")
+
+
+def test_whoever_shares_the_surname_of_somebody_away_may_speak(app) -> None:
+    _, session_id = _open_table(app, "last_empty_car", 2)
+    now = _saved(app, session_id)
+    here, away = auto_table_people(now)
+    here.name, away.name = "玛莎·韦布", "埃德温·韦布"
+    told = "韦布把门推开。玛莎说：“进来吧。”埃德温在一旁咳嗽。"
+    assert words.only_who_is_here(now, told, allowed=[]) == "韦布把门推开。玛莎说：“进来吧。”"
+    assert words.listener(now, "我问玛莎：“他人呢？”") == here.name and words.listener(now, "我问韦布：“他人呢？”") == here.name  # The one in the room.
+
+
+def auto_table_people(now):
+    """Somebody who stands here, and somebody who does not."""
+    runtimes, scene = now.canonical_state.npc_runtime, now.current_scene.scene_id
+    here = next(npc for npc in now.scenario.npcs if runtimes[npc.npc_id].active_scene_id == scene)
+    runtimes[here.npc_id] = runtimes[here.npc_id].model_copy(update={"present_in_scene": True, "known_to_investigators": True})
+    return here, next(npc for npc in now.scenario.npcs if runtimes[npc.npc_id].active_scene_id not in (None, scene))
+
+
+def test_everybody_sees_what_it_looks_like_and_nobody_reads_the_conditions(app) -> None:
+    _, session_id = _open_table(app, "last_empty_car", 2)
+    now = _saved(app, session_id)
+    beat = next(beat for beat in now.scenario.beats if beat.keeper_outcome and beat.title == "调度室确认注销回送")
+    seen = words.how_it_goes(now, beat.title)
+    assert seen.startswith("葛春生在副联上签了字") and "均不成立" not in seen and seen == words.seen_when_done(now, beat.title)
+    beat.keeper_outcome.keeper_note = "只有口头承诺不成立。"
+    assert words.seen_when_done(now, beat.title) == ""  # Nothing is marked for everybody's eyes, so nothing is read out word for word.

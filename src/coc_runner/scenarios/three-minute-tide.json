@@ -45,8 +45,8 @@
     {"key": 8, "npc": 2, "scene": 3, "title": "用手灯接替白灯", "assignment": "找出跟随广播明灭的白灯，改用不重复的手势引路。", "skill": "侦查", "skill_value": 65, "duration_minutes": 3}
   ],
   "keeper_outcomes": [
-    {"key": 1, "scene": 1, "title": "总台一组切断回流广播", "requires_scene_player_declarations": true, "keeper_note": "现场各人明确同意且已实际切断。记录当时两站是否正在协助，不能把讨论当作行动。"},
-    {"key": 2, "scene": 1, "title": "总台一组改用手势疏散", "requires_scene_player_declarations": true, "keeper_note": "核对每名在场者愿意参与疏散，并见到队尾已转身。可在协同失败或错过时机后转走这条路。"}
+    {"key": 1, "scene": 1, "title": "总台一组切断回流广播", "requires_scene_player_declarations": true, "keeper_note": "现场各人明确同意且已实际切断。记录当时两站是否正在协助，不能把讨论当作行动。\n做成以后：总闸落下，喇叭里的声音断在半个字上。挂钟的秒针抖了一下，走过了第三分钟。"},
+    {"key": 2, "scene": 1, "title": "总台一组改用手势疏散", "requires_scene_player_declarations": true, "keeper_note": "核对每名在场者愿意参与疏散，并见到队尾已转身。可在协同失败或错过时机后转走这条路。\n做成以后：没有人说话。前面的人把手往雨棚一指，后面的人照着做，一只手接一只手，队尾终于转了身。"}
   ],
   "endings": [
     {"key": 1, "title": "船岸同时向前", "joint_outcome": 1, "joint_successes": [4, 8], "epilogue": "表针第一次走进第四分钟。人群从两侧汇到棚下，来接你的人把手举得很高。", "follow_up": "回家后，你发现那张船票上又多出了一班明早的渡轮。"},

@@ -7,6 +7,7 @@ from datetime import datetime
 import re
 
 from coc_runner.domain.canonical_state import CanonicalSceneGateStatus
+from coc_runner.domain.going_by import first_name, goes_by, other_names
 from coc_runner.domain.investigator_location import investigator_scene, present_investigators_at_scene
 from coc_runner.domain.joint_resolution import assess_fronts
 from coc_runner.domain.loose_ends import Lead, leads
@@ -64,7 +65,8 @@ def _speaker_away(session: SessionState, clue: ScenarioClue) -> bool:
     """The clue is what somebody says, and he is not here to say it."""
     runtimes, nicknames = session.canonical_state.npc_runtime if session.canonical_state else {}, known_as(session)
     said = [*re.findall("([^。！？“”\n]{0,60}?)[：“]", clue.text)[:3], *re.findall("^[^，。！？]{2,8}", clue.text)]
-    speakers = [npc for npc in session.scenario.npcs for called in (npc.name, npc.name[-2:], *(nick for nick, name in nicknames.items() if name == npc.name))
+    everybody = [npc.name for npc in session.scenario.npcs]
+    speakers = [npc for npc in session.scenario.npcs for called in (*goes_by(npc.name, everybody), *(nick for nick, name in nicknames.items() if name == npc.name))
                 if any(re.search(f"{re.escape(called)}(?!的|家|写|留|签|记|画)", lead) for lead in said)]
     return bool(speakers) and not any((one := runtimes.get(npc.npc_id)) and one.present_in_scene and one.active_scene_id == session.current_scene.scene_id for npc in speakers)
 
@@ -229,7 +231,7 @@ def _never_comes(npc: ScenarioNPC) -> bool:
 
 
 def _could_walk_in(npc: ScenarioNPC, about: str, place: str) -> bool:
-    called = {npc.name, npc.name[-3:] if len(npc.name) > 4 else npc.name}
+    called = {npc.name, first_name(npc.name), *(one for one in other_names(npc.name) if len(one) >= 3)}
     told = [part for part in re.split(r"[。！？；\n]", about) if any(name in part for name in called)]
     told = [part for part in told if not any(re.search(f"{re.escape(name)}{_LIES_THERE}", part) for name in called)]
     if _never_comes(npc):

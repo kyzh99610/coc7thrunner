@@ -39,9 +39,9 @@
      "keeper_note": "可选。若本人愿意，借一处熟悉的细节唤起回忆。每人只写他所在的这一处。收发室：抽屉弹开，露出一个刻着你名字的空槽。明早拆门，你还要带走钥匙吗？东门：半件工作服的兜口缝着你的旧衣扣。明天这件衣服就没人穿了，你打算把钥匙放在哪儿？西门：饭盒从秤盘上滑到你面前，盒底刻着接班人的名字。你想把钥匙留给谁？先听本人怎么说，另有打算就另写，不必套选项。等私下回应处理完再请大家报拉铃的动作。"}
   ],
   "keeper_outcomes": [
-    {"key": 1, "scene": 2, "title": "东门拉下红绳", "requires_scene_player_declarations": true, "keeper_note": "核对东门每人的声明。试铃不算，问清是否等西门。"},
-    {"key": 2, "scene": 3, "title": "西门拉下蓝绳", "requires_scene_player_declarations": true, "keeper_note": "核对西门每人的声明。问清拉绳时机，不替另一组回答。"},
-    {"key": 3, "scene": 1, "title": "撤下代签，把笔递进窗内", "requires_player_declaration": true, "keeper_note": "让玩家说如何取得母亲同意。看到窗内人亲笔签退再确认。"},
+    {"key": 1, "scene": 2, "title": "东门拉下红绳", "requires_scene_player_declarations": true, "keeper_note": "核对东门每人的声明。试铃不算，问清是否等西门。\n做成以后：红绳往下一沉，铃响了一声，东门的门闩弹开半寸。"},
+    {"key": 2, "scene": 3, "title": "西门拉下蓝绳", "requires_scene_player_declarations": true, "keeper_note": "核对西门每人的声明。问清拉绳时机，不替另一组回答。\n做成以后：蓝绳绷直了，秤盘轻轻一跳，西门外的铃跟着响。"},
+    {"key": 3, "scene": 1, "title": "撤下代签，把笔递进窗内", "requires_player_declaration": true, "keeper_note": "让玩家说如何取得母亲同意。看到窗内人亲笔签退再确认。\n做成以后：秦阿姨把代签的那张纸抽走，松开手。笔从窗缝递进去，里面有人接住了，过一会儿推出来，纸上是小满自己的字，笔画朝左边倾。秦阿姨看了很久，说：“是她写的。”"},
     {"key": 6, "scene": 1, "title": "把钥匙带回家", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",
      "keeper_note": "本人想留下时，问清他舍不得的究竟是哪一天。让钥匙在他掌心还暖一会儿。"},
     {"key": 7, "scene": 1, "title": "把钥匙交还门房", "requires_player_declaration": true, "personal_ending_group": "最后一把钥匙",

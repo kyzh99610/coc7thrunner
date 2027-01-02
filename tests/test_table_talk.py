@@ -19,6 +19,7 @@ from coc_runner.dnd.play import Refusal
 from coc_runner.domain import auto_table
 from coc_runner.domain.company import asked_along, sent_away
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.going_by import other_names
 from coc_runner.domain.models import ActorType
 from coc_runner.domain.table_talk import only_talk, talk, wants_an_answer
 from coc_runner.main import create_app
@@ -501,7 +502,7 @@ def test_what_was_refused_does_not_happen_to_the_others_either() -> None:
 
 
 def test_people_go_by_more_than_one_name() -> None:
-    assert words._also_called("柚原千代") == ["柚原千代", "千代"] and words._also_called("托马斯·雷诺警探") == ["雷诺"] and words._also_called("老陈") == ["老陈"]
+    assert other_names("柚原千代") == ["柚原千代", "千代"] and other_names("托马斯·雷诺警探") == ["雷诺"] and other_names("老陈") == ["老陈"]
     assert words.in_nobodys_mouth(["老陈"], "林舟笑着跟老陈套近乎：“您写得真好。”", "林舟", learns="") == ""
     assert "快走" in words.in_nobodys_mouth(["老陈"], "林舟问老陈，老陈说：“快走。”", "林舟", learns="")
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+import re
 
 from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.investigator_location import present_investigators_at_scene
@@ -332,3 +333,11 @@ def keeper_confirmed_beat_ids(session: SessionState) -> set[str]:
         for action in session.authoritative_actions
         if action_confirms_beat(session, action, beat.beat_id)
     }
+
+
+_DONE = re.compile("(?:^|\\n)\\s*做成以后[：:]\\s*(.+)", re.S)
+
+
+def shown_when_done(keeper_note: str) -> str:
+    """The last part of such a note may say what everybody sees once it is done. It is marked as such: the rest is for the Keeper alone."""
+    return found[1].strip() if (found := _DONE.search(keeper_note)) else ""

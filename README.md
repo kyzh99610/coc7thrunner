@@ -6,7 +6,7 @@
 
 > **In English:** TTRPG Master is a local-first virtual tabletop for *Call of Cthulhu* 7th edition and D&D 5e (2014 and 2024 rules), for one Keeper or DM and one to four players on the same network. The program does the rules and the dice, people tell the story, and an optional local model can write drafts for the Keeper, or take the Keeper's or DM's chair and fill empty seats when you ask it to. A *Call of Cthulhu* campaign can also be played from a QQ group. The interface is in Simplified Chinese.
 
-- **能从头玩到尾**：十个自带剧本，有线索、战斗、追逐、理智、结局，打完可以接着开下一场。
+- **能从头玩到尾**：十一个自带剧本，有线索、战斗、追逐、理智、结局，打完可以接着开下一场。
 - **秘密守得住**：每位玩家用自己的手机或电脑，只看得到自己该知道的。
 - **主持人不手忙脚乱**：该处理什么、谁还没说话、哪条线索还没找到，主持台都列着。常用的检定点一下就掷。
 - **要简单还是要齐全，自己选**：平时只看到常用的，想要全部工具，就切到“完整”。
@@ -85,6 +85,7 @@
 | 同一声晚安 | 1986 年 | 3 个场景，偏情感与抉择 |
 | 最后一班空车 | 1987 年 | 6 个场景，有时间压力 |
 | 缺席的雨量 | 1926 年 | 6 个场景，有时间压力 |
+| 第六十二双拖鞋 | 1984 年 | 5 个场景，一晚能打完，两种好结局 |
 
 也可以在“我的剧本”里自己写。手上有现成的 PDF 或 Word，可以让本地 AI 先读成草稿。怎么做，见[写自己的剧本](docs/writing-scenarios.md)。
 

@@ -940,7 +940,9 @@ class AutoTableService:
         if outcome and outcome.requires_player_declaration:
             mine, others = mine[:1], mine[1:]
         if len(words.runs(decision, size=2) & words.runs(after, *(text for _, text in mine), size=2)) < .6 * len(words.runs(decision, size=2)):
-            after = f"{after}\n这件事就这样定了：{decision}。".strip()  # The whole ending hangs on it, so somebody has to say it happened.
+            seen = words.seen_when_done(session, decision)  # The whole ending hangs on it, so somebody has to say it happened.
+            shown = words.runs(seen, size=2) & words.runs(after, *(text for _, text in mine), size=2)
+            after = "\n".join(filter(None, (after, seen if len(shown) < .4 * len(words.runs(seen, size=2)) else "", f"这件事就这样定了：{decision}。")))
         body = "\n".join([*words.together([text for _, text in mine], words.names(session).values()), *([after] if after else [])])
         ids = [source.action_id for source, _ in mine]
         if not self._quietly(lambda: self._narrate(session_id, body, ids, confirmed_beat_id=beat.beat_id, beat_outcome_confirmed=True, **scope)):
