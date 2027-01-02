@@ -544,6 +544,7 @@ def for_model(text: str) -> str:
 
 def tidy(text: str) -> str:
     """Speech in the quotation marks the rest of the table uses, and no sentence that breaks off."""
+    text = re.sub("「[^「」\n]*」", lambda found: f"「{re.sub('[“”‘’『』]', '', found[0][1:-1])}」", text)  # 「他叫“老周”，我认得」 is one speech.
     text = re.sub(r"[‘'『]([^‘’'『』\n]+)[’'』]", r"“\1”", text.replace("「", "“").replace("」", "”"))
     text = re.sub("“([^“”\n]*[。！？!?…])([^“”。！？!?…\n]{0,40}[说道答问喊着：，])“", r"“\1”\2“", text)  # Somebody goes on speaking after a gesture, and the first half was never closed.
     return _finished(re.sub(r'"([^"\n]+)"', r"“\1”", text).strip())
@@ -1686,8 +1687,11 @@ def headless(text: str) -> str:
     return re.sub("^(?:说完|说罢|话音|话没说完|说着)[^。！？“”]*[。！？]?\n?", "", text)
 
 
-def by_name(text: str, name: str, *, hears: str = "") -> str:
-    """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”. ``hears``: whom they spoke to."""
+def by_name(text: str, name: str, *, hears: str = "", keep: str = "") -> str:
+    """With several people at the table, “你” or “她” is nobody in particular, and neither is “蹲下查看地面”. ``hears``: whom they spoke to.
+    ``keep``: the module's own words. The “he” in them is somebody else."""
+    if len(keep) > 5 and text.startswith(keep[:6]):
+        return text
     if re.match("[他她](?!们)", text) and (name in (first := (sentences(text) or [text])[0]) or re.match("[^。！？“”]*[：:，]“", text) or hears and keeps_quiet(first)):
         text = f"{hears or '对方'}{text[1:]}"  # “她避开江宁的目光”, “她支吾道：“……””, “她不肯多说”: that is not the one who asked.
     text = re.sub(r"^[你我他她](?!们)", name, text)
@@ -1725,6 +1729,12 @@ def without_slips(text: str) -> str:
         return found[0] if _STILL_OPEN.search(found[2]) or not _GOING_ON.fullmatch(found[2]) else "没有发现什么"
     text = re.sub(r"，?[^，。！？“”]{0,12}(?:好感度?|信任度|理智值|SAN ?值)[^，。！？“”]{0,10}(?:上升|提升|提高|增加|下降|降低|减少|[+＋-] ?\d+)[^，。！？“”]{0,4}", "", text)  # Nobody in the story sees a number go up.
     return _WENT_UNSEEN.sub(unseen, _KEPT_QUIET.sub(kept, text))
+
+
+def without_half_of_it(text: str, learns: str) -> str:
+    """Before the module's own words follow, what the model has told of them already goes."""
+    theirs = runs(learns, size=2)
+    return mended(part for part in sentences(text) if len(own := runs(part, size=2)) < 3 or len(own & theirs) < .6 * len(own)).strip()
 
 
 def mended(parts: Iterable[str]) -> str:

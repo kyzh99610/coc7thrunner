@@ -872,8 +872,8 @@ class AutoTableService:
         texts |= {one.name: "" for one in told if one.blow and at_odds(texts.get(one.name, ""), one.blow)}
         said = {one.name: words.cut(kept(one), 400) or words.cut(safe(insisted.get(one.name, "")), 400) or words.plain_result(one, len(session.timeline), goes_to=ruling.goes_to, hears=words.asks_somebody(session, one.action.text) or words.listener(session, one.action.text), gone=gone[one.name][1], stays=ruling.stays, says=says.get(one.name, []), knows=words.mentioned(session, one.action.text)) for one in told}
         if len(session.participants) > 1:
-            spoken_to = {one.name: words.listener(session, one.action.text) for one in told}
-            said = {name: words.by_name(text, name, hears=spoken_to[name]) for name, text in said.items()}
+            spoken_to, clues = {one.name: words.listener(session, one.action.text) for one in told}, {one.name: one.learns for one in told}
+            said = {name: words.by_name(text, name, hears=spoken_to[name], keep=clues[name]) for name, text in said.items()}
         said = words.seen_once(words.said_once(said)) | {name: f"{name}，{answer}" for name, answer in ruling.claims.items()}
         # “No, there is no gun on your sheet”, and then the shot rings through the hall.
         after = words.fresh("" if ruling.claims else words.nobody_speaks_for(players, cast, words.whole(after)), does="".join(one.action.text for one in told), before=[*before, *said.values()])

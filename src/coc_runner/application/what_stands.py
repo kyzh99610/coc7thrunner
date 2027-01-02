@@ -94,7 +94,7 @@ def _takes_himself_for_another(words: str, who: str, called: Iterable[str]) -> b
 
 def _sent_to_himself(words: str, who: str) -> bool:
     """“If you want to know, go and ask Zhou”, says Zhou."""
-    return any(len(name) > 1 and re.search(f"(?:去|得|该|要|找|直接|自己)问(?:问)?{re.escape(name)}(?!的|家|们)|(?:去|得|该|要)找{re.escape(name)}(?!的|家|们)", words) for name in {who, who.split("·")[0]})
+    return any(len(name) > 1 and re.search(f"(?:去|得|该|要|找|直接|自己|你们?)问(?:问)?{re.escape(name)}(?!的|家|们)|(?:去|得|该|要)找{re.escape(name)}(?!的|家|们)", words) for name in {who, who.split("·")[0]})
 
 
 def in_his_own_words(text: str, who: str, cast: Sequence[Somebody], players: Sequence[str] = (), *, keep: str = "") -> str:

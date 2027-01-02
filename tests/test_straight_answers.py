@@ -13,6 +13,7 @@ from coc_runner.application.npc_voice import runs
 from coc_runner.application.straight_answers import (
     LEAD, dodges, fitting, lately, no_shrugs, offer, pictures, plain_facts, said_before, spoken_of, straight, without_old_pictures,
 )
+from coc_runner.application.what_stands import in_his_own_words, somebody
 from coc_runner.dnd.adventures import built_in
 from coc_runner.domain.company import asked_along
 from coc_runner.domain.models import SessionState
@@ -204,3 +205,16 @@ def test_everybody_in_our_own_stories_has_something_to_say_and_gives_nothing_awa
         assert len([line for line in lines if line.strip()]) >= 2, (title, name)
         for line in lines:
             assert len(line) <= 60 and "“" not in line and not runs(line, size=7) & hidden, (title, name, line)
+
+
+def test_the_modules_own_words_and_speeches_keep_their_he_and_i() -> None:
+    """「他叫“普通人”，我没看清脸」 was torn at the inner marks, and the “I” in it became the one who had asked."""
+    assert words.by_name(words.tidy("伊芙琳说：「那人登记名叫“普通人”，我根本没看清脸。」"), "小砂") == "伊芙琳说：“那人登记名叫普通人，我根本没看清脸。”"
+    fails = "他坐得很直，直得有点奇怪。"
+    assert words.by_name(fails, "小砂", keep=fails) == fails and words.by_name("他坐得很直，翻开书。", "小砂") == "小砂坐得很直，翻开书。"
+    assert words.without_half_of_it("阿蛮让开了炉门，眼泪掉在炉灰里。她抬头看了小砂一眼。", "她说它在喊冷。她让开了炉门，眼泪掉在炉灰里。") == "她抬头看了小砂一眼。"
+
+
+def test_nobody_sends_them_to_himself() -> None:
+    luo = [somebody("罗平", "乘务员")]
+    assert in_his_own_words("罗平侧过头：“侧梯锁在我这儿，北二站那边你问罗平去。”", "罗平", luo) == ""
