@@ -413,7 +413,7 @@ def _finished(text: str) -> str:
     return f"{rest}。" if len(rest) >= 4 else ""
 
 
-_NOT_HIS_FATHER = re.compile("^(?:阿?爹|爸爸?|阿?娘|妈妈?|公公|儿子|媳妇)[，,！!]")  # Overheard from somebody whose father he is.
+_NOT_HIS_FATHER = re.compile("(?:^|(?<=[“「]))(?:阿?爹|爸爸?|阿?娘|妈妈?|公公|儿子|媳妇)[，,！!]")  # Overheard from somebody whose father he is.
 ENOUGH_KNOWN = "要紧的都打听到了，别再查零碎东西。想想 why_you_came：那件事谁能办，就当面跟他说，或者自己动手办了它。"
 
 
@@ -428,6 +428,7 @@ def as_declaration(turn: PlayerTurn, before: Sequence[str] = (), *, asks: bool =
     often = {plain_text(part) for old in before for part in sentences("".join(re.findall("“([^”]+)”?", old)))}
     speech = _NOT_HIS_FATHER.sub("", speech)
     speech = "".join(part for part in sentences(speech) if len(plain_text(part)) < 5 or plain_text(part) not in often).strip()  # “我非弄明白不可！” for the sixth time.
+    text = _NOT_HIS_FATHER.sub("", text)
     deed, _, aside = text.rpartition("：")
     if deed and speech and same_again(aside, [speech]):
         text = deed  # The model wrote the words into the deed as well.
@@ -1017,6 +1018,11 @@ def lies_elsewhere(session: SessionState, text: str) -> str:
             if _FIXED.search(clue.title) and auto_table.been_in(session, scene) and any(
                     _FIXED.search(pair) and re.search(_HANDS_ON + re.escape(pair), deed) for pair in runs(clue.title, size=2) if pair not in around):
                 return scene.title
+    here_too = {npc.npc_id for npc in voices_here(session, session.participants[0].actor_id)}
+    for npc in (npc for npc in session.scenario.npcs if npc.npc_id not in here_too and "一直跟着" not in (npc.role or "")):
+        # The gong is in the hands of a man who stands on the shore.
+        if (place := whereabouts(session, npc)) and any(thing[-2:] not in around and re.search(f"(?:{_HANDS_ON}|[握端抢抓接举提抱][住过起]?[^，。：问]{{0,8}}?){re.escape(thing[-2:])}", deed) for thing in things_in(npc.role or "")):
+            return place
     return ""
 
 
@@ -1417,9 +1423,14 @@ def left_unanswered(does: str, text: str, players: Iterable[str], *, hears: str 
     return bool(text and asked and not _ANSWERS.search(text)) and not any(len(name) > 1 and name[:2] in does for name in players)
 
 
+_STILL_NO = re.compile("(?:我|就是|偏|还是|一直)不(?:动|放|敲|喊|签|开|给|去|走)|(?:没|不)(?:肯|愿|答应|松手|松口|理|接话|答话|吭声|作声|动弹)|只字不|一言不发|摇了?摇?头|(?:攥|握|抓|护|抱)[得住紧]{1,2}[^，。]{0,8}(?:不放|更紧|紧了紧|不松)|又紧了紧|死死(?:护|攥|抓)")
+
+
 def undone(text: str, decision: str) -> bool:
-    """“He does not raise the gong”, when raising the gong is what has just been settled."""
+    """“He does not raise the gong”, when raising the gong is what has just been settled. Or he was to be talked round, and still shakes his head."""
     deed = runs(decision, size=2)
+    if re.match("劝|说服|[请求让叫]", decision) and _STILL_NO.search(text):
+        return True
     return bool(decision) and any(found[1] in deed for found in re.finditer("(?:没有?|没能|不肯|不愿意?|拒绝|无法|不再?)(?:再|去|把)?([一-鿿]{2})", _unquoted(text)))
 
 

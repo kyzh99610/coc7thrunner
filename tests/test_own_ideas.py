@@ -286,3 +286,15 @@ def test_a_second_thought_that_is_merely_dull_beats_a_stock_phrase() -> None:
     ("我走到裹大衣的客人面前，问他看见谁拿走了石头。", "裹大衣的客人"), ("我走到老周面前，问他能不能敲三声：“敲吧。”", "老周"), ("我走到门边，问他：“你听见没有？”", "")])
 def test_whoever_he_walks_up_to_is_the_one_he_asks(text: str, who: str) -> None:
     assert addressed(text) == who
+
+
+def test_whoever_is_talked_round_does_not_shake_his_head_in_the_same_breath() -> None:
+    title = "劝老周自己举锣喊旧刻数"
+    for line in ("老周闷声道：“我认得那刻数。但我不动。”", "老周把锣往怀里又紧了紧。", "老周死死护住锣，只字不答。"):
+        assert words.undone(line, title) and not words.undone(line, "割开老水箱接他出来")
+    assert not words.undone("老周站了很久，把锣翻过来，敲了三声。", title)
+
+
+def test_what_somebody_holds_is_where_he_is() -> None:
+    assert things_in("六十二岁上下的老头，手背晒得脱皮，一只手掌心死死攥着一面铜锣。") == ["铜锣"]
+    assert things_in("最外头停着一辆黄色手摇车，墙上挂着一盏马灯。") == ["黄色手摇车", "马灯"]
