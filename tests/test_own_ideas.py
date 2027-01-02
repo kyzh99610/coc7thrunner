@@ -234,6 +234,7 @@ def test_nobody_counts_his_money_a_street_away(app) -> None:  # noqa: F811
     told = f"门开着。{away.name}把账本翻得哗哗响。"
     assert words.only_who_is_here(now, told, allowed=[]) == "门开着。"
     assert words.only_who_is_here(now, told, allowed=[], comes=away.name) == told
+    assert words.only_who_is_here(now, f"门开着。手里的合影被{away.name}看了两秒。", allowed=[]) == "门开着。"
     assert words.only_who_is_here(now, f"{away.name}不在这里。", allowed=[]) == f"{away.name}不在这里。"
 
 

@@ -18,7 +18,13 @@ _BY_HAND = tuple(map(re.compile, (
 def brings_about(text: str, title: str) -> bool:
     """Whether this deed could be how it came to the thing in the ``title``. Where that is not a thing done by hand, anything could."""
     kinds = [kind for kind in _BY_HAND if kind.search(title)]
-    return not kinds or any(kind.search(text) for kind in kinds)
+    return not kinds or any(kind.search(clause) and _the_same_thing(clause, title) for clause in re.split("[，。；！？：“”\n]", text) for kind in kinds)
+
+
+def _the_same_thing(clause: str, title: str) -> bool:
+    """“I pull open the door of the cold store” has not pulled the switch of the cold store."""
+    switch = "闸|开关|电|铁丝|牌子"
+    return not re.search("[闸电]|开关", title) or bool(re.search(switch, clause))
 
 
 __all__ = ["brings_about"]

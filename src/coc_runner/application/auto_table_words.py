@@ -416,9 +416,9 @@ def beaten_out_of_him(session: SessionState, one: Told, text: str) -> str:
 
 def stays_in_the_room(text: str, does: str, name: str, cast: Iterable[str]) -> str:
     """“林舟 throws the papers down, turns and runs out.” Nobody has said that he does."""
-    if re.search("[走跑逃退撤溜冲追]|离开|出去|回去", _unquoted(does)) or name not in text:
+    if re.search("[走跑逃退撤溜冲追]|离开|出去|回去|(?:完|就|后|便|我)去", _unquoted(does)) or name not in text:
         return text
-    cast, runs_out = list(cast), re.compile("，?(?:然后|接着|随后|随即)?转身(?:就|便|拔腿)?(?:[往向朝][^，。]{0,6})?(?:跑|冲|走|逃|离开)(?:了|出|去|开|掉|向|门|外)*(?=[，。！？\n]|$)")
+    cast, runs_out = list(cast), re.compile("，?(?:然后|接着|随后|随即|说完)?(?:就|便)?转身(?:就|便|拔腿)?(?:[往向朝][^，。]{0,6})?(?:跑|冲|走|逃|离开)(?:了|出|去|开|掉|向|门|外)*(?=[，。！？\n]|$)")
     return "".join(runs_out.sub("", part) if name in _unquoted(part) and not any(who in _unquoted(part) for who in cast) else part for part in sentences(text))
 
 
@@ -729,11 +729,17 @@ def spare_action(session: SessionState, actor_id: str, taken: Sequence[str]) -> 
 
 # --- the Keeper ------------------------------------------------------------------------------------------------------
 
+def how_to_do(line: str, done: Iterable[str]) -> bool:
+    """“If you have to cut, then below the ribs, and quickly”: he says so before he has been cut loose, not after."""
+    return any(found[1] in title for found in re.finditer("(?:要|想|真|真要|要是|如果)([割切砍烧拉锯砸拔锁埋装搬炸毁停])[^，。]{0,4}(?:就|，|得|先)", line) for title in done)
+
+
 def can_say(session: SessionState, asked: str, name: str) -> list[str]:
     """What somebody has to offer whoever asks them: what the module lets them say, or who else might know."""
     npc = next((npc for npc in session.scenario.npcs if npc.name == name), None)
     told = [event.text for event in session.timeline if event.actor_type == ActorType.KEEPER]
-    lines = fitting(npc.tells, asked, told=told) if npc else []
+    done = auto_table.settled(session)
+    lines = fitting([line for line in npc.tells if not how_to_do(line, done)], asked, told=told) if npc else []
     called = names_for(session, npc.name) if npc else (name,)
     if lines and has_to_do(asked, lines[0], but=called):
         return lines
@@ -1586,7 +1592,7 @@ def only_who_is_here(session: SessionState, text: str, *, allowed: Iterable[str]
     away = [npc for npc in session.scenario.npcs if (one := runtimes.get(npc.npc_id)) and one.active_scene_id and one.active_scene_id not in there and npc.npc_id not in along and npc.name != comes]
     begins = [re.escape(called) for npc in away for called in names_for(session, npc.name)]
     if begins:
-        text = mended(part for part in sentences(text) if not re.match(f"\\s*(?:{'|'.join(begins)})(?![的家那和跟与])", part) or _ON_THE_MOVE.search(_unquoted(part)))
+        text = mended(part for part in sentences(text) if not (re.match(f"\\s*(?:{'|'.join(begins)})(?![的家那和跟与])", part) or re.search(f"被(?:{'|'.join(begins)})(?![的家那])", _unquoted(part))) or _ON_THE_MOVE.search(_unquoted(part)))
     return alive(session, text, allowed=allowed, deeds=deeds)
 
 
@@ -1780,6 +1786,8 @@ def by_name(text: str, name: str, *, hears: str = "", keep: str = "") -> str:
         return text
     if re.match("[他她](?!们)", text) and (name in (first := (sentences(text) or [text])[0]) or re.match("[^。！？“”]*[：:，]“", text) or hears and keeps_quiet(first)):
         text = f"{hears or '对方'}{text[1:]}"  # “她避开江宁的目光”, “她支吾道：“……””, “她不肯多说”: that is not the one who asked.
+    if hears and re.match("没再|没有再|也没再|只是|依旧|仍旧", text):
+        text = f"{hears}{text}"  # What came before has been cut, and it was not the one who asked who “asked no more”.
     text = re.sub(r"^[你我他她](?!们)", name, text)
     text = re.sub("“[^”]*”?|你(?!们)", lambda found: name if found[0] == "你" else found[0], text)
     text = re.sub(rf"({re.escape(name)}[^。！？“”]{{1,16}}，){re.escape(name)}(?!的)", r"\1", text)

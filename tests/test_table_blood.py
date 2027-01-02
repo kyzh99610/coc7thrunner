@@ -536,6 +536,7 @@ def test_nobody_has_been_cut_loose_while_no_blade_has_moved() -> None:
     for deed, done in (("我按住他的胸口，往十七号钩方向拖。", False), ("我抄起剔骨刀，从他肋骨底下下手。", True), ("我照着他的脑袋砸下去。", False)):
         assert brings_about(deed, "把人割下来") is done, deed
     assert brings_about("我抓起扳手，对着水箱检修口砸去。", "割开老水箱接他出来") and brings_about("我在警长面前坐下。", "把真相告诉警长")
+    assert brings_about("我剪断铁丝，扳下总闸。", "拉下三号库的电闸") and not brings_about("我拉开三号库的门，照着他的背。", "拉下三号库的电闸") and not brings_about("我一扳手砸在他手背上。", "拉下三号库的电闸")
     assert not brings_about("我翻开那本名册。", "把乘客名册烧掉或撕碎") and brings_about("我把名册塞进炉子。", "把乘客名册烧掉或撕碎")
 
 
@@ -568,6 +569,7 @@ def test_whoever_is_beaten_for_an_answer_gives_one(app) -> None:  # noqa: F811
 
 def test_nobody_is_sent_out_of_the_room_by_the_one_who_tells_it() -> None:
     out = lambda text, does="我翻出库单。": words.stays_in_the_room(text, does, "林舟", ["罗世安"])  # noqa: E731
+    assert out("林舟说完就转身往调度室走，雨点打在裤腿上。") == "林舟，雨点打在裤腿上。" and out("林舟说完就转身往调度室走。", "我说：“签字！”说完就去调度室。") == "林舟说完就转身往调度室走。"
     assert out("林舟把单子往地上一摔，转身跑出去。") == "林舟把单子往地上一摔。"
     assert out("罗世安转身走了，林舟没拦。") == "罗世安转身走了，林舟没拦。" and out("林舟转身跑出去。", "我拔腿就跑。") == "林舟转身跑出去。"
     assert "没有打中" in Blow(by="林舟", on="顾三", weapon=Weapon("铁棍", "1d6"), lands=False, marks=True).told()
@@ -605,3 +607,14 @@ def test_nobody_hears_through_the_door_what_the_ledger_says() -> None:
     clue = type("Clue", (), {"title": "出得比进得多", "text": "一斤没进，出了九千四百斤。", "alternate_paths": ["翻桌上的进出台账。"]})()
     assert not words.could_turn_up("我退到门边，听冷库里的动静。", clue) and not words.could_turn_up("我掀开锅盖。", clue)
     assert words.could_turn_up("我翻那本台账。", clue) and words.could_turn_up("我把这里从头到尾仔细看一遍。", clue)
+
+
+def test_nobody_explains_how_to_do_what_has_been_done() -> None:
+    line = "要割就从肋骨底下割，用剔骨刀，快一点，别停。"
+    assert words.how_to_do(line, ["把顾三割下来"]) and not words.how_to_do(line, []) and not words.how_to_do(line, ["拉下电闸"])
+    assert not words.how_to_do("我要是割了手，就去找护士。", ["把账本烧掉"])
+
+
+def test_whoever_asks_no_more_is_the_one_who_was_asked() -> None:
+    assert words.by_name("没再追问，只是把门偏了偏。", "周叙", hears="顾三") == "顾三没再追问，只是把门偏了偏。"
+    assert words.by_name("没再追问，只是把门偏了偏。", "周叙") == "没再追问，只是把门偏了偏。"
