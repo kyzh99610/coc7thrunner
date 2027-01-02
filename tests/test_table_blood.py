@@ -1,12 +1,14 @@
 """Investigators who go for each other, secrets one of them keeps, and who is still alive at the end of it."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from coc_runner.application import auto_table_words as words
 from coc_runner.application.auto_table import AutoTableService, Kind, next_step
+from coc_runner.application.auto_table_words import Ruling
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import LocalLLMService
 from coc_runner.application.own_ideas import ONLY_GRABS, looks_for, why_not, will_do, without_staring
@@ -479,6 +481,24 @@ def test_he_is_cut_loose_before_the_switch_kills_them_both(app) -> None:  # noqa
     assert auto_table.next_decision(now).title == "把人割下来"
 
 
+def test_nobody_throws_away_the_best_ending_for_them(app) -> None:  # noqa: F811
+    """They had been walking in circles, and one of them took a man by the collar behind the others' backs. The program burnt the list for them."""
+    _, session_id = _open_table(app, "cold_store_three", 2)
+    table, llm = _seat(app, session_id), LocalLLMService(StandIn(3, picks=lambda key, choices: "不用掷" if key == "roll" else "否" if key == "hidden" else ""), enabled=True)
+    first, second = (person.display_name for person in _saved(app, session_id).participants)
+    now = _round(table, app, session_id, llm, {first: "我揪住邱大海的衣领。", second: "我看着窗外的卡车。"})
+    title = {beat.title: beat.beat_id for beat in now.scenario.beats}
+    assert auto_table.spoils(now, title["把台账和发肉的名单毁掉"]) and not auto_table.spoils(now, title["拉下三号库的电闸"]) and not auto_table.spoils(now, title["把钱立冬割下来"])
+    deeds = [action for action in now.authoritative_actions if action.source_type == "human_player"][-2:]
+
+    def settles(what: str, *, behind_their_backs: bool = False) -> str:
+        sources = [deed.model_copy(update={"visibility_scope": VisibilityScope.INVESTIGATOR_PRIVATE}) for deed in deeds] if behind_their_backs else deeds
+        offered = replace(words.offers(now, sources, rolled=(), refused=(), public=True), clues={}, decisions={what: title[what]})
+        return table._fair(now, sources, offered, Ruling(rulings={}), lost=True, way=None).decision
+    assert settles("把台账和发肉的名单毁掉") == ""
+    assert settles("拉下三号库的电闸") == "拉下三号库的电闸" and settles("拉下三号库的电闸", behind_their_backs=True) == ""
+
+
 PEOPLE = ("江宁", "周叙", "冯守田", "罗世安")
 
 
@@ -687,6 +707,10 @@ def test_what_he_asks_about_is_nobody() -> None:
     assert turned_to("我问更夫老葛：邱大海几点睡的？", known) == "更夫老葛"
     assert turned_to("我拍邱大海肩膀，问省城运的货：“省城运的货？”", known) == "" == turned_to("我拍邱大海肩膀，问省里查啥：“说。”", known)
     assert turned_to("我盯着何秀珍，问看门的老头：“谁来过？”", known) == "看门的老头" and turned_to("我问邱大海谁让他来的：“说。”", known) == "邱大海谁让他来的"
+
+
+def test_what_the_program_asks_for_is_not_read_out() -> None:
+    assert words.whole("江宁这一下没做好，可人还是到了北二站：罗平没拦他，雨声很大。") == "罗平没拦他，雨声很大。"
 
 
 def test_who_does_not_answer_says_nothing() -> None:

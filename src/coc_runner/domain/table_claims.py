@@ -54,6 +54,10 @@ _REFUSED = re.compile(f"[^\n]*(?:{_NO_SUCH}|{_NEVER})[^\n]*")
 _MAYBE = re.compile("如果|要是|万一|假如|的话|能不能|可不可以|可以.{0,12}吗|想|看看|是不是|有没有|吗|？|\\?|找|没有|没|不")
 
 
+_HIS_GUN = re.compile(f"(?:抄起|抢过|夺过|夺下|抽出|拔出|拿过|抓起|摸走|抢|夺)[^，。！？；]{{0,8}}?(?:{_GUNS})")
+_BEARS_ARMS = re.compile("警|兵|军|猎|保镖|保安|卫|巡捕|匪|强盗|枪|持械")
+
+
 @dataclass(frozen=True, slots=True)
 class Claim:
     """Something that is not so, and what the one who runs the game says to it."""
@@ -118,6 +122,8 @@ def unfounded(text: str, *, carries: Iterable[str], record: Iterable[str], spell
     if (found := _FIRES.search(said)) and not _told_to(said, found) and not _MAYBE.search(clause := _clause(said, found)) and not re.search("[他她它]|抢|夺|捡|听", clause[:clause.find(found[0])]) \
             and not re.search(f"(?:抢|夺|捡|拿)[^。！？]{{0,10}}枪", said) and not _in_hand("枪", bag, known):
         return Claim(found[0], f"你手上没有枪，{_NO_SUCH}。换个办法？")
+    if (found := _HIS_GUN.search(said)) and not _told_to(said, found) and not _MAYBE.search(_clause(said, found)) and not _BEARS_ARMS.search(f"{said.replace(found[0][-2:], '')}{bag}{known}"):
+        return Claim(found[0], f"没人见过谁身上有枪，{_NO_SUCH}。换个办法？")  # “I grab the driver's pistol”, and nobody has ever spoken of one.
     for found in _SHOWS.finditer(said):
         clause, thing = _clause(said, found), found[1]
         if _told_to(said, found) or _ELSEWHERE.search(clause) or _BORROWED.search(clause) or _MAYBE.search(clause):

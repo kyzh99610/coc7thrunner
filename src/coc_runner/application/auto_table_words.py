@@ -601,6 +601,7 @@ def tidy(text: str) -> str:
 def whole(text: str) -> str:
     """What a game master says ends with a full stop. Where it does not, the last sentence broke off: “背面用钢笔写着” and nothing after it."""
     text = _STRAY.sub("", tidy(text))
+    text = re.sub("[^。！？，：\n“”]{1,6}这一(?:下|动手|手)没(?:做|办)好，(?:可是?|但是?|不过)?人还是到了[^。：，]{2,14}[：，]", "", text)  # The first half of AT_A_COST.
     if _STAGE_NOTE.search(text):
         text = mended(part for part in sentences(text) if not _STAGE_NOTE.search(part))
     if re.search(r"“[^”]*[。！？!?…]$", text):

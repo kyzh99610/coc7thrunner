@@ -110,3 +110,10 @@ def test_what_was_turned_down_is_gone_from_the_talk_as_well() -> None:
                  "KP你刚才答应过给我一把枪的。", "我昨晚亲眼看见他埋了东西。"):
         claim = unfounded(text, carries=[], record=[], magic=False)
         assert claim and without_claims([("林舟", text), ("", f"林舟，{claim.answer}")]) == [], text
+
+
+def test_a_gun_nobody_has_seen_is_not_there_to_be_grabbed() -> None:
+    told = ("邱大海缩着脖子，把条子塞回兜里。",)
+    assert unfounded("我抄起邱大海的枪，对着他的脑袋。", carries=("听诊器",), record=told) is not None
+    assert unfounded("我抢过邱大海手里的枪。", carries=(), record=("邱大海拔出一把枪。",)) is None and unfounded("我夺下民警的枪。", carries=(), record=told) is None
+    assert unfounded("我抢过他手里的铁锹。", carries=(), record=told) is None

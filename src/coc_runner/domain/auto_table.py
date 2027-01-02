@@ -240,6 +240,14 @@ def _shuts(one: ScenarioBeat, other: ScenarioBeat) -> bool:
     return bool(shut) and any(each.beat_status_is and each.beat_status_is.beat_id == one.beat_id for each in [shut, *shut.any_of])
 
 
+def spoils(session: SessionState, beat_id: str) -> bool:
+    """Once this is done, the best ending still within reach is gone. Players may do so. Nobody does it for them."""
+    def best(endings: Iterable[ScenarioConclusion]) -> int:
+        return min((_BEST_FIRST.index(ending.outcome) for ending in endings if _beats_of(ending)), default=len(_BEST_FIRST))
+    within_reach = [ending for ending in session.scenario.conclusions if _reachable(session, ending)]
+    return best(ending for ending in within_reach if beat_id not in ending.excluded_keeper_outcome_ids) > best(within_reach)
+
+
 _GONE = re.compile("失踪|下落不明|困|遇害|遇难|死去|去世")
 _NO_GUEST = re.compile("不是人|和[^，。]{2,20}是同一个人")  # An old book in the shop speaks of the thing in the cave. That does not bring it into the shop.
 _ELSEWHERE = re.compile("先别|别说|别提|不在|去[^，。]{1,8}找")

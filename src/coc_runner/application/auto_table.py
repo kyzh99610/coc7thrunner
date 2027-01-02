@@ -719,13 +719,16 @@ class AutoTableService:
             goes_to = ""  # What it all hangs on can be done right here.
         if everyone and goes_to and auto_table.worn_out(session, offered.ways[goes_to]):
             goes_to, stays = way.title if way else "", "" if way else "大家想了想，那边已经没有什么可看的了，就留在这里。"
-        if everyone and lost and not decision and offered.decisions and not offered.clues and (
+        # Whoever does something behind the others' backs has not settled anything for all of them.
+        in_sight = sources[0].visibility_scope != VisibilityScope.INVESTIGATOR_PRIVATE or len(session.participants) == 1
+        if everyone and lost and in_sight and not decision and offered.decisions and not offered.clues and (
                 not goes_to or auto_table.been_in(session, offered.ways[goes_to])):
             # Everything is known and they keep walking to and fro: it is settled here, or where the best ending waits.
             best = auto_table.next_decision(session)
             here = next((title for title, beat in offered.decisions.items() if best and beat == best.beat_id), "")
             if here or not (best and way):
-                decision = here or next(iter(offered.decisions))
+                harmless = (title for title, beat in offered.decisions.items() if not auto_table.spoils(session, beat))
+                decision = here or next(harmless, "" if best else next(iter(offered.decisions)))
         if everyone and not decision and not offered.clues and way and (lost or not goes_to and not offered.decisions and not auto_table.just_arrived(session)):
             goes_to = way.title
         if everyone and goes_to and not any(words.heads_for(session, source.text, offered.ways) == goes_to for source in honest) and (last := auto_table.finale(session)) and last.satisfying:
